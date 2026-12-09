@@ -2,14 +2,14 @@
 
 **Kyorin** is an independent, free and open-source Android fork of **[Starling](https://github.com/starling-client/starling)** (the native Rust Minecraft: Java Edition 26.3 client built on Sunrise), focused on:
 
-1. **Smooth frame pacing & thermal stability on Realme phones** — starting with **Realme GT Neo 5** (`RMX3706`, Snapdragon 8+ Gen 1, Adreno 730, 144 Hz AMOLED, ColorOS / Realme UI).
-2. **Mobile-first touch controls & UI** — larger adaptive hitboxes, ergonomic HUD presets, and touch-friendly inventory/crafting/menus instead of cramped desktop-style layouts.
+1. **Smooth performance, frame pacing & thermal stability across all Android smartphones** — Qualcomm Adreno, ARM Mali, Samsung Xclipse, and PowerVR; 60 / 90 / 120 / 144 Hz screens; ColorOS/Realme, HyperOS/MIUI, One UI, and AOSP/Pixel; 6–16 GB RAM devices.
+2. **Mobile-first touch controls & UI** — physically scaled (DPI-aware) controls, ergonomic HUD presets, responsive camera curve, and genuinely touch-native inventory, crafting, containers, and menus instead of cramped desktop-style screens.
 
 ## Key differences from upstream Starling
 
 - Separate Android application ID (`io.github.d1d2dopamine.kyorin`) and shared storage folder (`/sdcard/Kyorin`) — installs cleanly **alongside** official Starling without touching your Starling worlds or settings.
-- Own launcher icon and update channel (`d1d2dopamine/kyorin`); does not use Starling's update, telemetry, or signing services.
-- Streamlined `arm64-v8a` GitHub Actions workflow (`kyorin-android.yml`) that publishes direct-download APKs to GitHub Releases for one-tap installation on phone.
+- Own minimalist identity and update channel (`d1d2dopamine/kyorin`); does not use Starling's update, telemetry, or signing services.
+- Streamlined `arm64-v8a` GitHub Actions workflow (`kyorin-android.yml`) that publishes direct-download APKs to GitHub Releases for one-tap installation directly from any phone browser.
 
 ## Installing on Android
 
