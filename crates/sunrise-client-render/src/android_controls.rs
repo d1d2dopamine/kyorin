@@ -9,7 +9,7 @@ use std::{
     sync::atomic::{AtomicU32, Ordering},
     time::{Duration, Instant},
 };
-const HOLD_DELAY: Duration = Duration::from_millis(350);
+const HOLD_DELAY: Duration = Duration::from_millis(220);
 
 static LAST_HUD_OPACITY_BITS: AtomicU32 = AtomicU32::new(0x3f80_0000);
 
@@ -119,9 +119,12 @@ pub fn camera_delta_with_mouse(
         0.5
     };
     // Vanilla mouse sensitivity curve ((s * 0.6 + 0.2)^3 * 8.0), normalized to 1.0 at s = 0.5,
-    // combined with a 1.75x mobile thumb-turn responsiveness boost.
+    // combined with a mobile speed-acceleration curve (precise micro-aim on slow drags,
+    // effortless 180-degree turns on fast swipes).
     let ss = m * 0.6 + 0.2;
     let mouse_scale = (ss * ss * ss * 8.0).max(0.15) * 1.75;
+    let speed = base[0].hypot(base[1]);
+    let accel = (0.85 + (speed / 12.0).clamp(0.0, 1.0).powf(1.35) * 1.0).min(1.85);
     let zoom = if zoom_scale.is_finite() {
         zoom_scale.clamp(0.05, 1.0)
     } else {
@@ -130,8 +133,8 @@ pub fn camera_delta_with_mouse(
     let ix = if invert_x { -1.0 } else { 1.0 };
     let iy = if invert_y || s.invert_y { -1.0 } else { 1.0 };
     [
-        base[0] * mouse_scale * zoom * ix,
-        base[1] * mouse_scale * zoom * iy,
+        base[0] * mouse_scale * accel * zoom * ix,
+        base[1] * mouse_scale * accel * zoom * iy,
     ]
 }
 
@@ -167,7 +170,8 @@ pub fn screen_direction(
 
 pub fn hotbar_slot(width: f32, height: f32, point: [f32; 2]) -> Option<usize> {
     let x = point[0] - (width / 2.0 - 90.0);
-    (point[1] >= height - 22.0 && point[1] < height && (0.0..180.0).contains(&x))
+    // Slightly taller touch hitbox above the 22px vanilla hotbar so thumbs do not miss.
+    (point[1] >= height - 30.0 && point[1] < height && (0.0..180.0).contains(&x))
         .then(|| (x / 20.0) as usize)
 }
 #[derive(Clone, Copy)]
@@ -536,17 +540,24 @@ impl TouchControls {
     pub fn placement(&self, c: Control) -> layout::Placement {
         let mut p = self.settings.placement(c);
         let factory_swap = c == Control::Offhand
-            && self.settings.layouts[self.settings.mode.index()][c as usize].center == [0.80, 0.96]
-            && p.size == 0.075;
+            && ((self.settings.layouts[self.settings.mode.index()][c as usize].center
+                == [0.80, 0.96]
+                && p.size == 0.075)
+                || (self.settings.layouts[self.settings.mode.index()][c as usize].center
+                    == [0.82, 0.90]
+                    && p.size == 0.105));
         // Keep factory top buttons separate on tall surfaces. Custom positions
         // and every landscape layout remain exactly as the player saved them.
-        if self.aspect() < 1.0 && p.center[1] == 0.055 && p.size == 0.075 {
+        if self.aspect() < 1.0
+            && ((p.center[1] == 0.055 && p.size == 0.075)
+                || (p.center[1] == 0.088 && (p.size == 0.105 || p.size == 0.100)))
+        {
             let top = match c {
-                Control::Debug => Some((0.42, 0.18)),
-                Control::Chat => Some((0.46, 0.34)),
+                Control::Debug => Some((0.34, 0.16)),
+                Control::Chat => Some((0.42, 0.33)),
                 Control::Pause => Some((0.50, 0.50)),
-                Control::Settings => Some((0.54, 0.66)),
-                Control::Perspective => Some((0.58, 0.82)),
+                Control::Settings => Some((0.58, 0.67)),
+                Control::Perspective => Some((0.66, 0.84)),
                 _ => None,
             };
             if let Some((old, new)) = top {

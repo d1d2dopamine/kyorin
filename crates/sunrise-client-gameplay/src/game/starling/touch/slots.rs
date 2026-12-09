@@ -26,13 +26,13 @@ use winit::{
 };
 
 /// How long a finger rests on a stack to pick half of it.
-const HOLD: Duration = Duration::from_millis(450);
+const HOLD: Duration = Duration::from_millis(240);
 /// A second tap on the picked stack this soon sends it across.
-const DOUBLE_TAP: Duration = Duration::from_millis(350);
+const DOUBLE_TAP: Duration = Duration::from_millis(400);
 /// How long a moved stack takes to slide to its slot.
-const SLIDE: Duration = Duration::from_millis(150);
-/// How far from a slot's middle a finger still means it: half its 18-pixel cell and 2 beyond.
-const REACH: f32 = 11.0;
+const SLIDE: Duration = Duration::from_millis(140);
+/// How far from a slot's middle a finger still means it: half its 18-pixel cell and 4 beyond.
+const REACH: f32 = 13.0;
 /// Degrees the player turns for each GUI pixel a finger drags across it.
 const TURN: f32 = 2.5;
 

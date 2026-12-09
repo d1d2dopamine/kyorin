@@ -1497,6 +1497,8 @@ struct FrameHints {
     report: Option<unsafe extern "C" fn(usize, i64) -> std::ffi::c_int>,
     /// ANativeWindow_setFrameRate (Android 11).
     set_frame_rate: Option<unsafe extern "C" fn(*mut std::ffi::c_void, f32, i8) -> i32>,
+    /// ANativeWindow_setFrameRateWithChangeStrategy (Android 12+).
+    set_frame_rate_strategy: Option<unsafe extern "C" fn(*mut std::ffi::c_void, f32, i8, i8) -> i32>,
 }
 
 fn frame_hints() -> &'static FrameHints {
@@ -1530,6 +1532,8 @@ fn frame_hints() -> &'static FrameHints {
                     .map(|s| std::mem::transmute(s)),
                 set_frame_rate: symbol(c"ANativeWindow_setFrameRate")
                     .map(|s| std::mem::transmute(s)),
+                set_frame_rate_strategy: symbol(c"ANativeWindow_setFrameRateWithChangeStrategy")
+                    .map(|s| std::mem::transmute(s)),
             }
         }
     })
@@ -1547,6 +1551,28 @@ fn max_refresh_rate() -> f32 {
         with_activity(|env, activity| env.call_method(activity, "maxRefreshRate", "()F", &[])?.f())
             .unwrap_or(0.0)
     })
+}
+
+/// Display density scale (`px / dp`, e.g. 2.75 on a ~440 dpi screen), cached once.
+pub fn display_density() -> f32 {
+    static DENSITY: OnceLock<f32> = OnceLock::new();
+    *DENSITY.get_or_init(|| {
+        with_activity(|env, activity| env.call_method(activity, "displayDensity", "()F", &[])?.f())
+            .filter(|d| d.is_finite() && *d > 0.0)
+            .unwrap_or(2.5)
+    })
+}
+
+fn set_preferred_refresh_rate(rate: f32) {
+    let _ = with_activity(|env, activity| {
+        env.call_method(
+            activity,
+            "setPreferredRefreshRate",
+            "(F)V",
+            &[jni::objects::JValue::Float(rate)],
+        )
+        .map(drop)
+    });
 }
 
 /// The render thread's hint session, its target, and the window and rate last voted for.
@@ -1623,9 +1649,6 @@ pub fn frame_hint(cpu: std::time::Duration, fps_limit: i32) {
                 }
             }
         }
-        let Some(set_frame_rate) = hints.set_frame_rate else {
-            return;
-        };
         let Some(window) = android_app().native_window() else {
             return;
         };
@@ -1633,9 +1656,19 @@ pub fn frame_hint(cpu: std::time::Duration, fps_limit: i32) {
         let rate = cap.map_or_else(max_refresh_rate, |c| c as f32);
         let ptr = window.ptr().as_ptr() as usize;
         if (state.window, state.voted) != (ptr, rate) {
-            // SAFETY: the window is held for the call; 0 is
-            // ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT, and a rate of 0 is no preference.
-            unsafe { set_frame_rate(ptr as *mut std::ffi::c_void, rate, 0) };
+            // 1 = ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE (for explicit FPS caps),
+            // 0 = ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT (uncapped),
+            // 0 = ANATIVEWINDOW_CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS (avoids black-screen flicker).
+            let compatibility: i8 = if cap.is_some() && rate > 0.0 { 1 } else { 0 };
+            if let Some(set_strategy) = hints.set_frame_rate_strategy {
+                // SAFETY: the window is held for the call.
+                unsafe { set_strategy(ptr as *mut std::ffi::c_void, rate, compatibility, 0) };
+            } else if let Some(set_frame_rate) = hints.set_frame_rate {
+                // SAFETY: the window is held for the call.
+                unsafe { set_frame_rate(ptr as *mut std::ffi::c_void, rate, compatibility) };
+            }
+            set_preferred_refresh_rate(if cap.is_some() { rate } else { 0.0 });
+            log::info!("Kyorin: display refresh target {rate:.0} Hz (cap {cap:?})");
             state.window = ptr;
             state.voted = rate;
         }

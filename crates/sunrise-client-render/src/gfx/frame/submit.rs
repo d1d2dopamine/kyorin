@@ -124,7 +124,9 @@ impl Renderer {
             && self.hdr_marker.is_none()
             // The frame that removes the start's marker presents here (below).
             && self.start_marker.is_none()
-            && (surface_frame.is_none() || self.config.present_mode != wgpu::PresentMode::Fifo)
+            && (surface_frame.is_none()
+                || cfg!(target_os = "android")
+                || self.config.present_mode != wgpu::PresentMode::Fifo)
         {
             let offscreen = surface_frame.is_none();
             // Occlusion culling's results, GPU culling's statistics and a shader pack's centre

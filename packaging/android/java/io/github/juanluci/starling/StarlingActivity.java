@@ -992,6 +992,65 @@ public class StarlingActivity extends NativeActivity {
         return best;
     }
 
+    /** Display density scale (px per dp, e.g. 2.75 on a ~440 dpi phone) for DPI-aware mobile UI. */
+    public float displayDensity() {
+        float d = getResources().getDisplayMetrics().density;
+        return d > 0f ? d : 1f;
+    }
+
+    /** Request the display hardware mode closest to `targetHz` (0 = fastest) at current resolution.
+     *  Helps OEM composers (ColorOS, HyperOS, One UI, AOSP) keep steady frame pacing at 60/90/120 Hz. */
+    @SuppressWarnings("deprecation")
+    public void setPreferredRefreshRate(final float targetHz) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                android.view.Window window = getWindow();
+                if (window == null) return;
+                android.view.Display display = Build.VERSION.SDK_INT >= 30
+                        ? getDisplay()
+                        : getWindowManager().getDefaultDisplay();
+                if (display == null) return;
+                android.view.Display.Mode current = display.getMode();
+                if (current == null) return;
+                int curW = current.getPhysicalWidth();
+                int curH = current.getPhysicalHeight();
+                android.view.Display.Mode best = null;
+                float bestDiff = Float.MAX_VALUE;
+                float highest = 0f;
+                for (android.view.Display.Mode mode : display.getSupportedModes()) {
+                    if (mode.getPhysicalWidth() != curW || mode.getPhysicalHeight() != curH) {
+                        continue;
+                    }
+                    float r = mode.getRefreshRate();
+                    if (targetHz <= 0f) {
+                        if (r > highest) {
+                            highest = r;
+                            best = mode;
+                        }
+                    } else {
+                        float diff = r >= targetHz - 1.5f
+                                ? Math.abs(r - targetHz)
+                                : (targetHz - r) + 1000f;
+                        if (diff < bestDiff) {
+                            bestDiff = diff;
+                            best = mode;
+                        }
+                    }
+                }
+                WindowManager.LayoutParams lp = window.getAttributes();
+                int desiredMode = best != null ? best.getModeId() : 0;
+                float desiredRate = best != null ? best.getRefreshRate() : Math.max(0f, targetHz);
+                if (lp.preferredDisplayModeId != desiredMode
+                        || Math.abs(lp.preferredRefreshRate - desiredRate) > 0.5f) {
+                    lp.preferredDisplayModeId = desiredMode;
+                    lp.preferredRefreshRate = desiredRate;
+                    window.setAttributes(lp);
+                }
+            }
+        });
+    }
+
     /** This APK's version (versionName), which the update prompt compares with the latest
      * release's; null where Android does not say. */
     public String versionName() {

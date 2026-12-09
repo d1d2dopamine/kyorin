@@ -627,24 +627,24 @@ fn deserialize_visibility<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[u8;
 impl Default for Settings {
     fn default() -> Self {
         let base = [
-            Placement::new(0.13, 0.76, 0.32),
-            Placement::new(0.72, 0.78, 0.105),
-            Placement::new(0.92, 0.78, 0.16),
-            Placement::new(0.81, 0.86, 0.115),
-            Placement::new(0.80, 0.64, 0.16),
-            Placement::new(0.92, 0.52, 0.16),
-            Placement::new(0.46, 0.055, 0.075),
-            Placement::new(0.50, 0.055, 0.075),
-            Placement::new(0.54, 0.055, 0.075),
-            Placement::new(0.73, 0.95, 0.075),
-            Placement::new(0.42, 0.055, 0.075),
-            Placement::new(0.58, 0.055, 0.075),
-            Placement::new(0.80, 0.96, 0.075),
-            Placement::new(0.92, 0.36, 0.12),
+            Placement::new(0.13, 0.76, 0.36),
+            Placement::new(0.71, 0.76, 0.135),
+            Placement::new(0.91, 0.76, 0.185),
+            Placement::new(0.81, 0.85, 0.140),
+            Placement::new(0.80, 0.60, 0.185),
+            Placement::new(0.91, 0.50, 0.185),
+            Placement::new(0.42, 0.088, 0.105),
+            Placement::new(0.50, 0.088, 0.105),
+            Placement::new(0.58, 0.088, 0.105),
+            Placement::new(0.73, 0.90, 0.110),
+            Placement::new(0.34, 0.088, 0.100),
+            Placement::new(0.66, 0.088, 0.100),
+            Placement::new(0.82, 0.90, 0.105),
+            Placement::new(0.91, 0.31, 0.150),
         ];
         let mut layouts = [base; 3];
-        layouts[2][Control::Sneak as usize] = Placement::new(0.13, 0.76, 0.10);
-        layouts[2][Control::Jump as usize] = Placement::new(0.90, 0.78, 0.14);
+        layouts[2][Control::Sneak as usize] = Placement::new(0.13, 0.76, 0.125);
+        layouts[2][Control::Jump as usize] = Placement::new(0.91, 0.76, 0.175);
         for row in &mut layouts {
             for c in Control::ALL {
                 row[c as usize].visible_in_game = true;
@@ -656,9 +656,9 @@ impl Default for Settings {
             input_selection: InputSelection::Auto,
             mode: Mode::Crosshair,
             split_controls: false,
-            contextual_interact: false,
+            contextual_interact: true,
             left_handed: false,
-            sprint_with_joystick: false,
+            sprint_with_joystick: true,
             swap_jump_sneak: false,
             sensitivity: 1.0,
             sensitivity_horizontal: 1.0,
@@ -2176,8 +2176,8 @@ mod tests {
         for row in settings.layouts {
             assert_eq!(row[6].center, [0.25, 0.2]);
             assert_eq!(row[6].opacity, 0.35);
-            assert_eq!(row[Control::Debug as usize].center, [0.42, 0.055]);
-            assert_eq!(row[Control::Perspective as usize].center, [0.58, 0.055]);
+            assert_eq!(row[Control::Debug as usize].center, [0.34, 0.088]);
+            assert_eq!(row[Control::Perspective as usize].center, [0.66, 0.088]);
         }
         let roundtrip: Settings =
             serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();

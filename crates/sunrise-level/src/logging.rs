@@ -660,12 +660,16 @@ fn target_matches(target: &str, name: &str) -> bool {
 /// repeat timer on each press and the removed timer's last event still arrives ("Received an
 /// event for non-existence source"). Neither crate has a release without it.
 const ERRORS_ONLY: &[&str] = &["calloop"];
+/// Audio decoder crates log two INFO lines per played sound; keep only warnings and errors.
+const WARN_ONLY: &[&str] = &["symphonia_format_ogg", "symphonia_core"];
 
 impl log::Log for Logger<'_> {
     fn enabled(&self, meta: &log::Metadata) -> bool {
         let target = meta.target();
         let floor = if ERRORS_ONLY.iter().any(|name| target_matches(target, name)) {
             log::Level::Error
+        } else if WARN_ONLY.iter().any(|name| target_matches(target, name)) {
+            log::Level::Warn
         } else {
             log::Level::Info
         };
