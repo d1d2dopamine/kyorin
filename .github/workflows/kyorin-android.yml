@@ -136,24 +136,24 @@ jobs:
           SHORT_SHA=$(git rev-parse --short HEAD)
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             TAG="${GITHUB_REF#refs/tags/}"
-            cat <<EOF > "$RUNNER_TEMP/release-notes.md"
-Kyorin arm64-v8a release build (\`$SHORT_SHA\`, profile: \`$PROFILE\`).
-
-Based on [Starling](https://github.com/starling-client/starling).
-EOF
+            {
+              echo "Kyorin arm64-v8a release build (\`$SHORT_SHA\`, profile: \`$PROFILE\`)."
+              echo ""
+              echo "Based on [Starling](https://github.com/starling-client/starling)."
+            } > "$RUNNER_TEMP/release-notes.md"
             gh release create "$TAG" "$APK" \
               --title "Kyorin $TAG" \
               --notes-file "$RUNNER_TEMP/release-notes.md" \
               --latest
           else
             TAG="${{ inputs.release_tag || 'kyorin-dev' }}"
-            cat <<EOF > "$RUNNER_TEMP/release-notes.md"
-Kyorin arm64-v8a dev build from commit \`$SHORT_SHA\` (profile: \`$PROFILE\`, persistent signing key: \`$KYORIN_SIGNED\`).
-
-Download and install the \`.apk\` directly on your Android phone.
-
-Based on [Starling](https://github.com/starling-client/starling).
-EOF
+            {
+              echo "Kyorin arm64-v8a dev build from commit \`$SHORT_SHA\` (profile: \`$PROFILE\`, persistent signing key: \`$KYORIN_SIGNED\`)."
+              echo ""
+              echo "Download and install the \`.apk\` directly on your Android phone."
+              echo ""
+              echo "Based on [Starling](https://github.com/starling-client/starling)."
+            } > "$RUNNER_TEMP/release-notes.md"
             if gh release view "$TAG" >/dev/null 2>&1; then
               gh release upload "$TAG" "$APK" --clobber
               gh release edit "$TAG" --title "Kyorin ($TAG · $SHORT_SHA)" --notes-file "$RUNNER_TEMP/release-notes.md" --prerelease
