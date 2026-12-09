@@ -14,13 +14,13 @@
 /// an APK of its own kind, so one installed online never updates into the offline build, nor the
 /// other way round, wherever the two come out.
 pub const APK_PREFIX: &str = if starling_account::OFFLINE {
-    "starling"
+    "kyorin"
 } else {
-    "starling-online"
+    "kyorin-online"
 };
 
-/// The repositories, as GitHub's API names them, the organisation's first.
-pub const REPOSITORIES: [&str; 2] = ["starling-client/starling", "JuanLuci/starling"];
+/// The repositories, as GitHub's API names them.
+pub const REPOSITORIES: [&str; 1] = ["d1d2dopamine/kyorin"];
 
 /// A repository's latest release, as GitHub's API serves it.
 pub fn latest_url(repository: &str) -> String {
@@ -121,7 +121,7 @@ pub fn newest(updates: impl IntoIterator<Item = Update>) -> Option<Update> {
 
 /// Where Starling's own build service is: a file on the organisation's protected branch, so the
 /// service can move without an update.
-pub const BUILD_SERVER_URL: &str = "https://raw.githubusercontent.com/starling-client/starling/starling/packaging/android/build-server.txt";
+pub const BUILD_SERVER_URL: &str = "https://raw.githubusercontent.com/d1d2dopamine/kyorin/kyorin/packaging/android/build-server.txt";
 
 /// `text` as a build server's address, when it is one: HTTPS to a host, maybe with a port, and
 /// nothing else (no account, path or query to hide where it really goes).
@@ -245,30 +245,30 @@ mod tests {
     #[test]
     fn updates_select_the_process_abi_even_when_another_apk_is_listed_first() {
         let all = json!({"tag_name":"v0.3.0", "assets":[
-            asset("starling-0.3.0-arm64-v8a.apk"), asset("starling-0.3.0-armeabi-v7a.apk"),
-            asset("starling-0.3.0-x86.apk"), asset("starling-0.3.0-x86_64.apk")
+            asset("kyorin-0.3.0-arm64-v8a.apk"), asset("kyorin-0.3.0-armeabi-v7a.apk"),
+            asset("kyorin-0.3.0-x86.apk"), asset("kyorin-0.3.0-x86_64.apk")
         ]});
         for abi in ["arm64-v8a", "armeabi-v7a", "x86", "x86_64"] {
             assert_eq!(
                 update_for_abi(&all, "0.2.3", abi).unwrap().name,
-                format!("starling-0.3.0-{abi}.apk")
+                format!("kyorin-0.3.0-{abi}.apk")
             );
         }
         let release = json!({"tag_name":"v0.3.0", "assets":[
-            asset("starling-0.3.0-arm64-v8a.apk"), asset("starling-0.3.0-armeabi-v7a.apk")
+            asset("kyorin-0.3.0-arm64-v8a.apk"), asset("kyorin-0.3.0-armeabi-v7a.apk")
         ]});
         assert_eq!(
             update_for_abi(&release, "0.2.3", "armeabi-v7a")
                 .unwrap()
                 .name,
-            "starling-0.3.0-armeabi-v7a.apk"
+            "kyorin-0.3.0-armeabi-v7a.apk"
         );
         assert_eq!(
             update_for_abi(&release, "0.2.3", "arm64-v8a").unwrap().name,
-            "starling-0.3.0-arm64-v8a.apk"
+            "kyorin-0.3.0-arm64-v8a.apk"
         );
         let arm64_only =
-            json!({"tag_name":"v0.3.0", "assets":[asset("starling-0.3.0-arm64-v8a.apk")]});
+            json!({"tag_name":"v0.3.0", "assets":[asset("kyorin-0.3.0-arm64-v8a.apk")]});
         assert!(update_for_abi(&arm64_only, "0.2.3", "armeabi-v7a").is_none());
     }
 
@@ -337,16 +337,16 @@ mod tests {
             json!({"tag_name": "v0.7.8", "assets": [asset("Sunrise-Android-0.7.8-arm64-v8a.apk")]});
         assert_eq!(update_for_abi(&sunrise, "0.2.2", "arm64-v8a"), None);
         // A preview build is another app, signed with another key.
-        let preview = json!({"tag_name": "v0.8.0", "assets": [asset("starling-preview-0.8.0-arm64-v8a.apk")]});
+        let preview = json!({"tag_name": "v0.8.0", "assets": [asset("kyorin-preview-0.8.0-arm64-v8a.apk")]});
         assert_eq!(update_for_abi(&preview, "0.2.2", "arm64-v8a"), None);
         let release = json!({"tag_name": "v0.8.0", "assets": [
-            asset("starling-preview-0.8.0-arm64-v8a.apk"),
+            asset("kyorin-preview-0.8.0-arm64-v8a.apk"),
             asset("StarlingVisuals.zip"),
-            asset("starling-0.8.0-arm64-v8a.apk"),
+            asset("kyorin-0.8.0-arm64-v8a.apk"),
         ]});
         let update = update_for_abi(&release, "0.2.2", "arm64-v8a").unwrap();
         assert_eq!(update.version, "0.8.0");
-        assert_eq!(update.name, "starling-0.8.0-arm64-v8a.apk");
+        assert_eq!(update.name, "kyorin-0.8.0-arm64-v8a.apk");
         assert_eq!(update.sha256.as_deref(), Some("ab"));
         assert_eq!(
             update_for_abi(&release, "0.8.0", "arm64-v8a"),

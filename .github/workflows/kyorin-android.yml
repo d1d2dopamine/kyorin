@@ -1,0 +1,166 @@
+name: kyorin-android
+
+# Kyorin Android CI: builds arm64-v8a APK for Realme / modern Android phones
+# and optionally publishes a direct-download APK to GitHub Releases so it can
+# be installed straight from a phone browser without adb.
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: Cargo profile (quick = faster CI build, fast = release-optimized performance)
+        type: choice
+        default: quick
+        options:
+          - quick
+          - fast
+      publish_release:
+        description: Publish APK to GitHub Releases for 1-tap phone download
+        type: boolean
+        default: true
+      release_tag:
+        description: Tag for pre-release when publish_release is on (ignored for v* tag pushes)
+        type: string
+        default: kyorin-dev
+      keep_symbols:
+        description: Keep debug symbols in libsunrise_android.so (larger APK, better stack traces)
+        type: boolean
+        default: false
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: kyorin-android-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      ABI: arm64-v8a
+      TARGET: aarch64-linux-android
+      PROFILE: ${{ startsWith(github.ref, 'refs/tags/v') && 'fast' || inputs.profile || 'quick' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Install Android build-tools, platform and NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "build-tools;35.0.0" "platforms;android-36" "ndk;28.2.13676358" > /dev/null
+
+      - name: Install Rust for Android and cargo-ndk
+        run: |
+          bash tools/ci/rustup_install.sh --profile minimal --component rust-src --target "$TARGET"
+          cargo install cargo-ndk --version 3.5.4 --locked
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: kyorin-android-arm64-v8a-${{ env.PROFILE }}
+          save-if: ${{ github.ref == 'refs/heads/kyorin' || startsWith(github.ref, 'refs/tags/v') }}
+
+      - name: Add swap for fast profile
+        if: env.PROFILE == 'fast'
+        run: |
+          sudo swapoff -a || true
+          where=/mnt size=20G
+          avail=$(df --output=avail -BG "$where" 2>/dev/null | tail -1 | tr -dc 0-9)
+          if [ "${avail:-0}" -lt 30 ]; then where=$RUNNER_TEMP size=10G; fi
+          sudo fallocate -l "$size" "$where/release.swap"
+          sudo chmod 600 "$where/release.swap"
+          sudo mkswap "$where/release.swap" > /dev/null
+          sudo swapon "$where/release.swap"
+          free -h
+          echo "CARGO_BUILD_JOBS=3" >> "$GITHUB_ENV"
+
+      - name: Unpack Kyorin signing keystore
+        env:
+          KEYSTORE: ${{ secrets.KYORIN_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE" ]; then
+            echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/kyorin-release.jks"
+            echo "SUNRISE_ANDROID_KEYSTORE=$RUNNER_TEMP/kyorin-release.jks" >> "$GITHUB_ENV"
+            echo "KYORIN_SIGNED=true" >> "$GITHUB_ENV"
+          else
+            echo "KYORIN_KEYSTORE_BASE64 not set; falling back to ephemeral debug keystore"
+            echo "KYORIN_SIGNED=false" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build arm64-v8a APK
+        env:
+          SUNRISE_ANDROID_KEY_ALIAS: ${{ secrets.KYORIN_KEY_ALIAS || 'kyorin' }}
+          SUNRISE_ANDROID_STORE_PASSWORD: ${{ secrets.KYORIN_STORE_PASSWORD }}
+          SUNRISE_ANDROID_KEY_PASSWORD: ${{ secrets.KYORIN_KEY_PASSWORD }}
+        run: |
+          python3 packaging/android/build_apk.py \
+            --abi "$ABI" \
+            --profile "$PROFILE" \
+            ${{ inputs.keep_symbols && '--keep-symbols' || '' }}
+          ls -lh target/android/kyorin-*.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kyorin-apk-arm64-v8a
+          path: target/android/kyorin-*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload crash symbols
+        uses: actions/upload-artifact@v4
+        with:
+          name: kyorin-symbols-arm64-v8a
+          path: target/android/lib*-symbols.so
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Publish APK to GitHub Releases
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK=$(ls target/android/kyorin-*.apk | head -n 1)
+          SHORT_SHA=$(git rev-parse --short HEAD)
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+            cat <<EOF > "$RUNNER_TEMP/release-notes.md"
+Kyorin arm64-v8a release build (\`$SHORT_SHA\`, profile: \`$PROFILE\`).
+
+Based on [Starling](https://github.com/starling-client/starling).
+EOF
+            gh release create "$TAG" "$APK" \
+              --title "Kyorin $TAG" \
+              --notes-file "$RUNNER_TEMP/release-notes.md" \
+              --latest
+          else
+            TAG="${{ inputs.release_tag || 'kyorin-dev' }}"
+            cat <<EOF > "$RUNNER_TEMP/release-notes.md"
+Kyorin arm64-v8a dev build from commit \`$SHORT_SHA\` (profile: \`$PROFILE\`, persistent signing key: \`$KYORIN_SIGNED\`).
+
+Download and install the \`.apk\` directly on your Android phone.
+
+Based on [Starling](https://github.com/starling-client/starling).
+EOF
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              gh release upload "$TAG" "$APK" --clobber
+              gh release edit "$TAG" --title "Kyorin ($TAG · $SHORT_SHA)" --notes-file "$RUNNER_TEMP/release-notes.md" --prerelease
+            else
+              gh release create "$TAG" "$APK" \
+                --title "Kyorin ($TAG · $SHORT_SHA)" \
+                --notes-file "$RUNNER_TEMP/release-notes.md" \
+                --prerelease
+            fi
+          fi
