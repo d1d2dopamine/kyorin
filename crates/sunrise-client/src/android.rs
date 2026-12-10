@@ -1488,6 +1488,50 @@ fn thermal_headroom() -> Option<f32> {
         .filter(|h| h.is_finite())
 }
 
+/// Universal Android thermal guard using `AThermal_getCurrentThermalStatus` (API 30+).
+/// Gently steps down FPS before OEM thermal policies violently chop frame pacing to choppy
+/// 45-55 FPS, with hysteresis so the cap does not oscillate. Disable via `KYORIN_THERMAL_GUARD=off`.
+pub fn thermal_fps_cap() -> Option<i32> {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    if !*ENABLED.get_or_init(|| std::env::var("KYORIN_THERMAL_GUARD").as_deref() != Ok("off")) {
+        return None;
+    }
+    struct GuardState {
+        last_poll: Option<std::time::Instant>,
+        cap: Option<i32>,
+    }
+    static STATE: std::sync::Mutex<GuardState> = std::sync::Mutex::new(GuardState {
+        last_poll: None,
+        cap: None,
+    });
+    let Ok(mut state) = STATE.lock() else {
+        return None;
+    };
+    let now = std::time::Instant::now();
+    if state
+        .last_poll
+        .is_some_and(|at| now.duration_since(at) < std::time::Duration::from_secs(4))
+    {
+        return state.cap;
+    }
+    state.last_poll = Some(now);
+    let Some(status) = thermal_status() else {
+        return state.cap;
+    };
+    let next = match status {
+        s if s >= 5 => Some(30),
+        4 => Some(45),
+        3 => Some(60),
+        2 => state.cap, // hysteresis: hold current cap while MODERATE
+        _ => None,      // cooled to NONE/LIGHT: restore full FPS
+    };
+    if next != state.cap {
+        log::info!("Kyorin: thermal guard status={status}, FPS cap -> {next:?}");
+        state.cap = next;
+    }
+    state.cap
+}
+
 /// Functions of libandroid.so newer than Android 8, looked up at run time like `thermal`.
 struct FrameHints {
     /// ADPF's performance hint (Android 13): the manager's session for the render thread.

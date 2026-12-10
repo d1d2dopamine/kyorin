@@ -30,11 +30,18 @@ pub(super) fn mod_focus(focused: bool) -> bool {
 /// second. A paused game's menu draws its kept backdrop (`menu_blur_cache`) so cheaply that it
 /// ran at 300+ FPS, warming the phone for nothing. A computer keeps its limit.
 pub(super) fn menu_frame_cap(limit: i32, has_screen: bool) -> i32 {
-    if cfg!(target_os = "android") && has_screen {
+    let mut capped = if cfg!(target_os = "android") && has_screen {
         limit.min(60)
     } else {
         limit
+    };
+    #[cfg(target_os = "android")]
+    if capped > 0
+        && let Some(thermal) = crate::android::thermal_fps_cap()
+    {
+        capped = capped.min(thermal);
     }
+    capped
 }
 
 impl crate::game::ClientGame<'_> {
