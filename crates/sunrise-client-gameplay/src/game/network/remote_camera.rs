@@ -763,7 +763,13 @@ impl ClientGame<'_> {
             .held()
             .into_iter()
             .chain(self.common.offhand.as_ref())
-            .any(|s| self.items().get(&s.item).is_some_and(|i| i.block.is_some()));
+            .any(|s| {
+                self.common
+                    .res
+                    .items()
+                    .get(&s.item)
+                    .is_some_and(|i| i.block.is_some())
+            });
         if !has_block {
             return None;
         }
