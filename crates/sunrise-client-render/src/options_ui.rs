@@ -266,6 +266,13 @@ impl Opt {
             Opt::TouchAttackButtonLook => "Look while interacting",
             Opt::TouchBridgeMode => "Bridge Mode (Bedrock)",
             Opt::TouchTimedAttack => "Timed Attack (Full CD)",
+            Opt::TouchAutoSprintLock => "Auto-Sprint Lock",
+            Opt::TouchCombatHaptics => "Smart Combat Haptics",
+            Opt::TouchCompactHud => "Compact XYZ + FPS",
+            Opt::TouchArmorHud => "Armor Durability HUD",
+            Opt::TouchZoomButton => "Zoom Button",
+            Opt::TouchUtilityDrawer => "Utility Drawer (...)",
+            Opt::TouchLayoutPreset => "Layout Preset",
             Opt::TouchMouseSensitivity => "Virtual mouse sensitivity",
             Opt::TouchAnalog => "360-degree movement",
             Opt::TouchCircleSize => "Touch circle size",
@@ -662,6 +669,19 @@ impl Opt {
             ),
             Opt::TouchBridgeMode => Some(if s.touch.bridge_mode { "ON" } else { "OFF" }.into()),
             Opt::TouchTimedAttack => Some(if s.touch.timed_attack { "ON" } else { "OFF" }.into()),
+            Opt::TouchAutoSprintLock => {
+                Some(if s.touch.auto_sprint_lock { "ON" } else { "OFF" }.into())
+            }
+            Opt::TouchCombatHaptics => {
+                Some(if s.touch.combat_haptics { "ON" } else { "OFF" }.into())
+            }
+            Opt::TouchCompactHud => Some(if s.touch.compact_hud { "ON" } else { "OFF" }.into()),
+            Opt::TouchArmorHud => Some(if s.touch.armor_hud { "ON" } else { "OFF" }.into()),
+            Opt::TouchZoomButton => Some(if s.touch.zoom_button { "ON" } else { "OFF" }.into()),
+            Opt::TouchUtilityDrawer => {
+                Some(if s.touch.utility_drawer { "ON" } else { "OFF" }.into())
+            }
+            Opt::TouchLayoutPreset => Some(s.touch.kyorin_preset.label().into()),
             Opt::TouchControlHub => Some(
                 if s.touch.show_control_hub {
                     "ON"
@@ -1237,6 +1257,16 @@ impl Opt {
             Opt::TouchAttackButtonLook => s.touch.attack_button_look ^= true,
             Opt::TouchBridgeMode => s.touch.bridge_mode ^= true,
             Opt::TouchTimedAttack => s.touch.timed_attack ^= true,
+            Opt::TouchAutoSprintLock => s.touch.auto_sprint_lock ^= true,
+            Opt::TouchCombatHaptics => s.touch.combat_haptics ^= true,
+            Opt::TouchCompactHud => s.touch.compact_hud ^= true,
+            Opt::TouchArmorHud => s.touch.armor_hud ^= true,
+            Opt::TouchZoomButton => s.touch.zoom_button ^= true,
+            Opt::TouchUtilityDrawer => s.touch.utility_drawer ^= true,
+            Opt::TouchLayoutPreset => {
+                let next = s.touch.kyorin_preset.cycle(back);
+                s.touch.apply_kyorin_preset(next);
+            }
             Opt::TouchAttackSide => s.touch.attack_indicator_left ^= true,
             Opt::TouchSwapJumpSneak => s.touch.swap_jump_sneak ^= true,
             Opt::TouchAutoSprint => s.touch.sprint_with_joystick ^= true,
@@ -3651,13 +3681,23 @@ impl OptionsUi {
                 self.filter_option_rows(rows)
             }
             Page::Touch => {
-                let mut rows = vec![Row::Header("Movement & Look Sensitivity")];
+                let mut rows = vec![Row::Header("Kyorin Mobile Presets & Gameplay")];
+                rows.push(Row::Big(Opt::TouchLayoutPreset));
+                rows.extend(pairs(&[
+                    Opt::TouchBridgeMode,
+                    Opt::TouchTimedAttack,
+                    Opt::TouchAutoSprintLock,
+                    Opt::TouchCombatHaptics,
+                    Opt::TouchCompactHud,
+                    Opt::TouchArmorHud,
+                    Opt::TouchZoomButton,
+                    Opt::TouchUtilityDrawer,
+                ]));
+                rows.push(Row::Header("Movement & Look Sensitivity"));
                 rows.push(Row::Big(Opt::TouchMode));
                 rows.extend(pairs(&[
                     Opt::TouchCrosshairGestures,
                     Opt::TouchAttackButtonLook,
-                    Opt::TouchBridgeMode,
-                    Opt::TouchTimedAttack,
                     Opt::TouchSensitivity,
                     Opt::TouchSensitivityHorizontal,
                     Opt::TouchSensitivityVertical,

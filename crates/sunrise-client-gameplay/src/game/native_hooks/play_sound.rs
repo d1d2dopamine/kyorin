@@ -69,6 +69,12 @@ impl ClientGame<'_> {
     }
 
     fn fire_start(&mut self, prepared: PreparedPlay) -> PlayResult {
+        #[cfg(target_os = "android")]
+        self.kyorin_sound_combat_haptic(
+            &prepared.original.identifier,
+            prepared.original.position,
+            prepared.original.relative,
+        );
         let mut sound = Some(prepared.original.clone());
         self.native_play_sound(super::fire::PlaySoundCall {
             instance: prepared.instance,

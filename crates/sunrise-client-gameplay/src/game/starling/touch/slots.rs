@@ -46,6 +46,7 @@ const PANEL_GAP: f32 = 6.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PanelAction {
     ToggleQuickMove,
+    DepositMatching,
     Dec,
     Half,
     Inc,
@@ -1109,7 +1110,14 @@ impl crate::game::ClientGame<'_> {
             return None;
         };
         let has_pick = self.client.touch.slots.picked.is_some();
-        let h = if has_pick { 114.0 } else { 30.0 };
+        let has_container = self.has_storage_container();
+        let h = if has_pick {
+            114.0
+        } else if has_container {
+            54.0
+        } else {
+            30.0
+        };
         let x = if on_right {
             (right + PANEL_GAP).floor()
         } else {
@@ -1121,11 +1129,21 @@ impl crate::game::ClientGame<'_> {
         Some(([x, y, PANEL_W, h], on_right))
     }
 
+    fn has_storage_container(&self) -> bool {
+        self.client.screen == Screen::Inventory
+            && self.container.is_some()
+            && self.common.open_container_size() >= 5
+    }
+
     fn slot_panel_buttons(&self, rect: [f32; 4]) -> Vec<(PanelAction, [f32; 4])> {
         let [x, y, _, _] = rect;
         let ix = x + 4.0;
         if self.client.touch.slots.picked.is_none() {
-            return vec![(PanelAction::ToggleQuickMove, [ix, y + 5.0, 70.0, 20.0])];
+            let mut out = vec![(PanelAction::ToggleQuickMove, [ix, y + 5.0, 70.0, 20.0])];
+            if self.has_storage_container() {
+                out.push((PanelAction::DepositMatching, [ix, y + 29.0, 70.0, 20.0]));
+            }
+            return out;
         }
         vec![
             (PanelAction::Dec, [ix, y + 28.0, 22.0, 18.0]),
@@ -1189,6 +1207,37 @@ impl crate::game::ClientGame<'_> {
         match action {
             PanelAction::ToggleQuickMove => {
                 self.client.touch.slots.quick_move ^= true;
+            }
+            PanelAction::DepositMatching => {
+                if !self.has_storage_container() {
+                    return;
+                }
+                let container_stacks: Vec<ItemStack> = self
+                    .slots()
+                    .into_iter()
+                    .filter(|&s| (300..1000).contains(&s))
+                    .filter_map(|s| self.slot_view(s))
+                    .collect();
+                if container_stacks.is_empty() {
+                    return;
+                }
+                // Deposit matching stacks from the main inventory (9..36), keeping hotbar (0..9) safe.
+                let mut moved = false;
+                for slot in 9..36 {
+                    let Some(stack) = self.slot_view(slot) else {
+                        continue;
+                    };
+                    if container_stacks
+                        .iter()
+                        .any(|c| c.item == stack.item && c.extra == stack.extra)
+                    {
+                        self.touch_slot_click(event_loop, id, device, slot, MouseButton::Left, true);
+                        moved = true;
+                    }
+                }
+                if moved {
+                    self.touch_vibrate(14);
+                }
             }
             PanelAction::Dec | PanelAction::Inc | PanelAction::Half => {
                 self.slot_panel_step(action);
@@ -1265,15 +1314,26 @@ impl crate::game::ClientGame<'_> {
         let Some((p, stack)) = picked.zip(stack) else {
             let active = self.client.touch.slots.quick_move;
             let label = if active { "Move: ON" } else { "Move: OFF" };
-            if let Some((_, r)) = buttons.first() {
-                draw_vanilla_btn(
-                    batch,
-                    &self.client.gui.atlas,
-                    *r,
-                    label,
-                    true,
-                    active || lit == Some(PanelAction::ToggleQuickMove),
-                );
+            for (action, r) in buttons {
+                match action {
+                    PanelAction::ToggleQuickMove => draw_vanilla_btn(
+                        batch,
+                        &self.client.gui.atlas,
+                        r,
+                        label,
+                        true,
+                        active || lit == Some(PanelAction::ToggleQuickMove),
+                    ),
+                    PanelAction::DepositMatching => draw_vanilla_btn(
+                        batch,
+                        &self.client.gui.atlas,
+                        r,
+                        "Store Match",
+                        true,
+                        lit == Some(PanelAction::DepositMatching),
+                    ),
+                    _ => {}
+                }
             }
             return;
         };
@@ -1363,7 +1423,7 @@ impl crate::game::ClientGame<'_> {
                     true,
                     lit == Some(PanelAction::Drop),
                 ),
-                PanelAction::ToggleQuickMove => {}
+                PanelAction::ToggleQuickMove | PanelAction::DepositMatching => {}
             }
         }
     }

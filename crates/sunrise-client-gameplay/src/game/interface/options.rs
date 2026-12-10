@@ -952,6 +952,8 @@ impl crate::game::ClientGame<'_> {
                 self.client.gpu_culling_auto.reset();
             }
             let _ = r.set_gpu_culling(gpu_culling);
+            #[cfg(target_os = "android")]
+            r.set_indirect_draws(s.sunrise.android_multi_draw);
             r.update_output(
                 &s.sunrise,
                 &sunrise_gameplay_common::game::options_path()

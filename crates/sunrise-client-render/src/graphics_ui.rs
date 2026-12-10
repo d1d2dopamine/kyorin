@@ -128,6 +128,7 @@ pub enum H {
     RayTracing,
     /// Starling: Mali Fast Terrain (experimental), Adreno's terrain paths on Mali.
     MaliFastTerrain,
+    AndroidMultiDraw,
     /// Starling: Submit Thread, frames handed to the GPU from a thread of their own (`gfx::submit`).
     SubmitThread,
     /// Starling: Turn Off Heavy Packs, the safeguard that turns a shader pack off when the
@@ -608,6 +609,11 @@ pub fn rows() -> Vec<(Page, Vec<(&'static str, Vec<Setting>)>)> {
                             "Experimental: the cheaper terrain drawing Adreno gets, on Mali. Next start.",
                         ),
                         h(
+                            H::AndroidMultiDraw,
+                            None,
+                            "Experimental (Android): Vulkan multi-draw indirect for high render distances on modern GPUs.",
+                        ),
+                        h(
                             H::SubmitThread,
                             None,
                             "Frames go to the GPU from their own thread. Off if it stutters. Next start.",
@@ -1073,6 +1079,10 @@ impl H {
                 "Mali Fast Terrain (Experimental)",
                 on_off(g.mali_fast_terrain && crate::graphics::mali_fast_terrain_offered()),
             ),
+            H::AndroidMultiDraw => labelled(
+                "Fast Multi-Draw (Vulkan)",
+                on_off(g.android_multi_draw && cfg!(target_os = "android")),
+            ),
             H::SubmitThread => labelled("Submit Thread", on_off(g.submit_thread)),
             H::ShaderPackGuard => labelled("Turn Off Heavy Packs", on_off(g.shader_pack_guard)),
             H::HdrSmoothGradients => labelled(
@@ -1205,6 +1215,7 @@ impl H {
             H::TranslucentBatching => g.translucent_batching = !g.translucent_batching,
             H::RayTracing => g.ray_tracing = !g.ray_tracing,
             H::MaliFastTerrain => g.mali_fast_terrain = !g.mali_fast_terrain,
+            H::AndroidMultiDraw => g.android_multi_draw = !g.android_multi_draw,
             H::SubmitThread => g.submit_thread = !g.submit_thread,
             H::ShaderPackGuard => g.shader_pack_guard = !g.shader_pack_guard,
             H::PerfOverlay => sunrise_perf_overlay::step(back),
@@ -1289,6 +1300,9 @@ impl Item {
             Item::Sunrise(H::MaliFastTerrain) if !crate::graphics::mali_fast_terrain_offered() => {
                 Some("Your GPU or graphics API doesn't support it.")
             }
+            Item::Sunrise(H::AndroidMultiDraw) if !cfg!(target_os = "android") => {
+                Some("Android Vulkan setting.")
+            }
             Item::Sunrise(H::EntityCullingPrecheck)
                 if s.sunrise.entity_culling != EntityCullingMode::Asynchronous =>
             {
@@ -1341,6 +1355,9 @@ impl Item {
             Item::Sunrise(H::RayTracing) => g.ray_tracing && crate::graphics::ray_tracing_offered(),
             Item::Sunrise(H::MaliFastTerrain) => {
                 g.mali_fast_terrain && crate::graphics::mali_fast_terrain_offered()
+            }
+            Item::Sunrise(H::AndroidMultiDraw) => {
+                g.android_multi_draw && cfg!(target_os = "android")
             }
             Item::Sunrise(H::SubmitThread) => g.submit_thread,
             Item::Sunrise(H::ShaderPackGuard) => g.shader_pack_guard,
@@ -1449,6 +1466,7 @@ impl Item {
                         | H::TranslucentBatching
                         | H::RayTracing
                         | H::MaliFastTerrain
+                        | H::AndroidMultiDraw
                         | H::SubmitThread
                         | H::ShaderPackGuard
                         | H::GpuCulling

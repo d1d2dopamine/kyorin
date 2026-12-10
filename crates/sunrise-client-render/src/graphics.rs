@@ -903,6 +903,9 @@ pub struct Graphics {
     /// on a Mali GPU behind Android's Vulkan (`gfx::adreno::adreno_vulkan`). Off by default; saved
     /// only when on.
     pub mali_fast_terrain: bool,
+    /// Kyorin (Android): Experimental Vulkan multi-draw indirect for terrain sections on modern GPUs.
+    /// Off by default; saved only when on.
+    pub android_multi_draw: bool,
     /// Starling: Submit Thread, the frame's commands finished, submitted and presented on a thread of
     /// their own (`gfx::submit`). On by default; saved only when off. Applies at the next start.
     pub submit_thread: bool,
@@ -1033,6 +1036,7 @@ impl Default for Graphics {
             hdr_smooth_gradients: true,
             ray_tracing: false,
             mali_fast_terrain: false,
+            android_multi_draw: false,
             submit_thread: true,
             shader_pack_guard: true,
             shader_pack: String::new(),
@@ -1290,6 +1294,7 @@ impl Graphics {
                 "hdrSmoothGradients" => g.hdr_smooth_gradients = flag(g.hdr_smooth_gradients),
                 "rayTracing" => g.ray_tracing = flag(g.ray_tracing),
                 "maliFastTerrain" => g.mali_fast_terrain = flag(g.mali_fast_terrain),
+                "androidMultiDraw" => g.android_multi_draw = flag(g.android_multi_draw),
                 "submitThread" => g.submit_thread = flag(g.submit_thread),
                 "shaderPackGuard" => g.shader_pack_guard = flag(g.shader_pack_guard),
                 "graphicsApi" => g.api = GraphicsApi::from_name(value).unwrap_or_default(),
@@ -1408,6 +1413,9 @@ impl Graphics {
         }
         if self.mali_fast_terrain {
             text += "maliFastTerrain:true\n";
+        }
+        if self.android_multi_draw {
+            text += "androidMultiDraw:true\n";
         }
         if !self.submit_thread {
             text += "submitThread:false\n";
@@ -1804,6 +1812,7 @@ mod tests {
             hdr_smooth_gradients: false,
             ray_tracing: true,
             mali_fast_terrain: true,
+            android_multi_draw: true,
             submit_thread: false,
             shader_pack_guard: false,
             shader_pack: "Golden Hour".into(),

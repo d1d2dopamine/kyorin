@@ -37,7 +37,8 @@ pub use custom::CustomButton;
 pub use editor::{Editor, EditorDragKind, PickerStep};
 pub mod layout;
 pub use layout::{
-    Control, ControlStyle, JoystickMoveArea, JoystickStyle, Mode, Placement, PresetMeta, Settings,
+    Control, ControlStyle, JoystickMoveArea, JoystickStyle, KyorinLayoutPreset, Mode, Placement,
+    PresetMeta, Settings,
 };
 /// Entity-placement items retain short-tap placement, like building blocks.
 pub fn item_places_entity_on_tap(item: &str) -> bool {
@@ -186,6 +187,7 @@ enum Role {
     },
     Ignore,
     Shield,
+    Zoom,
     Button(Button),
 }
 
@@ -224,6 +226,12 @@ pub struct TouchControls {
     pub settings_requested: bool,
     pub debug_requested: bool,
     pub perspective_requested: bool,
+    pub hide_hud_requested: bool,
+    pub screenshot_requested: bool,
+    pub utility_drawer_open: bool,
+    pub zoom_held: bool,
+    pub sprint_locked: bool,
+    pub sprint_lock_pulse: bool,
     pub clicked: bool,
     pub context_use: bool,
     pub vertical_movement: bool,
@@ -275,6 +283,12 @@ impl Default for TouchControls {
             settings_requested: false,
             debug_requested: false,
             perspective_requested: false,
+            hide_hud_requested: false,
+            screenshot_requested: false,
+            utility_drawer_open: false,
+            zoom_held: false,
+            sprint_locked: false,
+            sprint_lock_pulse: false,
             clicked: false,
             context_use: false,
             vertical_movement: false,
@@ -419,8 +433,74 @@ impl TouchControls {
             && self.settings.mode != Mode::Dpad
             && self.settings.joystick_style.move_area != JoystickMoveArea::AbsoluteFixed
     }
+    fn kyorin_utility_drawer_active(&self) -> bool {
+        self.settings.utility_drawer
+            && self.editor.is_none()
+            && self.settings.control_style == ControlStyle::Mcpe
+            && !self.in_menu
+            && !self.inventory_mode
+    }
+    fn zoom_button_rect(&self) -> Option<[f32; 4]> {
+        if !self.settings.zoom_button
+            || self.editor.is_some()
+            || self.in_menu
+            || self.inventory_mode
+            || self.auxiliary_only
+            || self.settings.control_style != ControlStyle::Mcpe
+        {
+            return None;
+        }
+        let cx = if self.settings.left_handed { 0.065 } else { 0.935 };
+        let p = self.fit_placement(Placement::new(cx, 0.20, 0.092));
+        Some(p.rect(self.aspect()))
+    }
+    fn sprint_lock_chip_rect(&self) -> Option<[f32; 4]> {
+        if !self.sprint_locked
+            || !self.settings.auto_sprint_lock
+            || self.editor.is_some()
+            || self.in_menu
+            || self.inventory_mode
+            || self.auxiliary_only
+            || self.settings.mode == Mode::Dpad
+        {
+            return None;
+        }
+        let move_p = self.placement(Control::Move);
+        let cy = (move_p.center[1] - move_p.size * 0.72).clamp(0.14, 0.85);
+        let mut p = Placement::new(move_p.center[0], cy, 0.082);
+        p.width_ratio = 1.6;
+        Some(self.fit_placement(p).rect(self.aspect()))
+    }
+    fn utility_drawer_items(&self) -> [(&'static str, u8, [f32; 4]); 4] {
+        let anchor = self.placement(Control::Debug).rect(self.aspect());
+        let aspect = self.aspect();
+        let w = anchor[2].max(0.115 / aspect);
+        let h = 0.085;
+        let gap = 0.012;
+        let x = (anchor[0] + (anchor[2] - w) * 0.5).clamp(0.01, 1.0 - w - 0.01);
+        let y0 = (anchor[1] + anchor[3] + gap).min(1.0 - 4.0 * (h + gap));
+        [
+            ("F5", 0, [x, y0, w, h]),
+            ("F3", 1, [x, y0 + (h + gap), w, h]),
+            ("F1", 2, [x, y0 + 2.0 * (h + gap), w, h]),
+            ("F2", 3, [x, y0 + 3.0 * (h + gap), w, h]),
+        ]
+    }
     pub fn control_at_point(&self, point: [f32; 2]) -> bool {
-        self.custom_at(point).is_some() || self.control_at(point).is_some()
+        self.custom_at(point).is_some()
+            || self.control_at(point).is_some()
+            || self
+                .zoom_button_rect()
+                .is_some_and(|r| layout::contains(r, point))
+            || self
+                .sprint_lock_chip_rect()
+                .is_some_and(|r| layout::contains(r, point))
+            || (self.utility_drawer_open
+                && self.kyorin_utility_drawer_active()
+                && self
+                    .utility_drawer_items()
+                    .iter()
+                    .any(|(_, _, r)| layout::contains(*r, point)))
     }
     /// Inventory overlays retain custom key holds, but never apply world gestures.
     pub fn clear_world_gesture(&mut self) {
@@ -428,6 +508,9 @@ impl TouchControls {
             .retain(|_, (role, _)| matches!(role, Role::Ignore));
         self.passthrough_fingers.clear();
         self.sprint_latched = false;
+        self.sprint_locked = false;
+        self.zoom_held = false;
+        self.utility_drawer_open = false;
         self.pending = PadState::default();
         self.aim = None;
         self.tap_aim = None;
@@ -497,6 +580,9 @@ impl TouchControls {
         }
     }
     pub fn visible(&self, c: Control) -> bool {
+        if c == Control::Perspective && self.kyorin_utility_drawer_active() {
+            return false;
+        }
         if c == Control::Shield && !self.shield_available && self.editor.is_none() {
             return false;
         }
@@ -782,7 +868,7 @@ impl TouchControls {
                     Control::Chat => Some("chat"),
                     Control::Pause => Some("pause"),
                     Control::Settings => Some("settings"),
-                    Control::Debug => Some("debug"),
+                    Control::Debug if !self.kyorin_utility_drawer_active() => Some("debug"),
                     Control::Perspective => Some("perspective"),
                     _ => None,
                 };
@@ -814,6 +900,18 @@ impl TouchControls {
                 let bounds = [x, y, size, size];
                 match control {
                     Control::Chat => region(b, a, "gui", [200.0, 82.0, 18.0, 18.0], bounds, color),
+                    Control::Debug if self.kyorin_utility_drawer_active() => {
+                        let label = if self.utility_drawer_open { "x" } else { "..." };
+                        text_button(
+                            b,
+                            a,
+                            bounds,
+                            label,
+                            pressed || self.utility_drawer_open,
+                            color,
+                            false,
+                        );
+                    }
                     Control::Debug => region(b, a, "gui", [236.0, 82.0, 18.0, 18.0], bounds, color),
                     Control::Perspective => {
                         region(b, a, "gui", [236.0, 46.0, 18.0, 18.0], bounds, color)
@@ -871,6 +969,63 @@ impl TouchControls {
             }
         }
         self.draw_custom(b, a);
+        // Kyorin: Auto-Sprint Lock visual guide above the active joystick, plus [RUN] chip,
+        // vanilla Hold-to-Zoom [Z] button, and collapsible [...] utility drawer.
+        if self.editor.is_none() && !self.in_menu && !self.inventory_mode {
+            let hud_alpha = (0.72 * self.hud_opacity_scale.clamp(0.0, 1.0) * 255.0).round() as u8;
+            if self.settings.mode != Mode::Dpad
+                && self.settings.sprint_with_joystick
+                && self.settings.auto_sprint_lock
+            {
+                let radius = self.placement(Control::Move).size / 2.0;
+                if let Some((anchor, point)) = self.fingers.values().find_map(|(r, p)| match r {
+                    Role::Move(a) => Some((*a, *p)),
+                    _ => None,
+                }) {
+                    let dy = (anchor[1] - point[1]) / radius.max(0.01);
+                    if dy > 0.78 {
+                        let engaged = dy > 1.32 || self.sprint_locked;
+                        let lock_h = (0.068 * h).max(16.0);
+                        let lock_w = lock_h * 1.9;
+                        let lx = (anchor[0] * w - lock_w * 0.5).clamp(2.0, w - lock_w - 2.0);
+                        let ly = ((anchor[1] - radius * 1.45) * h - lock_h * 0.5)
+                            .clamp(2.0, h - lock_h - 2.0);
+                        let col = if engaged {
+                            rgba(170, 255, 170, hud_alpha.max(210))
+                        } else {
+                            rgba(235, 235, 235, hud_alpha)
+                        };
+                        text_button(b, a, [lx, ly, lock_w, lock_h], "LOCK", engaged, col, false);
+                    }
+                }
+            }
+            if let Some([rx, ry, rw, rh]) = self.sprint_lock_chip_rect() {
+                let col = rgba(170, 255, 170, hud_alpha.max(200));
+                text_button(b, a, [rx * w, ry * h, rw * w, rh * h], "RUN", true, col, false);
+            }
+            if let Some([zx, zy, zw, zh]) = self.zoom_button_rect() {
+                let col = if self.zoom_held {
+                    rgba(255, 255, 200, hud_alpha.max(215))
+                } else {
+                    rgba(255, 255, 255, hud_alpha)
+                };
+                text_button(
+                    b,
+                    a,
+                    [zx * w, zy * h, zw * w, zh * h],
+                    "Z",
+                    self.zoom_held,
+                    col,
+                    false,
+                );
+            }
+            if self.utility_drawer_open && self.kyorin_utility_drawer_active() {
+                let col = rgba(255, 255, 255, hud_alpha.max(215));
+                for (label, _, [dx, dy, dw, dh]) in self.utility_drawer_items() {
+                    text_button(b, a, [dx * w, dy * h, dw * w, dh * h], label, false, col, false);
+                }
+            }
+        }
         if self.editor.is_some() {
             self.draw_editor(b, a);
         } else if let Some(point) = self.pointer() {
@@ -926,6 +1081,10 @@ impl TouchControls {
         }
         if ended {
             self.passthrough_fingers.remove(&id);
+            let removed = self.fingers.remove(&id);
+            if matches!(removed, Some((Role::Zoom, _))) {
+                self.zoom_held = self.fingers.values().any(|(r, _)| matches!(r, Role::Zoom));
+            }
             if let Some((
                 Role::Look {
                     start,
@@ -935,7 +1094,7 @@ impl TouchControls {
                     ..
                 },
                 _,
-            )) = self.fingers.remove(&id)
+            )) = removed
                 && (!self.crosshair() || self.settings.crosshair_gestures)
                 && !dragged
                 && since.elapsed() < HOLD_DELAY
@@ -951,6 +1110,50 @@ impl TouchControls {
             return [0.0; 2];
         }
         if started {
+            if self.utility_drawer_open && self.kyorin_utility_drawer_active() {
+                if let Some((_, act, _)) = self
+                    .utility_drawer_items()
+                    .into_iter()
+                    .find(|(_, _, r)| layout::contains(*r, point))
+                {
+                    match act {
+                        0 => self.perspective_requested = true,
+                        1 => self.debug_requested = true,
+                        2 => self.hide_hud_requested = true,
+                        _ => self.screenshot_requested = true,
+                    }
+                    self.utility_drawer_open = false;
+                    self.clicked = true;
+                    self.fingers.insert(id, (Role::Ignore, point));
+                    return [0.0; 2];
+                }
+                if self.control_at(point) == Some(Control::Debug) {
+                    self.utility_drawer_open = false;
+                    self.clicked = true;
+                    self.fingers.insert(id, (Role::Ignore, point));
+                    return [0.0; 2];
+                }
+                self.utility_drawer_open = false;
+            }
+            if self
+                .sprint_lock_chip_rect()
+                .is_some_and(|r| layout::contains(r, point))
+            {
+                self.sprint_locked = false;
+                self.clicked = true;
+                self.fingers.insert(id, (Role::Ignore, point));
+                return [0.0; 2];
+            }
+            if self
+                .zoom_button_rect()
+                .is_some_and(|r| layout::contains(r, point))
+            {
+                self.zoom_held = true;
+                self.clicked = true;
+                self.passthrough_fingers.insert(id);
+                self.fingers.insert(id, (Role::Zoom, point));
+                return [0.0; 2];
+            }
             let mut control = self.control_at(point);
             let has_move = self
                 .fingers
@@ -1025,6 +1228,11 @@ impl TouchControls {
                     self.settings_requested = true;
                     Role::Ignore
                 }
+                Some(Control::Debug) if self.kyorin_utility_drawer_active() => {
+                    self.utility_drawer_open = !self.utility_drawer_open;
+                    self.clicked = true;
+                    Role::Ignore
+                }
                 Some(Control::Debug) => {
                     self.debug_requested = true;
                     Role::Ignore
@@ -1060,12 +1268,21 @@ impl TouchControls {
                     self.sprint_latched = !self.sprint_latched;
                     Role::Ignore
                 }
-                Some(Control::Sneak) if self.vertical_movement => Role::Button(Button::RightStick),
+                Some(Control::Sneak) if self.vertical_movement => {
+                    self.sprint_locked = false;
+                    Role::Button(Button::RightStick)
+                }
                 Some(c) if self.placement(c).toggleable => {
+                    if c == Control::Sneak {
+                        self.sprint_locked = false;
+                    }
                     self.latched_controls ^= 1 << (c as u16);
                     Role::Ignore
                 }
                 Some(c) => {
+                    if c == Control::Sneak {
+                        self.sprint_locked = false;
+                    }
                     if self.placement(c).passthrough {
                         self.passthrough_fingers.insert(id);
                     }
@@ -1096,7 +1313,22 @@ impl TouchControls {
                 .is_some_and(|c| self.placement(c).passthrough);
         let attack_look =
             self.settings.attack_button_look && self.crosshair() && !self.inventory_mode;
+        let move_radius = (self.placement(Control::Move).size / 2.0).max(0.01);
+        let auto_sprint_lock = self.settings.mode != Mode::Dpad
+            && self.settings.sprint_with_joystick
+            && self.settings.auto_sprint_lock;
+        let mut lock_change: Option<bool> = None;
         if let Some((role, previous)) = self.fingers.get_mut(&id) {
+            if let Role::Move(anchor) = *role
+                && auto_sprint_lock
+            {
+                let dy = (anchor[1] - point[1]) / move_radius;
+                if dy > 1.32 {
+                    lock_change = Some(true);
+                } else if dy < -0.20 {
+                    lock_change = Some(false);
+                }
+            }
             let delta = if let Role::Look {
                 start,
                 dragged,
@@ -1116,13 +1348,14 @@ impl TouchControls {
                 } else {
                     [0.0; 2]
                 }
-            } else if (matches!(role, Role::Button(_) | Role::Shield)
-                && passthrough_at_point
-                && (!matches!(
-                    role,
-                    Role::Button(Button::RightTrigger | Button::LeftTrigger | Button::South)
-                        | Role::Shield
-                ) || self.settings.attack_button_look))
+            } else if matches!(role, Role::Zoom)
+                || (matches!(role, Role::Button(_) | Role::Shield)
+                    && passthrough_at_point
+                    && (!matches!(
+                        role,
+                        Role::Button(Button::RightTrigger | Button::LeftTrigger | Button::South)
+                            | Role::Shield
+                    ) || self.settings.attack_button_look))
                 || (attack_look
                     && matches!(
                         role,
@@ -1137,6 +1370,14 @@ impl TouchControls {
                 *previous = point;
                 [0.0; 2]
             };
+            if let Some(lock) = lock_change {
+                if lock && !self.sprint_locked {
+                    self.sprint_locked = true;
+                    self.sprint_lock_pulse = true;
+                } else if !lock && self.sprint_locked {
+                    self.sprint_locked = false;
+                }
+            }
             return delta;
         }
         [0.0; 2]
@@ -1161,6 +1402,12 @@ impl TouchControls {
         self.settings_requested = false;
         self.debug_requested = false;
         self.perspective_requested = false;
+        self.hide_hud_requested = false;
+        self.screenshot_requested = false;
+        self.utility_drawer_open = false;
+        self.zoom_held = false;
+        self.sprint_locked = false;
+        self.sprint_lock_pulse = false;
     }
     /// A short world tap never holds a mouse button into the next tick.
     /// Its item-use intent is resolved against the current entity target.
@@ -1240,9 +1487,11 @@ impl TouchControls {
                 }
             }
         }
+        let mut has_move = false;
         for (role, point) in self.fingers.values() {
             match role {
                 Role::Move(anchor) => {
+                    has_move = true;
                     let radius = self.placement(Control::Move).size / 2.0;
                     state.left = [
                         (point[0] - anchor[0]) * self.aspect() / radius,
@@ -1255,7 +1504,14 @@ impl TouchControls {
                     }
                     // Bedrock starts auto sprint beyond the joystick background,
                     // and stops it as soon as the finger returns inside it.
-                    let sprint = state.left[1] > 1.0;
+                    let sprint = state.left[1] > 1.0
+                        || (self.sprint_locked && self.settings.auto_sprint_lock);
+                    if self.sprint_locked
+                        && self.settings.auto_sprint_lock
+                        && self.settings.mode != Mode::Dpad
+                    {
+                        state.left[1] = state.left[1].max(1.0);
+                    }
                     let length = state.left[0].hypot(state.left[1]).max(1.0);
                     state.left = state.left.map(|v| v / length);
                     if self.settings.mode != Mode::Dpad
@@ -1270,6 +1526,17 @@ impl TouchControls {
                 Role::Button(b) => state.set(*b, true),
                 _ => {}
             }
+        }
+        if !has_move
+            && self.sprint_locked
+            && self.settings.auto_sprint_lock
+            && self.settings.sprint_with_joystick
+            && self.settings.mode != Mode::Dpad
+            && !self.in_menu
+            && !self.inventory_mode
+        {
+            state.left = [0.0, 1.0];
+            state.set(Button::LeftStick, true);
         }
         if !self.inventory_mode && !self.in_menu {
             for token in self.held_custom_tokens() {

@@ -210,6 +210,11 @@ impl ClientGame<'_> {
             false,
         );
         let mut degrees = vanilla;
+        #[cfg(target_os = "android")]
+        {
+            let zoom_scale = 1.0 - 0.72 * self.client.mobile.zoom_blend.clamp(0.0, 1.0);
+            degrees = (degrees * zoom_scale).clamp(1.0, 179.0);
+        }
         self.native_compute_fov(partial, camera, &mut degrees);
         if degrees.is_finite() && (1.0..=179.0).contains(&degrees) {
             degrees

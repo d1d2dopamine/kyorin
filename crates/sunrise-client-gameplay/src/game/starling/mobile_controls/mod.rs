@@ -33,6 +33,11 @@ pub(super) struct MobileControls {
     touch_unsaved: bool,
     /// Last game tick on which Kyorin's honest Timed Attack swung at 100% vanilla cooldown.
     last_timed_attack_tick: u64,
+    /// Kyorin Smart Combat Haptics: tracks weapon recharge & full bow/trident draw edges.
+    was_attack_charging: bool,
+    was_bow_full: bool,
+    /// Kyorin smooth OptiFine-style zoom blend (0.0 = normal FOV, 1.0 = zoomed in).
+    pub(in crate::game) zoom_blend: f32,
 }
 
 /// Whether the touch controls draw: their menu state `drawn` is this frame's `now` (not one
@@ -145,6 +150,10 @@ impl crate::game::ClientGame<'_> {
             || event.logical_key
                 == winit::keyboard::Key::Named(winit::keyboard::NamedKey::BrowserBack)
         {
+            if self.client.chat_ui.hide_gui {
+                self.client.chat_ui.hide_gui = false;
+                return true;
+            }
             if mobile_platform::active() {
                 mobile_platform::hide();
                 return true;
@@ -392,15 +401,77 @@ impl crate::game::ClientGame<'_> {
         }
         let tap = tc.take_tap();
         let timed_attack = tc.settings.timed_attack;
+        let combat_haptics = tc.settings.combat_haptics && tc.settings.vibrate;
+        let sprint_lock_pulse = std::mem::take(&mut tc.sprint_lock_pulse);
+        let zoom_target =
+            if tc.zoom_held && shown && !in_menu && !editing && self.client.screen == Screen::Playing {
+                1.0_f32
+            } else {
+                0.0_f32
+            };
+        let zoom_alpha = 1.0 - (-dt.clamp(0.001, 0.05) * 14.0).exp();
+        self.client.mobile.zoom_blend +=
+            (zoom_target - self.client.mobile.zoom_blend) * zoom_alpha;
+        if (self.client.mobile.zoom_blend - zoom_target).abs() < 0.002 {
+            self.client.mobile.zoom_blend = zoom_target;
+        }
 
         let chat = std::mem::take(&mut tc.chat_requested);
         let perspective = std::mem::take(&mut tc.perspective_requested);
         let debug = std::mem::take(&mut tc.debug_requested);
+        let hide_hud = std::mem::take(&mut tc.hide_hud_requested);
+        let screenshot = std::mem::take(&mut tc.screenshot_requested);
         let settings = std::mem::take(&mut tc.settings_requested);
         if self.pause || self.client.screen != Screen::Playing || !self.client.focused {
             if let Some(r) = self.client.remote.as_mut() {
                 r.starling.clear_gaps();
             }
+        }
+        if sprint_lock_pulse && combat_haptics {
+            mobile_platform::vibrate(sunrise_client::gamepad::Pulse {
+                millis: 12,
+                strong: 0.35,
+                weak: 0.60,
+            });
+        }
+        // Kyorin Smart Combat Haptics: crisp micro-pulses on 100% weapon cooldown and full bow/trident draw.
+        if shown && !in_menu && !editing && self.client.focused && self.client.screen == Screen::Playing {
+            let speed = self.client_main_hand_attack_speed();
+            let strength = self.client.hand_strength.scale(0.0, speed);
+            if strength < 0.90 {
+                self.client.mobile.was_attack_charging = true;
+            } else if self.client.mobile.was_attack_charging && strength >= 0.999 {
+                self.client.mobile.was_attack_charging = false;
+                if combat_haptics {
+                    mobile_platform::vibrate(sunrise_client::gamepad::Pulse {
+                        millis: 10,
+                        strong: 0.35,
+                        weak: 0.65,
+                    });
+                }
+            }
+            let bow_full = self.common.using.is_some_and(|(_, ticks)| {
+                self.common.use_start.item.as_ref().is_some_and(|s| match &*s.item {
+                    "minecraft:bow" => ticks >= 20,
+                    "minecraft:trident" => ticks >= 10,
+                    _ => false,
+                })
+            });
+            if bow_full && !self.client.mobile.was_bow_full {
+                self.client.mobile.was_bow_full = true;
+                if combat_haptics {
+                    mobile_platform::vibrate(sunrise_client::gamepad::Pulse {
+                        millis: 14,
+                        strong: 0.50,
+                        weak: 0.75,
+                    });
+                }
+            } else if !bow_full {
+                self.client.mobile.was_bow_full = false;
+            }
+        } else {
+            self.client.mobile.was_attack_charging = false;
+            self.client.mobile.was_bow_full = false;
         }
         if let Some(held_use) = tap {
             if self.pick_entity_hit().is_some()
@@ -446,6 +517,12 @@ impl crate::game::ClientGame<'_> {
         if debug {
             self.debug_key(KeyCode::F3, KeyAction::Press);
             self.debug_key(KeyCode::F3, KeyAction::Release);
+        }
+        if hide_hud {
+            self.toggle_hide_gui();
+        }
+        if screenshot {
+            self.screenshot_shortcut(KeyCode::F2, false);
         }
         if settings {
             self.client.mobile.ui.floating_menu = false;
@@ -693,12 +770,22 @@ impl crate::game::ClientGame<'_> {
             .chain(self.offhand.as_ref())
             .any(|s| sunrise_client::android_controls::projectile_crosshair(&s.item));
         self.client.mobile.controls.hold_uses_item = self.mobile_hold_uses_item();
+        if self.client.chat_ui.hide_gui
+            && t.phase == TouchPhase::Started
+            && self.client.mobile.controls.control_at(n)
+                == Some(sunrise_client::android_controls::Control::Debug)
+        {
+            self.client.chat_ui.hide_gui = false;
+            self.client.mobile.controls.ignore(t.id);
+            return;
+        }
         let delta = self.client.mobile.controls.update(
             t.id,
             n,
             t.phase == TouchPhase::Started,
             matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled),
         );
+        let zoom_scale = 1.0 - 0.72 * self.client.mobile.zoom_blend.clamp(0.0, 1.0);
         let turn = sunrise_client::android_controls::camera_delta_with_mouse(
             delta,
             w,
@@ -707,9 +794,7 @@ impl crate::game::ClientGame<'_> {
             self.client.settings.sensitivity as f32,
             self.client.settings.invert_x,
             self.client.settings.invert_y,
-            // Sunrise retired its mods' zoom (`native_zoom`): mods scale turning through
-            // `CalculatePlayerTurn` now, which a touch's turn doesn't go through.
-            1.0,
+            zoom_scale,
         );
         if self.client.mobile.ui.virtual_mouse {
             let speed = self
@@ -2521,6 +2606,44 @@ impl super::event_loop::EventLoopCtl for SyntheticLoop {
 }
 
 impl crate::game::ClientGame<'_> {
+    pub(in crate::game) fn kyorin_sound_combat_haptic(
+        &self,
+        identifier: &str,
+        pos: [f64; 3],
+        relative: bool,
+    ) {
+        if self.client.screen != Screen::Playing
+            || !self.client.mobile.controls.settings.combat_haptics
+            || !self.client.mobile.controls.settings.vibrate
+        {
+            return;
+        }
+        let near = relative
+            || self.common.player.as_ref().is_some_and(|p| {
+                let dx = pos[0] - p.position.x;
+                let dy = pos[1] - p.position.y;
+                let dz = pos[2] - p.position.z;
+                dx * dx + dy * dy + dz * dz <= 25.0
+            });
+        if !near {
+            return;
+        }
+        let id = identifier.trim_start_matches("minecraft:");
+        if id == "item.shield.block" {
+            mobile_platform::vibrate(sunrise_client::gamepad::Pulse {
+                millis: 24,
+                strong: 0.75,
+                weak: 0.90,
+            });
+        } else if id == "entity.player.attack.crit" {
+            mobile_platform::vibrate(sunrise_client::gamepad::Pulse {
+                millis: 18,
+                strong: 0.65,
+                weak: 0.85,
+            });
+        }
+    }
+
     pub(super) fn touch_entity_accepts_use(&mut self) -> bool {
         if [
             self.boat_hit().map(|h| h.1),

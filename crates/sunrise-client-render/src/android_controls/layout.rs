@@ -478,6 +478,29 @@ impl InputSelection {
         }
     }
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum KyorinLayoutPreset {
+    #[default]
+    Comfort,
+    ClawPvp,
+    Minimalist,
+}
+impl KyorinLayoutPreset {
+    pub const ALL: [Self; 3] = [Self::Comfort, Self::ClawPvp, Self::Minimalist];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Comfort => "2-Finger (Comfort)",
+            Self::ClawPvp => "3-4 Finger (Claw / PvP)",
+            Self::Minimalist => "Minimalist",
+        }
+    }
+    pub fn cycle(self, back: bool) -> Self {
+        let i = Self::ALL.iter().position(|&p| p == self).unwrap_or(0);
+        Self::ALL[(i + if back { Self::ALL.len() - 1 } else { 1 }) % Self::ALL.len()]
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -529,6 +552,27 @@ pub struct Settings {
     /// Honest PvP/PvE helper: holding Attack while aiming at an entity swings right at 100% vanilla cooldown.
     #[serde(default = "default_feedback_enabled")]
     pub timed_attack: bool,
+    /// Sliding the joystick above the sprint ring locks auto-sprint until pulled back or tapped.
+    #[serde(default = "default_feedback_enabled")]
+    pub auto_sprint_lock: bool,
+    /// Subtle combat micro-haptics (100% sword cooldown, full bow draw, shield block, crit hit).
+    #[serde(default = "default_feedback_enabled")]
+    pub combat_haptics: bool,
+    /// Compact vanilla-font XYZ coordinates and FPS counter in the top-left HUD corner.
+    #[serde(default = "default_feedback_enabled")]
+    pub compact_hud: bool,
+    /// Mini vanilla armor icons with durability bars beside the hotbar.
+    #[serde(default = "default_feedback_enabled")]
+    pub armor_hud: bool,
+    /// Hold-to-zoom vanilla touch button (OptiFine-style smooth FOV + damped aim).
+    #[serde(default = "default_feedback_enabled")]
+    pub zoom_button: bool,
+    /// Collapses rare utility buttons (F3, F5, F1, F2) into a single vanilla "..." drawer.
+    #[serde(default = "default_feedback_enabled")]
+    pub utility_drawer: bool,
+    /// Active Kyorin ergonomic touch layout preset.
+    #[serde(default)]
+    pub kyorin_preset: KyorinLayoutPreset,
     pub gyroscope: bool,
     pub gyro_sensitivity: f32,
     pub attack_indicator_left: bool,
@@ -694,6 +738,13 @@ impl Default for Settings {
             attack_button_look: true,
             bridge_mode: true,
             timed_attack: true,
+            auto_sprint_lock: true,
+            combat_haptics: true,
+            compact_hud: true,
+            armor_hud: true,
+            zoom_button: true,
+            utility_drawer: true,
+            kyorin_preset: KyorinLayoutPreset::Comfort,
             gyroscope: false,
             gyro_sensitivity: 1.0,
             attack_indicator_left: true,
@@ -1915,6 +1966,14 @@ impl Settings {
             let prev_ui_vibrate = self.ui_vibrate;
             let prev_hub = self.show_control_hub;
             let prev_auto_jump = self.auto_jump;
+            let prev_bridge = self.bridge_mode;
+            let prev_timed_attack = self.timed_attack;
+            let prev_auto_sprint_lock = self.auto_sprint_lock;
+            let prev_combat_haptics = self.combat_haptics;
+            let prev_compact_hud = self.compact_hud;
+            let prev_armor_hud = self.armor_hud;
+            let prev_zoom_button = self.zoom_button;
+            let prev_utility_drawer = self.utility_drawer;
             *self = Self::default_for_style(style);
             self.active_mcpe_preset = prev_mcpe;
             self.active_goy_preset = prev_goy;
@@ -1929,6 +1988,14 @@ impl Settings {
             self.ui_vibrate = prev_ui_vibrate;
             self.show_control_hub = prev_hub;
             self.auto_jump = prev_auto_jump;
+            self.bridge_mode = prev_bridge;
+            self.timed_attack = prev_timed_attack;
+            self.auto_sprint_lock = prev_auto_sprint_lock;
+            self.combat_haptics = prev_combat_haptics;
+            self.compact_hud = prev_compact_hud;
+            self.armor_hud = prev_armor_hud;
+            self.zoom_button = prev_zoom_button;
+            self.utility_drawer = prev_utility_drawer;
             match style {
                 ControlStyle::Mcpe => self.active_mcpe_preset = "default".into(),
                 ControlStyle::GoyControl => self.active_goy_preset = "default".into(),
@@ -1968,6 +2035,14 @@ impl Settings {
         loaded.ui_vibrate = active.ui_vibrate;
         loaded.show_control_hub = active.show_control_hub;
         loaded.auto_jump = active.auto_jump;
+        loaded.bridge_mode = active.bridge_mode;
+        loaded.timed_attack = active.timed_attack;
+        loaded.auto_sprint_lock = active.auto_sprint_lock;
+        loaded.combat_haptics = active.combat_haptics;
+        loaded.compact_hud = active.compact_hud;
+        loaded.armor_hud = active.armor_hud;
+        loaded.zoom_button = active.zoom_button;
+        loaded.utility_drawer = active.utility_drawer;
         match loaded.control_style {
             ControlStyle::Mcpe => loaded.active_mcpe_preset = loaded.preset_id.clone(),
             ControlStyle::GoyControl => loaded.active_goy_preset = loaded.preset_id.clone(),
@@ -1991,6 +2066,72 @@ impl Settings {
         self.save_to(&exported)?;
         Ok(exported)
     }
+    pub fn apply_kyorin_preset(&mut self, preset: KyorinLayoutPreset) {
+        self.kyorin_preset = preset;
+        let defaults = Self::default().layouts;
+        match preset {
+            KyorinLayoutPreset::Comfort => {
+                self.layouts = defaults;
+                self.utility_drawer = true;
+                self.offhand_button = false;
+                self.shield_button = true;
+                self.attack_button_look = true;
+            }
+            KyorinLayoutPreset::ClawPvp => {
+                let mut layouts = defaults;
+                for row in &mut layouts {
+                    // Left index finger: Attack + Shield drop-down
+                    row[Control::Attack as usize].center = [0.16, 0.24];
+                    row[Control::Attack as usize].size = 0.185;
+                    row[Control::Attack as usize].passthrough = true;
+                    row[Control::Shield as usize].center = [0.16, 0.44];
+                    row[Control::Shield as usize].size = 0.150;
+                    row[Control::Shield as usize].passthrough = true;
+                    // Right index finger: Sneak (quick crouch/strafe)
+                    row[Control::Sneak as usize].center = [0.84, 0.24];
+                    row[Control::Sneak as usize].size = 0.145;
+                    row[Control::Sneak as usize].passthrough = true;
+                    // Right thumb: Jump + Use + Offhand swap
+                    row[Control::Jump as usize].center = [0.90, 0.72];
+                    row[Control::Jump as usize].size = 0.190;
+                    row[Control::Jump as usize].passthrough = true;
+                    row[Control::Use as usize].center = [0.79, 0.58];
+                    row[Control::Use as usize].size = 0.185;
+                    row[Control::Use as usize].passthrough = true;
+                    row[Control::Offhand as usize].center = [0.81, 0.88];
+                    row[Control::Offhand as usize].size = 0.115;
+                    for p in row.iter_mut() {
+                        p.opacity = 0.68;
+                    }
+                }
+                self.layouts = layouts;
+                self.mode = Mode::Crosshair;
+                self.utility_drawer = true;
+                self.offhand_button = true;
+                self.shield_button = true;
+                self.attack_button_look = true;
+            }
+            KyorinLayoutPreset::Minimalist => {
+                let mut layouts = defaults;
+                for row in &mut layouts {
+                    row[Control::Attack as usize].size = 0.160;
+                    row[Control::Use as usize].size = 0.160;
+                    row[Control::Jump as usize].size = 0.160;
+                    row[Control::Sneak as usize].size = 0.125;
+                    row[Control::Shield as usize].size = 0.130;
+                    for p in row.iter_mut() {
+                        p.opacity = 0.42;
+                    }
+                }
+                self.layouts = layouts;
+                self.utility_drawer = true;
+                self.offhand_button = false;
+                self.attack_button_look = true;
+            }
+        }
+        self.sanitize();
+    }
+
     pub fn crosshair(&self) -> bool {
         self.mode == Mode::Crosshair || self.split_controls
     }

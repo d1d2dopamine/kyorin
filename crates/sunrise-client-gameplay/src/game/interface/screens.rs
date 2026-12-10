@@ -482,6 +482,15 @@ impl crate::game::ClientGame<'_> {
         for button in layout.buttons.iter().skip(3) {
             draw_pause_button(batch, &mut tooltip, button);
         }
+        #[cfg(target_os = "android")]
+        {
+            for &(x, y, bw, id) in &self.kyorin_pause_quick_buttons(&layout.buttons) {
+                let is_focused = self.client.pause_focus == Some(id);
+                let hover = ui::hovered(self.client.cursor, x, y, bw, 20.0) || is_focused;
+                let label = Text::literal(self.kyorin_pause_quick_label(id));
+                ui::button(batch, atlas, x, y, bw, 20.0, &label, true, hover);
+            }
+        }
         self.draw_screen_phase(batch, sunrise_client::screen_draw::RenderPhase::Foreground);
         // SpriteIconButton.withTootip: the label as a tooltip.
         if let Some(tip) = tooltip {
@@ -531,9 +540,96 @@ impl crate::game::ClientGame<'_> {
                 }
             }
             2 => self.close_world()?,
+            #[cfg(target_os = "android")]
+            30 => self.kyorin_cycle_perf_profile(),
+            #[cfg(target_os = "android")]
+            31 => self.kyorin_cycle_far_horizon(),
             _ => {}
         }
         Ok(())
+    }
+    #[cfg(target_os = "android")]
+    fn kyorin_pause_quick_buttons(
+        &self,
+        buttons: &[(f32, f32, f32, &'static str, u8, bool)],
+    ) -> [(f32, f32, f32, u8); 2] {
+        let (x0, bottom_y) = buttons
+            .last()
+            .map_or((0.0, 170.0), |&(x, y, ..)| (x, y + 26.0));
+        [(x0, bottom_y, 98.0, 30), (x0 + 106.0, bottom_y, 98.0, 31)]
+    }
+    #[cfg(target_os = "android")]
+    fn kyorin_pause_quick_label(&self, id: u8) -> String {
+        let s = &self.client.settings;
+        match id {
+            30 => {
+                if s.vsync && s.max_fps <= 60 {
+                    "Perf: Cool 60".into()
+                } else if s.vsync && s.max_fps <= 95 {
+                    "Perf: Balanced".into()
+                } else if !s.vsync && s.max_fps >= 100 {
+                    "Perf: 120 Hz".into()
+                } else {
+                    "Perf: Custom".into()
+                }
+            }
+            31 => match s.sunrise.lod_distance {
+                0 => "LOD: OFF".into(),
+                d => format!("LOD: {d} ch"),
+            },
+            _ => String::new(),
+        }
+    }
+    #[cfg(target_os = "android")]
+    fn kyorin_cycle_perf_profile(&mut self) {
+        let s = &mut self.client.settings;
+        if s.vsync && s.max_fps <= 60 {
+            // Cool 60 -> Balanced (90 FPS, 12 chunks)
+            s.vsync = true;
+            s.max_fps = 90;
+            s.render_distance = 12;
+            s.sunrise.upload_budget_kib = 2048;
+        } else if s.vsync && s.max_fps <= 95 {
+            // Balanced -> Smooth 120 Hz (120 FPS, VSync off, 10 chunks)
+            s.vsync = false;
+            s.max_fps = 120;
+            s.render_distance = 10;
+            s.sunrise.upload_budget_kib = 3072;
+        } else {
+            // Smooth / Custom -> Cool 60 (60 FPS, VSync on, 10 chunks)
+            s.vsync = true;
+            s.max_fps = 60;
+            s.render_distance = 10;
+            s.sunrise.upload_budget_kib = 2048;
+        }
+        let path = Self::options_path();
+        self.client.settings.save(&path);
+        if let Some(dir) = path.parent() {
+            self.client.settings.sunrise.save(dir);
+        }
+        self.apply_settings();
+    }
+    #[cfg(target_os = "android")]
+    fn kyorin_cycle_far_horizon(&mut self) {
+        let s = &mut self.client.settings;
+        let next_lod = match s.sunrise.lod_distance {
+            0 => 48,
+            1..=55 => 64,
+            _ => 0,
+        };
+        s.sunrise.lod_distance = next_lod;
+        if next_lod > 0 {
+            s.sunrise.far_detail = sunrise_client::graphics::FarDetail::Mobile;
+            if s.render_distance > 12 {
+                s.render_distance = 10;
+            }
+        }
+        let path = Self::options_path();
+        self.client.settings.save(&path);
+        if let Some(dir) = path.parent() {
+            self.client.settings.sunrise.save(dir);
+        }
+        self.apply_settings();
     }
     /// The registered full-width rows above Options, by their title.
     fn pause_rows(&self) -> impl Iterator<Item = (&'static str, u8)> {
@@ -629,6 +725,13 @@ impl crate::game::ClientGame<'_> {
                     }))
                 .then_some(10)
             });
+        #[cfg(target_os = "android")]
+        let hit = hit.or_else(|| {
+            self.kyorin_pause_quick_buttons(&layout.buttons)
+                .into_iter()
+                .find(|&(x, y, bw, _)| ui::hovered(self.client.cursor, x, y, bw, 20.0))
+                .map(|(_, _, _, id)| id)
+        });
         if let Some(id) = hit {
             self.client.pause_focus = Some(id);
             self.play_audio_button_click();
