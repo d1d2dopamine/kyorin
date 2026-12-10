@@ -744,6 +744,122 @@ impl ClientGame<'_> {
             .then_some(hit)
     }
 
+    /// Kyorin Bedrock-style Bridge Mode: when aiming into open air while looking slightly down
+    /// with a placeable block in either hand, resolve a vanilla side-face hit on the supporting
+    /// floor block directly under/ahead of the player so the next bridge block previews and places
+    /// forward without pixel-hunting the rear block face.
+    #[cfg(target_os = "android")]
+    pub(in crate::game) fn bridge_place_hit(&self) -> Option<super::Hit> {
+        if !self.client.mobile.controls.settings.bridge_mode
+            || !self.may_build()
+            || self.common.spectator()
+            || self.entity_targeted()
+            || self.pick().is_some()
+        {
+            return None;
+        }
+        let has_block = self
+            .common
+            .held()
+            .into_iter()
+            .chain(self.common.offhand.as_ref())
+            .any(|s| self.items().get(&s.item).is_some_and(|i| i.block.is_some()));
+        if !has_block {
+            return None;
+        }
+        let (eye, look) = self.aim()?;
+        // Looking downward at a natural bridging angle (~13°..82° below horizon).
+        if look[1] > -0.22 || look[1] < -0.99 {
+            return None;
+        }
+        if look[0].hypot(look[2]) < 0.08 {
+            return None;
+        }
+        let (dx, dz) = if look[0].abs() >= look[2].abs() {
+            (if look[0] >= 0.0 { 1 } else { -1 }, 0)
+        } else {
+            (0, if look[2] >= 0.0 { 1 } else { -1 })
+        };
+        let player = self.common.player.as_ref()?;
+        let feet = player.position;
+        let fx = feet.x.floor() as i32;
+        let fy = (feet.y - 0.05).floor() as i32;
+        let fz = feet.z.floor() as i32;
+        let facts = self.common.res.facts();
+        let is_support = |x: i32, y: i32, z: i32| -> bool {
+            let state = self.common.world.block(x, y, z);
+            if facts.is_air(state) {
+                return false;
+            }
+            let f = facts.get(state);
+            !f.replaceable && f.fluid == sunrise_items::blocks::Fluid::None
+        };
+        let is_replaceable = |x: i32, y: i32, z: i32| -> bool {
+            let state = self.common.world.block(x, y, z);
+            facts.is_air(state) || facts.get(state).replaceable
+        };
+        let reach_sq = self.common.block_reach * self.common.block_reach;
+        let try_support = |sx: i32, sy: i32, sz: i32| -> Option<super::Hit> {
+            let (tx, ty, tz) = (sx + dx, sy, sz + dz);
+            if !is_replaceable(tx, ty, tz) {
+                return None;
+            }
+            // Reject placement if the target block overlaps the player's body AABB.
+            let overlaps_player = f64::from(tx) < feet.x + 0.3
+                && f64::from(tx + 1) > feet.x - 0.3
+                && f64::from(ty) < feet.y + 1.8
+                && f64::from(ty + 1) > feet.y
+                && f64::from(tz) < feet.z + 0.3
+                && f64::from(tz + 1) > feet.z - 0.3;
+            if overlaps_player {
+                return None;
+            }
+            let point = [
+                f64::from(sx) + 0.5 + 0.5 * f64::from(dx),
+                f64::from(sy) + 0.5,
+                f64::from(sz) + 0.5 + 0.5 * f64::from(dz),
+            ];
+            let d2 = (point[0] - eye[0]).powi(2)
+                + (point[1] - eye[1]).powi(2)
+                + (point[2] - eye[2]).powi(2);
+            if d2 > reach_sq {
+                return None;
+            }
+            Some(super::Hit {
+                pos: [sx, sy, sz],
+                face: [dx, 0, dz],
+                point,
+                inside: false,
+            })
+        };
+
+        for step in 0..=2 {
+            let (sx, sy, sz) = (fx + dx * step, fy, fz + dz * step);
+            if is_support(sx, sy, sz) {
+                if let Some(hit) = try_support(sx, sy, sz) {
+                    return Some(hit);
+                }
+            } else if step == 0 {
+                // Player may be sneaking slightly past the block edge: check one block behind.
+                let (bx, by, bz) = (fx - dx, fy, fz - dz);
+                if is_support(bx, by, bz)
+                    && let Some(hit) = try_support(bx, by, bz)
+                {
+                    return Some(hit);
+                }
+                break;
+            } else {
+                break;
+            }
+        }
+        None
+    }
+
+    #[cfg(not(target_os = "android"))]
+    pub(in crate::game) fn bridge_place_hit(&self) -> Option<super::Hit> {
+        None
+    }
+
     /// `GameRenderer.shouldRenderBlockOutline` evaluated against an optional targeted block hit.
     pub fn should_render_block_outline_for_hit(&self, hit: Option<&super::Hit>) -> bool {
         let Some(cam) = self.camera_subject().filter(|c| c.is_player) else {

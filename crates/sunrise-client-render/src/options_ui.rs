@@ -264,6 +264,8 @@ impl Opt {
             Opt::TouchUiVibration => "UI vibration",
             Opt::TouchGameVibration => "Gameplay vibration",
             Opt::TouchAttackButtonLook => "Look while interacting",
+            Opt::TouchBridgeMode => "Bridge Mode (Bedrock)",
+            Opt::TouchTimedAttack => "Timed Attack (Full CD)",
             Opt::TouchMouseSensitivity => "Virtual mouse sensitivity",
             Opt::TouchAnalog => "360-degree movement",
             Opt::TouchCircleSize => "Touch circle size",
@@ -658,6 +660,8 @@ impl Opt {
                 }
                 .into(),
             ),
+            Opt::TouchBridgeMode => Some(if s.touch.bridge_mode { "ON" } else { "OFF" }.into()),
+            Opt::TouchTimedAttack => Some(if s.touch.timed_attack { "ON" } else { "OFF" }.into()),
             Opt::TouchControlHub => Some(
                 if s.touch.show_control_hub {
                     "ON"
@@ -1231,6 +1235,8 @@ impl Opt {
             Opt::TouchUiVibration => s.touch.ui_vibrate ^= true,
             Opt::TouchGameVibration => s.touch.vibrate ^= true,
             Opt::TouchAttackButtonLook => s.touch.attack_button_look ^= true,
+            Opt::TouchBridgeMode => s.touch.bridge_mode ^= true,
+            Opt::TouchTimedAttack => s.touch.timed_attack ^= true,
             Opt::TouchAttackSide => s.touch.attack_indicator_left ^= true,
             Opt::TouchSwapJumpSneak => s.touch.swap_jump_sneak ^= true,
             Opt::TouchAutoSprint => s.touch.sprint_with_joystick ^= true,
@@ -3650,6 +3656,8 @@ impl OptionsUi {
                 rows.extend(pairs(&[
                     Opt::TouchCrosshairGestures,
                     Opt::TouchAttackButtonLook,
+                    Opt::TouchBridgeMode,
+                    Opt::TouchTimedAttack,
                     Opt::TouchSensitivity,
                     Opt::TouchSensitivityHorizontal,
                     Opt::TouchSensitivityVertical,

@@ -191,7 +191,7 @@ impl crate::game::ClientGame<'_> {
                     Ok(release) => {
                         if let Some(r) = &release {
                             log::info!(
-                                "Sunrise: Starling {} is out (this is {current})",
+                                "Kyorin: {} is out (this is {current})",
                                 r.version
                             );
                         }
@@ -200,7 +200,10 @@ impl crate::game::ClientGame<'_> {
                             .unwrap_or_else(PoisonError::into_inner)
                             .release = release;
                     }
-                    Err(e) => log::info!("Sunrise: could not look for a newer Starling: {e}"),
+                    Err(e) if e.contains("404") => {
+                        log::info!("Kyorin: no stable release published yet");
+                    }
+                    Err(e) => log::info!("Kyorin: could not check for updates: {e}"),
                 });
             return;
         }

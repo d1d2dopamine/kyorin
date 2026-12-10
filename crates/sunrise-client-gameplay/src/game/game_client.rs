@@ -4610,6 +4610,29 @@ impl crate::game::ClientGame<'_> {
                     });
                 self.outline_edges_iter(state, h.pos).collect()
             })
+            .or_else(|| {
+                // Kyorin Bridge Mode: draw a native vanilla cube outline at the forward placement cell.
+                if self.touch_hides_outline() || !self.should_render_block_outline_for_hit(None) {
+                    return None;
+                }
+                let bh = self.bridge_place_hit()?;
+                let target = bh.beside();
+                Some(
+                    sunrise_items::blocks::cube_edges()
+                        .into_iter()
+                        .map(|e| {
+                            [
+                                f64::from(target[0]) + e[0],
+                                f64::from(target[1]) + e[1],
+                                f64::from(target[2]) + e[2],
+                                f64::from(target[0]) + e[3],
+                                f64::from(target[1]) + e[4],
+                                f64::from(target[2]) + e[5],
+                            ]
+                        })
+                        .collect(),
+                )
+            })
             .unwrap_or_default();
         pr.lap("pr_outline");
         let title = self.shows_panorama();

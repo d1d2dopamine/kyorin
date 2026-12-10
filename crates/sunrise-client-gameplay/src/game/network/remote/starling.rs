@@ -128,6 +128,13 @@ impl State {
         *t += ticks;
     }
 
+    /// Clear tick/movement gap timers (e.g. while paused or unfocused) so pausing single-player
+    /// does not spam fake stall logs when resuming.
+    pub(in crate::game) fn clear_gaps(&mut self) {
+        self.tick_end_at = None;
+        self.moved_at = None;
+    }
+
     /// A tick ended to the server (ClientTickEnd went).
     pub(super) fn tick_ended(&mut self) {
         self.count_rate(0, 1);

@@ -977,21 +977,29 @@ impl Default for Graphics {
             blue_map: crate::bluemap::Settings::default(),
             cave_culling: true,
             gpu_culling: GpuCullingMode::Off,
-            entity_culling: EntityCullingMode::Off,
+            entity_culling: if cfg!(target_os = "android") {
+                EntityCullingMode::Asynchronous
+            } else {
+                EntityCullingMode::Off
+            },
             entity_culling_precheck: 64,
-            particle_culling: ParticleCullingMode::Off,
+            particle_culling: if cfg!(target_os = "android") {
+                ParticleCullingMode::Asynchronous
+            } else {
+                ParticleCullingMode::Off
+            },
             leaf_culling: LeafCullingMode::Off,
             opaque_ice: false,
-            cache_shulker_boxes: false,
+            cache_shulker_boxes: cfg!(target_os = "android"),
             // Sign text has used its renderer cache independently of the new model caches.
             cache_signs: true,
-            cache_decorated_pots: false,
-            cache_bells: false,
-            cache_chests: false,
-            cache_banners: false,
-            cache_copper_golem_statues: false,
+            cache_decorated_pots: cfg!(target_os = "android"),
+            cache_bells: cfg!(target_os = "android"),
+            cache_chests: cfg!(target_os = "android"),
+            cache_banners: cfg!(target_os = "android"),
+            cache_copper_golem_statues: cfg!(target_os = "android"),
             chunk_updates: 0,
-            upload_budget_kib: 0,
+            upload_budget_kib: if cfg!(target_os = "android") { 2048 } else { 0 },
             texture_budget_mib: 0,
             sky: true,
             fog: true,

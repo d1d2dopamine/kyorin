@@ -294,7 +294,7 @@ pub fn export_from(home: &Path, player: &Path) -> Result<PathBuf, String> {
     flush();
     let dir = home.join("performance");
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let path = dir.join(format!("starling-diagnostics-{}.zip", timestamp()));
+    let path = dir.join(format!("kyorin-diagnostics-{}.zip", timestamp()));
     let stage = path.with_extension("partial");
     let result = (|| -> Result<(), Box<dyn std::error::Error>> {
         let mut files = Vec::new();
@@ -435,8 +435,10 @@ pub fn export_from(home: &Path, player: &Path) -> Result<PathBuf, String> {
         .flatten()
         .map(|e| e.path())
         .filter(|p| {
-            p.file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with("starling-diagnostics-"))
+            p.file_name().is_some_and(|n| {
+                let s = n.to_string_lossy();
+                s.starts_with("kyorin-diagnostics-") || s.starts_with("starling-diagnostics-")
+            })
                 && p.extension().is_some_and(|s| s == "zip")
         })
         .collect();

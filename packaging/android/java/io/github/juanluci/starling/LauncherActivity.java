@@ -67,7 +67,7 @@ public final class LauncherActivity extends Activity {
         } else if (file != null) {
             final AlertDialog copying =
                     new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                            .setMessage("Handing the file to Starling...")
+                            .setMessage("Handing the file to Kyorin...")
                             .setCancelable(false)
                             .show();
             receive(this, file, new Runnable() {
@@ -113,7 +113,7 @@ public final class LauncherActivity extends Activity {
         }
         // The game says why it starts again (the world's mods, the launcher...); else, generic.
         setContentView(new RestartView(this,
-                message != null && !message.isEmpty() ? message : "Starting Starling again…",
+                message != null && !message.isEmpty() ? message : "Starting Kyorin again…",
                 restartLook(this)));
         View decor = getWindow().getDecorView();
         if (Build.VERSION.SDK_INT >= 30) {
@@ -139,8 +139,8 @@ public final class LauncherActivity extends Activity {
      * track. Horizon Android's default dark theme when there are none.
      */
     private static int[] restartLook(Context context) {
-        int[] look = {0xFF13111C, 0xFF1E1A2B, 0xFF5A5468, 0xFF8B78F0, 0xFFF5F2FC, 0xFFA39BBF,
-                0xFF2C2839};
+        int[] look = {0xFF0F141A, 0xFF17202A, 0xFF334354, 0xFF7BA7C2, 0xFFF1F5F9, 0xFF94A3B8,
+                0xFF1E2936};
         File file = new File(context.getFilesDir(), "restart-look");
         try (FileInputStream in = new FileInputStream(file)) {
             byte[] bytes = new byte[256];
@@ -234,23 +234,24 @@ public final class LauncherActivity extends Activity {
             stroke((cx - plateR) * u, (cy - plateR) * u, plateR * 2 * u, plateR * 2 * u,
                     plateR * 0.32f * u, 1.4f * u, alpha(plateBorder, 0.85f));
             float barW = Math.max(size * 0.135f, 3f), barH = Math.max(size * 0.56f, 10f);
-            float offset = size * 0.185f;
-            rounded((cx - offset - barW / 2) * u, (cy - barH / 2) * u, barW * u, barH * u,
+            float stemX = cx - size * 0.19f;
+            float tipX = cx + size * 0.21f;
+            rounded((stemX - barW / 2) * u, (cy - barH / 2) * u, barW * u, barH * u,
                     barW / 2 * u, textColor);
-            rounded((cx + offset - barW / 2) * u, (cy - barH / 2) * u, barW * u, barH * u,
-                    barW / 2 * u, accent);
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeCap(Paint.Cap.ROUND);
             paint.setStrokeWidth(Math.max(barW * 0.92f, 2.5f) * u);
             paint.setColor(accent);
-            canvas.drawLine((cx - offset) * u, (cy + size * 0.065f) * u, (cx + offset) * u,
-                    (cy - size * 0.065f) * u, paint);
+            canvas.drawLine((stemX + size * 0.06f) * u, (cy + size * 0.01f) * u, tipX * u,
+                    (cy - barH * 0.44f) * u, paint);
+            canvas.drawLine((stemX + size * 0.11f) * u, (cy - size * 0.03f) * u,
+                    (tipX + size * 0.02f) * u, (cy + barH * 0.44f) * u, paint);
 
             float titleY = cy + size * 0.68f;
-            text("STARLING", cx * u, titleY * u, 24f * u,
+            text("KYORIN", cx * u, titleY * u, 24f * u,
                     Typeface.create("sans-serif-medium", Typeface.BOLD), textColor);
             float subY = titleY + 32f;
-            text("RUST EDITION  •  ANDROID LAUNCHER", cx * u, subY * u, 11.5f * u,
+            text("MINECRAFT IN RUST  •  BASED ON STARLING", cx * u, subY * u, 11.5f * u,
                     Typeface.create("sans-serif-medium", Typeface.NORMAL), alpha(muted, 0.9f));
             // Android is switching processes, so there is no percentage to report.
             float t = (SystemClock.uptimeMillis() - start) / 1000f;

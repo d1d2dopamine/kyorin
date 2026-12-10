@@ -231,7 +231,7 @@ pub fn export_file(
         ))
     } else {
         Ok(format!(
-            "Ready to export '{file_name}' via system Files > Starling."
+            "Ready to export '{file_name}' via system Files > Kyorin."
         ))
     }
 }

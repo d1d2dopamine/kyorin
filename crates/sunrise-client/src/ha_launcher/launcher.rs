@@ -144,7 +144,7 @@ impl Launcher {
             if let Err(error) = catalog.config.save(&home) {
                 log::warn!("Could not save graphics recovery choice: {error}");
             }
-            catalog.status = "Starling closed in the graphics driver last time. Using OpenGL ES; you can change Rendering mode in Settings.".into();
+            catalog.status = "Kyorin closed in the graphics driver last time. Using OpenGL ES; you can change Rendering mode in Settings.".into();
         }
         crate::ha_launcher::configure_input_mode(catalog.config.input_host);
         crate::ha_launcher::client::ui_theme::set_ui_scale_percent(catalog.config.ui_scale_percent);
@@ -251,7 +251,7 @@ impl Launcher {
             return Ok(());
         }
         let window =
-            Arc::new(events.create_window(Window::default_attributes().with_title("Starling"))?);
+            Arc::new(events.create_window(Window::default_attributes().with_title("Kyorin"))?);
         crate::ha_launcher::display::prepare(&window)?;
         // Starling's prepared resources, when there are any yet: the launcher shows before the
         // first preparing, with the theme's own faces (the boot screen's atlas).

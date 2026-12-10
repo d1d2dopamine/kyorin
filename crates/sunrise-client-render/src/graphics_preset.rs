@@ -154,7 +154,7 @@ pub fn apply_preset(preset: Preset, s: &mut Settings) {
     g.cache_banners = true;
     g.cache_copper_golem_statues = true;
     g.chunk_updates = 0;
-    g.upload_budget_kib = 0;
+    g.upload_budget_kib = if cfg!(target_os = "android") { 2048 } else { 0 };
     g.sky = true;
     g.fog = true;
     g.weather = true;

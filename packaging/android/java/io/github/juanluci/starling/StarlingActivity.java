@@ -184,7 +184,7 @@ public class StarlingActivity extends NativeActivity {
 
     /** Only the explicitly exported diagnostic ZIP is shared; no app data directory grant. */
     public void shareDiagnostic(final String name) {
-        if (!name.matches("starling-diagnostics-[0-9]+\\.zip")) return;
+        if (!name.matches("(kyorin|starling)-diagnostics-[0-9]+\\.zip")) return;
         runOnUiThread(new Runnable() {
             @Override public void run() {
                 Uri uri = Uri.parse("content://" + getPackageName() + ".updates/diagnostics/" + name);

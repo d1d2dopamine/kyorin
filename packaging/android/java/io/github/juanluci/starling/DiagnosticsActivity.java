@@ -164,7 +164,7 @@ public final class DiagnosticsActivity extends Activity {
         if (recovery) StartupRecovery.offered(this);
         File[] files = new File(getFilesDir(), "performance").listFiles();
         if (files != null) for (File file : files) {
-            if (file.isFile() && file.getName().matches("starling-diagnostics-[0-9]+\\.zip")
+            if (file.isFile() && file.getName().matches("(kyorin|starling)-diagnostics-[0-9]+\\.zip")
                     && (latest == null || latest.compareTo(file.getName()) < 0)) latest = file.getName();
         }
     }

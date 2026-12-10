@@ -1,6 +1,6 @@
 name: kyorin-android
 
-# Kyorin Android CI: builds arm64-v8a APK for Realme / modern Android phones
+# Kyorin Android CI: builds arm64-v8a APK for modern Android smartphones
 # and optionally publishes a direct-download APK to GitHub Releases so it can
 # be installed straight from a phone browser without adb.
 
@@ -8,12 +8,12 @@ on:
   workflow_dispatch:
     inputs:
       profile:
-        description: Cargo profile (quick = faster CI build, fast = release-optimized performance)
+        description: Cargo profile (fast = release-optimized performance, quick = faster CI build)
         type: choice
-        default: quick
+        default: fast
         options:
-          - quick
           - fast
+          - quick
       publish_release:
         description: Publish APK to GitHub Releases for 1-tap phone download
         type: boolean
@@ -44,7 +44,7 @@ jobs:
     env:
       ABI: arm64-v8a
       TARGET: aarch64-linux-android
-      PROFILE: ${{ startsWith(github.ref, 'refs/tags/v') && 'fast' || inputs.profile || 'quick' }}
+      PROFILE: ${{ startsWith(github.ref, 'refs/tags/v') && 'fast' || inputs.profile || 'fast' }}
     steps:
       - uses: actions/checkout@v4
 

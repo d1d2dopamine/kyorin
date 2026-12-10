@@ -237,10 +237,11 @@ fn seg_dist(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
 fn icon_hit(icon: Icon, u: f32, v: f32) -> bool {
     match icon {
         Icon::SunriseLogo => {
-            let left_bar = seg_dist(u, v, 0.22, 0.16, 0.22, 0.84) <= 0.095;
-            let right_bar = seg_dist(u, v, 0.78, 0.16, 0.78, 0.84) <= 0.095;
-            let bridge = seg_dist(u, v, 0.22, 0.56, 0.78, 0.42) <= 0.088;
-            left_bar || right_bar || bridge
+            // Minimalist geometric K mark for Kyorin
+            let stem = seg_dist(u, v, 0.26, 0.16, 0.26, 0.84) <= 0.095;
+            let upper = seg_dist(u, v, 0.34, 0.50, 0.76, 0.17) <= 0.088;
+            let lower = seg_dist(u, v, 0.42, 0.44, 0.78, 0.84) <= 0.088;
+            stem || upper || lower
         }
         Icon::ChevronDown => {
             seg_dist(u, v, 0.24, 0.38, 0.50, 0.64) <= 0.075
@@ -1791,12 +1792,13 @@ impl<'a> Ui<'a> {
         let bar_w = (size * 0.135).max(3.0);
         let bar_h = (size * 0.56).max(10.0);
         let bar_r = bar_w * 0.5;
-        let offset_x = size * 0.185;
+        let stem_x = cx - size * 0.19;
+        let tip_x = cx + size * 0.21;
 
-        // Left pillar sliding up into place
-        let left_slide = (1.0 - t_left) * (size * 0.24);
+        // Kyorin vertical stem sliding cleanly into place
+        let left_slide = (1.0 - t_left) * (size * 0.22);
         self.rounded(
-            cx - offset_x - bar_w * 0.5,
+            stem_x - bar_w * 0.5,
             cy - bar_h * 0.5 + left_slide,
             bar_w,
             bar_h,
@@ -1804,27 +1806,36 @@ impl<'a> Ui<'a> {
             color::with_alpha(theme.text_primary, t_left * a),
         );
 
-        // Right pillar sliding down into place
-        let right_slide = -(1.0 - t_right) * (size * 0.24);
-        self.rounded(
-            cx + offset_x - bar_w * 0.5,
-            cy - bar_h * 0.5 + right_slide,
-            bar_w,
-            bar_h,
-            bar_r,
-            color::with_alpha(theme.accent, t_right * a),
-        );
-
-        // Tilted sunrise bridge sweeping across from left pillar to right pillar
+        // Upper and lower diagonal arms of the Kyorin K mark in slate-blue accent
+        let dot_d = (bar_w * 0.92).max(2.5);
+        let steps = 14usize;
+        if t_right > 0.02 {
+            let x0 = stem_x + size * 0.06;
+            let y0 = cy + size * 0.01;
+            let x1 = tip_x;
+            let y1 = cy - bar_h * 0.44;
+            let active = ((steps as f32 * t_right).ceil() as usize).clamp(1, steps);
+            for i in 0..active {
+                let f = i as f32 / (steps.saturating_sub(1).max(1) as f32);
+                let px = x0 + (x1 - x0) * f;
+                let py = y0 + (y1 - y0) * f;
+                self.rounded(
+                    px - dot_d * 0.5,
+                    py - dot_d * 0.5,
+                    dot_d,
+                    dot_d,
+                    dot_d * 0.5,
+                    color::with_alpha(theme.accent, t_right * a),
+                );
+            }
+        }
         if t_bridge > 0.02 {
-            let x0 = cx - offset_x;
-            let y0 = cy + size * 0.065;
-            let x1 = cx + offset_x;
-            let y1 = cy - size * 0.065;
-            let steps = 15usize;
-            let active_steps = ((steps as f32 * t_bridge).ceil() as usize).clamp(1, steps);
-            let dot_d = (bar_w * 0.92).max(2.5);
-            for i in 0..active_steps {
+            let x0 = stem_x + size * 0.11;
+            let y0 = cy - size * 0.03;
+            let x1 = tip_x + size * 0.02;
+            let y1 = cy + bar_h * 0.44;
+            let active = ((steps as f32 * t_bridge).ceil() as usize).clamp(1, steps);
+            for i in 0..active {
                 let f = i as f32 / (steps.saturating_sub(1).max(1) as f32);
                 let px = x0 + (x1 - x0) * f;
                 let py = y0 + (y1 - y0) * f;
@@ -1840,8 +1851,8 @@ impl<'a> Ui<'a> {
         }
     }
 
-    /// Renders a clean, modern, minimal animated Sunrise intro screen centered on the
-    /// procedural Sunrise `H` logo with real initialization progress and smooth cross-dissolve.
+    /// Renders a clean, modern, minimal animated Kyorin intro screen centered on the
+    /// procedural Kyorin `K` mark with real initialization progress and smooth cross-dissolve.
     pub fn draw_sunrise_intro(&mut self, elapsed: f32, loading_progress: f32, status_text: &str) {
         let real_prog = loading_progress.clamp(0.0, 1.0);
         let dissolve = if real_prog >= 0.999 && elapsed > 1.15 {
@@ -1878,7 +1889,7 @@ impl<'a> Ui<'a> {
                 cx,
                 title_y,
                 color::with_alpha(theme.text_primary, title_t),
-                "STARLING",
+                "KYORIN",
             );
             let sub_y = title_y + 32.0;
             self.text_centered(
@@ -1887,7 +1898,7 @@ impl<'a> Ui<'a> {
                 cx,
                 sub_y,
                 color::with_alpha(theme.text_muted, title_t * 0.9),
-                "RUST EDITION  •  ANDROID LAUNCHER",
+                "MINECRAFT IN RUST  •  BASED ON STARLING",
             );
 
             // Real initialization progress indicator
@@ -1969,39 +1980,43 @@ fn wordmark(atlas: &HudAtlas, batch: &mut HudBatch) {
     let top = (ui.h - block) / 2.0;
     let cx = ui.w / 2.0;
 
-    // Crisp vector H mark centered symmetrically above the wordmark
+    // Crisp vector K mark centered symmetrically above the wordmark
     let mark_s = (size * 0.62).clamp(28.0, 52.0);
     let mark_cy = (top - mark_s * 0.72).max(mark_s * 0.6);
     let bar_w = (mark_s * 0.14).max(3.0);
     let bar_h = (mark_s * 0.56).max(10.0);
-    let off_x = mark_s * 0.18;
+    let stem_x = cx - mark_s * 0.19;
+    let tip_x = cx + mark_s * 0.21;
     let accent = active_theme().accent;
     ui.rounded(
-        cx - off_x - bar_w * 0.5,
+        stem_x - bar_w * 0.5,
         mark_cy - bar_h * 0.5,
         bar_w,
         bar_h,
         bar_w * 0.5,
         BOOT_TEXT,
     );
-    ui.rounded(
-        cx + off_x - bar_w * 0.5,
-        mark_cy - bar_h * 0.5,
-        bar_w,
-        bar_h,
-        bar_w * 0.5,
-        accent,
-    );
-    ui.rounded(
-        cx - off_x,
-        mark_cy - bar_w * 0.45,
-        off_x * 2.0,
-        bar_w * 0.9,
-        bar_w * 0.45,
-        accent,
-    );
+    let dot_d = (bar_w * 0.92).max(2.5);
+    for (x0, y0, x1, y1) in [
+        (stem_x + mark_s * 0.06, mark_cy + mark_s * 0.01, tip_x, mark_cy - bar_h * 0.44),
+        (stem_x + mark_s * 0.11, mark_cy - mark_s * 0.03, tip_x + mark_s * 0.02, mark_cy + bar_h * 0.44),
+    ] {
+        for i in 0..10 {
+            let f = i as f32 / 9.0;
+            let px = x0 + (x1 - x0) * f;
+            let py = y0 + (y1 - y0) * f;
+            ui.rounded(
+                px - dot_d * 0.5,
+                py - dot_d * 0.5,
+                dot_d,
+                dot_d,
+                dot_d * 0.5,
+                accent,
+            );
+        }
+    }
 
-    ui.text_centered(Face::SemiBold, size, cx, top, BOOT_TEXT, "Starling");
+    ui.text_centered(Face::SemiBold, size, cx, top, BOOT_TEXT, "Kyorin");
     let sub_y = top + size * 1.45 + small * 0.6;
     ui.text_centered(
         Face::Mono,
@@ -2009,7 +2024,7 @@ fn wordmark(atlas: &HudAtlas, batch: &mut HudBatch) {
         cx,
         sub_y,
         BOOT_LOG,
-        "Minecraft on Android, in Rust",
+        "Minecraft on Android, in Rust • Based on Starling",
     );
 
     // Symmetrical centered startup progress bar below the tagline
@@ -2099,6 +2114,7 @@ fn wrapping_lines(ui: &Ui, face: Face, size: f32, text: &str, max_w: f32) -> Vec
 #[serde(rename_all = "kebab-case")]
 pub enum ThemePreset {
     #[default]
+    KyorinSlate,
     ObsidianViolet,
     CyberCyan,
     EmeraldForest,
@@ -2110,7 +2126,8 @@ pub enum ThemePreset {
 }
 
 impl ThemePreset {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
+        Self::KyorinSlate,
         Self::ObsidianViolet,
         Self::CyberCyan,
         Self::EmeraldForest,
@@ -2123,6 +2140,7 @@ impl ThemePreset {
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::KyorinSlate => "Kyorin Slate",
             Self::ObsidianViolet => "Obsidian Violet",
             Self::CyberCyan => "Cyber Cyan",
             Self::EmeraldForest => "Emerald Forest",
@@ -2136,7 +2154,8 @@ impl ThemePreset {
 
     pub fn subtitle(self) -> &'static str {
         match self {
-            Self::ObsidianViolet => "Signature Sunrise dark violet",
+            Self::KyorinSlate => "Minimalist graphite with cool slate blue",
+            Self::ObsidianViolet => "Classic Sunrise dark violet",
             Self::CyberCyan => "Deep slate with electric cyan",
             Self::EmeraldForest => "Woodland moss with emerald mint",
             Self::CrimsonEmber => "Obsidian ruby with warm coral",
@@ -2150,7 +2169,10 @@ impl ThemePreset {
     /// Returns `(bg_rgb, surface_rgb, accent_rgb, grad_start_rgb, grad_mid_rgb, grad_end_rgb, is_light)`
     pub fn palette_rgb(self) -> (u32, u32, u32, u32, u32, u32, bool) {
         match self {
-            Self::ObsidianViolet | Self::Custom => (
+            Self::KyorinSlate | Self::Custom => (
+                0x0F141A, 0x17202A, 0x7BA7C2, 0x111A24, 0x162230, 0x0C1117, false,
+            ),
+            Self::ObsidianViolet => (
                 0x13111C, 0x1D192B, 0x9A7BFF, 0x161129, 0x1E1638, 0x0E0C16, false,
             ),
             Self::CyberCyan => (
@@ -2248,22 +2270,22 @@ impl GradientDirection {
 
 /// Curated palette swatches for quick one-tap selection in Launcher Settings -> Theme.
 pub const THEME_ACCENT_SWATCHES: [(u32, &str, &str); 8] = [
-    (0x9A7BFF, "#9A7BFF", "Violet"),
+    (0x7BA7C2, "#7BA7C2", "Kyorin Slate"),
     (0x38BDF8, "#38BDF8", "Cyan"),
+    (0x60A5FA, "#60A5FA", "Cobalt"),
     (0x34D399, "#34D399", "Emerald"),
+    (0x9A7BFF, "#9A7BFF", "Violet"),
     (0xF87171, "#F87171", "Crimson"),
     (0xFBBF24, "#FBBF24", "Amber"),
     (0xF472B6, "#F472B6", "Sakura"),
-    (0x60A5FA, "#60A5FA", "Cobalt"),
-    (0xA78BFA, "#A78BFA", "Iris"),
 ];
 
 pub const THEME_BG_SWATCHES_DARK: [(u32, &str, &str); 6] = [
-    (0x13111C, "#13111C", "Obsidian"),
+    (0x0F141A, "#0F141A", "Kyorin Graphite"),
     (0x0C131F, "#0C131F", "Abyss Blue"),
-    (0x0D1714, "#0D1714", "Deep Pine"),
-    (0x191013, "#191013", "Dark Ruby"),
     (0x141418, "#141418", "Carbon"),
+    (0x0D1714, "#0D1714", "Deep Pine"),
+    (0x13111C, "#13111C", "Obsidian"),
     (0x0A0A0E, "#0A0A0E", "OLED Pitch"),
 ];
 
@@ -2296,16 +2318,16 @@ pub struct LauncherThemeConfig {
 impl Default for LauncherThemeConfig {
     fn default() -> Self {
         Self {
-            preset: ThemePreset::ObsidianViolet,
+            preset: ThemePreset::KyorinSlate,
             appearance: ThemeAppearance::Dark,
             background_mode: BackgroundMode::Solid,
-            custom_bg_hex: "#13111C".into(),
-            custom_surface_hex: "#1D192B".into(),
-            custom_accent_hex: "#9A7BFF".into(),
+            custom_bg_hex: "#0F141A".into(),
+            custom_surface_hex: "#17202A".into(),
+            custom_accent_hex: "#7BA7C2".into(),
             gradient_direction: GradientDirection::DiagonalDown,
-            gradient_start_hex: "#1A1333".into(),
-            gradient_mid_hex: "#131A2E".into(),
-            gradient_end_hex: "#0D0B14".into(),
+            gradient_start_hex: "#111A24".into(),
+            gradient_mid_hex: "#162230".into(),
+            gradient_end_hex: "#0C1117".into(),
             gradient_mid_pos: 0.50,
             use_three_stops: true,
         }
@@ -2471,9 +2493,9 @@ impl LauncherThemeConfig {
 
         // Ensure background matches light/dark appearance mode if user toggled appearance
         if is_light && rgb_luminance(bg_rgb) < 0.45 {
-            bg_rgb = blend_rgb(0xF3F1FA, def_acc, 0.06);
+            bg_rgb = blend_rgb(0xEFF3F8, def_acc, 0.06);
         } else if !is_light && rgb_luminance(bg_rgb) > 0.65 {
-            bg_rgb = 0x13111C;
+            bg_rgb = 0x0F141A;
         }
 
         let mut accent_rgb = parse_hex_color(&self.custom_accent_hex).unwrap_or(def_acc);

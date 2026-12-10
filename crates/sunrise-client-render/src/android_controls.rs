@@ -1120,12 +1120,14 @@ impl TouchControls {
                 && passthrough_at_point
                 && (!matches!(
                     role,
-                    Role::Button(Button::RightTrigger | Button::LeftTrigger) | Role::Shield
+                    Role::Button(Button::RightTrigger | Button::LeftTrigger | Button::A)
+                        | Role::Shield
                 ) || self.settings.attack_button_look))
                 || (attack_look
                     && matches!(
                         role,
-                        Role::Button(Button::RightTrigger | Button::LeftTrigger) | Role::Shield
+                        Role::Button(Button::RightTrigger | Button::LeftTrigger | Button::A)
+                            | Role::Shield
                     ))
             {
                 let d = [point[0] - previous[0], point[1] - previous[1]];

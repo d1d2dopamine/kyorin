@@ -1492,10 +1492,20 @@ impl sunrise_client::interaction_input::TargetUseWorld for RemoteUseWorld<'_, '_
                 return false;
             }
         }
-        self.0.remote_use_block(Hand::Main, self.1, None)
+        let bridge = if self.0.pick().is_none() {
+            self.0.bridge_place_hit()
+        } else {
+            None
+        };
+        self.0.remote_use_block(Hand::Main, self.1, bridge)
     }
     fn use_item(&mut self) {
-        self.0.remote_use_hands(Hand::Main, self.1, None);
+        let bridge = if self.0.pick().is_none() {
+            self.0.bridge_place_hit()
+        } else {
+            None
+        };
+        self.0.remote_use_hands(Hand::Main, self.1, bridge);
     }
 }
 

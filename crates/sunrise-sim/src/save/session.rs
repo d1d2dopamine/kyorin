@@ -1,50 +1,96 @@
 use super::*;
 
+fn in_process_locks() -> &'static Mutex<HashSet<PathBuf>> {
+    static LOCKS: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+    LOCKS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn canonical_key(world: &Path) -> PathBuf {
+    fs::canonicalize(world).unwrap_or_else(|_| world.to_path_buf())
+}
+
 /// `DirectoryLock`: `session.lock` holds "\u{2603}" (UTF-16BE) under an exclusive
 /// file lock for as long as the world is open, so two instances cannot share it.
-pub struct SessionLock(pub(super) fs::File);
+pub struct SessionLock(pub(super) fs::File, PathBuf);
 impl Drop for SessionLock {
     /// `DirectoryLock.close`: release the lock, then close the file. Closing
     /// alone keeps the lock while any copy of the descriptor lives on, such as
     /// the one a process spawned on another thread holds until its `exec`.
     fn drop(&mut self) {
         let _ = self.0.unlock();
+        if let Ok(mut set) = in_process_locks().lock() {
+            set.remove(&self.1);
+        }
     }
 }
 impl SessionLock {
     pub fn acquire(world: &Path) -> Result<Self> {
         use std::io::Write;
         fs::create_dir_all(world)?;
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(world.join("session.lock"))?;
-        match file.try_lock() {
-            Ok(()) => {}
-            Err(fs::TryLockError::WouldBlock) => {
+        let key = canonical_key(world);
+        {
+            let mut set = in_process_locks()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if !set.insert(key.clone()) {
                 return Err(
-                    format!("{} is already open in another instance", world.display()).into(),
+                    format!("{} is already open in this instance", world.display()).into(),
                 );
             }
-            // Starling: a filesystem without file locks (Android's shared storage): the world
-            // opens unlocked, as vanilla's DirectoryLock does where locking is unsupported.
-            Err(fs::TryLockError::Error(e)) => {
-                log::warn!(
-                    "Sunrise: {} cannot be locked ({e}); opening it unlocked",
-                    world.display()
-                )
+        }
+        let result = (|| -> Result<Self> {
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(world.join("session.lock"))?;
+            match file.try_lock() {
+                Ok(()) => {}
+                Err(fs::TryLockError::WouldBlock) => {
+                    return Err(
+                        format!("{} is already open in another instance", world.display()).into(),
+                    );
+                }
+                // Android shared storage (FUSE) returns ENOSYS (os error 38) for flock/fcntl;
+                // our in-process lock set above still protects against double-opening within Kyorin.
+                Err(fs::TryLockError::Error(e))
+                    if e.kind() == std::io::ErrorKind::Unsupported
+                        || e.raw_os_error() == Some(38) =>
+                {
+                    log::debug!(
+                        "Kyorin: {} uses in-process session lock (OS flock unsupported: {e})",
+                        world.display()
+                    );
+                }
+                Err(fs::TryLockError::Error(e)) => {
+                    log::warn!(
+                        "Sunrise: {} cannot be locked ({e}); opening it unlocked",
+                        world.display()
+                    );
+                }
+            }
+            file.set_len(0)?;
+            file.write_all(&[0x26, 0x03])?;
+            file.flush()?;
+            Ok(Self(file, key.clone()))
+        })();
+        if result.is_err() {
+            if let Ok(mut set) = in_process_locks().lock() {
+                set.remove(&key);
             }
         }
-        file.set_len(0)?;
-        file.write_all(&[0x26, 0x03])?;
-        file.flush()?;
-        Ok(Self(file))
+        result
     }
     /// `DirectoryLock.isLocked`: another copy holds the world's `session.lock`.
     /// A world without the file is not locked; one whose file may not be opened
     /// is.
     pub fn is_locked(world: &Path) -> bool {
+        if in_process_locks()
+            .lock()
+            .is_ok_and(|set| set.contains(&canonical_key(world)))
+        {
+            return true;
+        }
         let file = match fs::OpenOptions::new()
             .write(true)
             .open(world.join("session.lock"))

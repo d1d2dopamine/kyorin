@@ -31,6 +31,8 @@ pub(super) struct MobileControls {
     was_in_menu: Option<bool>,
     /// The options changed the touch settings since they were last written (`mobile_options_apply`).
     touch_unsaved: bool,
+    /// Last game tick on which Kyorin's honest Timed Attack swung at 100% vanilla cooldown.
+    last_timed_attack_tick: u64,
 }
 
 /// Whether the touch controls draw: their menu state `drawn` is this frame's `now` (not one
@@ -389,11 +391,17 @@ impl crate::game::ClientGame<'_> {
             tc.latch_use();
         }
         let tap = tc.take_tap();
+        let timed_attack = tc.settings.timed_attack;
 
         let chat = std::mem::take(&mut tc.chat_requested);
         let perspective = std::mem::take(&mut tc.perspective_requested);
         let debug = std::mem::take(&mut tc.debug_requested);
         let settings = std::mem::take(&mut tc.settings_requested);
+        if self.pause || self.client.screen != Screen::Playing || !self.client.focused {
+            if let Some(r) = self.client.remote.as_mut() {
+                r.starling.clear_gaps();
+            }
+        }
         if let Some(held_use) = tap {
             if self.pick_entity_hit().is_some()
                 && self.using.is_none()
@@ -402,6 +410,25 @@ impl crate::game::ClientGame<'_> {
                 self.remote_start_attack();
             } else if !held_use && !rocket_boost {
                 state.triggers[0] = 1.;
+            }
+        } else if shown
+            && !in_menu
+            && !editing
+            && self.client.focused
+            && self.client.screen == Screen::Playing
+            && timed_attack
+            && state.triggers[1] > 0.5
+            && self.using.is_none()
+            && self.client.clicks.miss_time == 0
+            && self.pick_entity_hit().is_some()
+        {
+            // Kyorin honest Timed Attack: while holding Attack on a manually aimed entity,
+            // swing cleanly once the vanilla attack cooldown hits 100% (no hitbox or aim changes).
+            let speed = self.client_main_hand_attack_speed();
+            let ready = self.client.hand_strength.scale(0.0, speed) >= 0.999;
+            if ready && self.ticks > self.client.mobile.last_timed_attack_tick + 1 {
+                self.client.mobile.last_timed_attack_tick = self.ticks;
+                self.remote_start_attack();
             }
         }
         self.client.pad.set_touch_state(state);
@@ -2529,7 +2556,7 @@ impl crate::game::ClientGame<'_> {
             return true;
         }
         let Some(hit) = self.pick() else {
-            return false;
+            return self.bridge_place_hit().is_some();
         };
         let state = self.world.block(hit.pos[0], hit.pos[1], hit.pos[2]);
         let b = self.res.behaviours();

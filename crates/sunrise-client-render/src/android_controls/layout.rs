@@ -523,6 +523,12 @@ pub struct Settings {
     pub virtual_mouse_pointer_scale: f32,
     pub crosshair_gestures: bool,
     pub attack_button_look: bool,
+    /// Bedrock-style front-block bridging: shows a vanilla outline and places blocks ahead when looking down.
+    #[serde(default = "default_feedback_enabled")]
+    pub bridge_mode: bool,
+    /// Honest PvP/PvE helper: holding Attack while aiming at an entity swings right at 100% vanilla cooldown.
+    #[serde(default = "default_feedback_enabled")]
+    pub timed_attack: bool,
     pub gyroscope: bool,
     pub gyro_sensitivity: f32,
     pub attack_indicator_left: bool,
@@ -651,6 +657,9 @@ impl Default for Settings {
                 row[c as usize].visible_in_menu = false;
             }
             row[Control::Attack as usize].passthrough = true;
+            row[Control::Use as usize].passthrough = true;
+            row[Control::Jump as usize].passthrough = true;
+            row[Control::Shield as usize].passthrough = true;
         }
         Self {
             input_selection: InputSelection::Auto,
@@ -683,6 +692,8 @@ impl Default for Settings {
             virtual_mouse_pointer_scale: default_pointer_scale(),
             crosshair_gestures: false,
             attack_button_look: true,
+            bridge_mode: true,
+            timed_attack: true,
             gyroscope: false,
             gyro_sensitivity: 1.0,
             attack_indicator_left: true,

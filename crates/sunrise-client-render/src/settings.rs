@@ -777,6 +777,8 @@ pub enum Opt {
     TouchUiVibration,
     TouchGameVibration,
     TouchAttackButtonLook,
+    TouchBridgeMode,
+    TouchTimedAttack,
     TouchDynamicJoystick,
     TouchDynamicAreaX,
     TouchDynamicAreaY,
