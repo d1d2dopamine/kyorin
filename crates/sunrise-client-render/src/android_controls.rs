@@ -1120,13 +1120,13 @@ impl TouchControls {
                 && passthrough_at_point
                 && (!matches!(
                     role,
-                    Role::Button(Button::RightTrigger | Button::LeftTrigger | Button::A)
+                    Role::Button(Button::RightTrigger | Button::LeftTrigger | Button::South)
                         | Role::Shield
                 ) || self.settings.attack_button_look))
                 || (attack_look
                     && matches!(
                         role,
-                        Role::Button(Button::RightTrigger | Button::LeftTrigger | Button::A)
+                        Role::Button(Button::RightTrigger | Button::LeftTrigger | Button::South)
                             | Role::Shield
                     ))
             {
