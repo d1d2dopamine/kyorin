@@ -201,6 +201,22 @@ public class StarlingActivity extends NativeActivity {
         });
     }
 
+    /** Shares an explicitly exported Kyorin world or settings backup ZIP from files/exports/. */
+    public void shareExport(final String name) {
+        if (!name.matches("kyorin-(world|backup)-[A-Za-z0-9._-]+\\.zip")) return;
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                Uri uri = Uri.parse("content://" + getPackageName() + ".updates/exports/" + name);
+                Intent send = new Intent(Intent.ACTION_SEND).setType("application/zip");
+                send.putExtra(Intent.EXTRA_STREAM, uri);
+                send.setClipData(ClipData.newRawUri("Kyorin backup", uri));
+                send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                try { startActivity(Intent.createChooser(send, "Save or share Kyorin backup")); }
+                catch (ActivityNotFoundException e) { android.util.Log.w("starling", "No backup sharing activity", e); }
+            }
+        });
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         StartupRecovery.begin(this);

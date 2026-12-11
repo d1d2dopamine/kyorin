@@ -5,26 +5,32 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-/// Process-wide outstanding entity passes, including unbound owners and parked levels.
-/// Admission is serialized with lending on the game thread.
-static PASSES: AtomicUsize = AtomicUsize::new(0);
+/// Per-thread outstanding entity passes, including unbound owners and parked levels.
+/// Keeps client rendering passes isolated from the integrated server thread's save admission
+/// (`admit_entity_save`), preventing false "entity pass is lifted" shutdowns while preserving
+/// exact same-thread lexical safety and `Send + Sync` on `PassLease`.
+thread_local! {
+    static THREAD_PASSES: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+}
 
 pub fn passes_settled() -> bool {
-    PASSES.load(Ordering::Relaxed) == 0
+    THREAD_PASSES.with(|passes| passes.load(Ordering::Relaxed) == 0)
 }
 
 /// Lexical obligation for rows held outside their authoritative storage.
 #[derive(Debug)]
-pub struct PassLease(());
+pub struct PassLease(Arc<AtomicUsize>);
 impl PassLease {
     pub fn enter() -> Self {
-        PASSES.fetch_add(1, Ordering::Relaxed);
-        Self(())
+        THREAD_PASSES.with(|passes| {
+            passes.fetch_add(1, Ordering::Relaxed);
+            Self(passes.clone())
+        })
     }
 }
 impl Drop for PassLease {
     fn drop(&mut self) {
-        PASSES.fetch_sub(1, Ordering::Relaxed);
+        self.0.fetch_sub(1, Ordering::Relaxed);
     }
 }
 

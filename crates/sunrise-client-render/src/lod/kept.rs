@@ -17,7 +17,10 @@ use std::{
 /// How long a tile is kept after the plan let it go.
 pub(super) const KEPT_FOR: Duration = Duration::from_secs(600);
 /// About as many bytes as a 512-chunk view's tiles hold, so one whole place
-/// is kept; a far tile is some 20 to 60 KB. The most kept at any far distance.
+/// is kept; a far tile is some 20 to 60 KB. Lower budget on Android to avoid OOM kills.
+#[cfg(target_os = "android")]
+pub(super) const KEPT_BYTES: usize = 128 << 20;
+#[cfg(not(target_os = "android"))]
 pub(super) const KEPT_BYTES: usize = 512 << 20;
 /// The tiles a 512-chunk view plans: a smaller view keeps a share of
 /// `KEPT_BYTES` as large as its share of these (`KeptTiles::fit_to_view`), so
@@ -65,6 +68,13 @@ impl KeptTiles {
 
     pub(super) fn bytes(&self) -> usize {
         self.bytes
+    }
+
+    pub(super) fn clear(&mut self) -> usize {
+        let freed = self.bytes;
+        self.tiles.clear();
+        self.bytes = 0;
+        freed
     }
 
     pub(super) fn contains(&self, key: &TileKey) -> bool {

@@ -21,6 +21,7 @@ pub mod document_bridge;
 pub mod document_store;
 pub mod documents;
 pub mod gallery;
+pub mod kyorin_tools;
 pub mod launcher;
 pub mod native_ime;
 pub mod platform;

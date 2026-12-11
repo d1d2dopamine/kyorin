@@ -18,10 +18,17 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BackupImport {
+    World,
+    Config,
+}
+
 struct Request {
     kind: Kind,
     appearance: Option<crate::ha_launcher::skins::library::Kind>,
     target_dir: Option<PathBuf>,
+    backup: Option<(BackupImport, PathBuf)>,
     home: PathBuf,
     cache: PathBuf,
 }
@@ -120,6 +127,7 @@ pub fn begin(kind: Kind, home: PathBuf) -> std::result::Result<(), String> {
         kind,
         appearance: None,
         target_dir: None,
+        backup: None,
         home,
         cache,
     });
@@ -150,6 +158,7 @@ pub fn begin_appearance(
         kind: Kind::Packs,
         appearance: Some(kind),
         target_dir: None,
+        backup: None,
         home,
         cache,
     });
@@ -175,6 +184,7 @@ pub fn begin_into_dir(target_dir: PathBuf) -> std::result::Result<(), String> {
         kind: Kind::Packs,
         appearance: None,
         target_dir: Some(target_dir),
+        backup: None,
         home: PathBuf::new(),
         cache,
     });
@@ -183,6 +193,61 @@ pub fn begin_into_dir(target_dir: PathBuf) -> std::result::Result<(), String> {
         return Err("Android document picker is unavailable".into());
     }
     notice("Choose a file to import into this folder", false);
+    Ok(())
+}
+
+/// Opens Android's SAF picker to import a zipped Minecraft world into `game_home/saves/`.
+pub fn begin_world_zip(private_home: PathBuf, game_home: PathBuf) -> std::result::Result<(), String> {
+    if busy() {
+        return Err("Finish or cancel the current import first".into());
+    }
+    CANCEL.store(false, Ordering::Relaxed);
+    crate::ha_launcher::platform::hide();
+    let cache = crate::ha_launcher::platform::cache_dir()
+        .ok_or("Could not access Android's import cache")?
+        .join("world-imports");
+    STATE.lock().unwrap_or_else(|e| e.into_inner()).request = Some(Request {
+        kind: Kind::Packs,
+        appearance: None,
+        target_dir: None,
+        backup: Some((BackupImport::World, game_home)),
+        home: private_home,
+        cache,
+    });
+    if !crate::ha_launcher::native_ime::pick_document() {
+        picker_failed("Android document picker is unavailable");
+        return Err("Android document picker is unavailable".into());
+    }
+    notice("Choose a Minecraft world ZIP to import", false);
+    Ok(())
+}
+
+/// Opens Android's SAF picker to restore a Kyorin settings & layouts ZIP backup.
+pub fn begin_config_zip(
+    private_home: PathBuf,
+    game_home: PathBuf,
+) -> std::result::Result<(), String> {
+    if busy() {
+        return Err("Finish or cancel the current import first".into());
+    }
+    CANCEL.store(false, Ordering::Relaxed);
+    crate::ha_launcher::platform::hide();
+    let cache = crate::ha_launcher::platform::cache_dir()
+        .ok_or("Could not access Android's import cache")?
+        .join("config-imports");
+    STATE.lock().unwrap_or_else(|e| e.into_inner()).request = Some(Request {
+        kind: Kind::Packs,
+        appearance: None,
+        target_dir: None,
+        backup: Some((BackupImport::Config, game_home)),
+        home: private_home,
+        cache,
+    });
+    if !crate::ha_launcher::native_ime::pick_document() {
+        picker_failed("Android document picker is unavailable");
+        return Err("Android document picker is unavailable".into());
+    }
+    notice("Choose a Kyorin settings backup ZIP", false);
     Ok(())
 }
 
@@ -308,6 +373,31 @@ pub fn document_result(
     }
 }
 fn stage(request: Request, mut input: std::fs::File, name: String) -> Result<()> {
+    if let Some((backup_kind, game_home)) = request.backup {
+        match backup_kind {
+            BackupImport::World => {
+                notice(format!("Importing world from '{name}'..."), false);
+                let folder =
+                    crate::ha_launcher::kyorin_tools::import_world_zip(input, &game_home, &name)
+                        .map_err(std::io::Error::other)?;
+                notice(format!("Imported world '{folder}' into saves."), true);
+            }
+            BackupImport::Config => {
+                notice(format!("Restoring settings from '{name}'..."), false);
+                let count = crate::ha_launcher::kyorin_tools::import_config_zip(
+                    input,
+                    &request.home,
+                    &game_home,
+                )
+                .map_err(std::io::Error::other)?;
+                notice(
+                    format!("Restored {count} Kyorin settings & layout files."),
+                    true,
+                );
+            }
+        }
+        return Ok(());
+    }
     if let Some(target_dir) = request.target_dir {
         crate::ha_launcher::document_store::validate_entry_name(&name)?;
         std::fs::create_dir_all(&target_dir)?;

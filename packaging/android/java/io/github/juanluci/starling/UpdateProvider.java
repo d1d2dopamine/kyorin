@@ -28,12 +28,18 @@ public final class UpdateProvider extends ContentProvider {
         String name = uri.getLastPathSegment();
         boolean report = uri.getPathSegments().size() == 2
                 && "diagnostics".equals(uri.getPathSegments().get(0));
-        if (name == null || !(report
+        boolean export = uri.getPathSegments().size() == 2
+                && "exports".equals(uri.getPathSegments().get(0));
+        boolean valid = name != null && (report
                 ? name.matches("(kyorin|starling)-diagnostics-[0-9]+\\.zip")
-                : uri.getPathSegments().size() == 1 && name.matches("[A-Za-z0-9._-]+\\.apk"))) {
+                : export
+                        ? name.matches("kyorin-(world|backup)-[A-Za-z0-9._-]+\\.zip")
+                        : uri.getPathSegments().size() == 1 && name.matches("[A-Za-z0-9._-]+\\.apk"));
+        if (!valid) {
             throw new FileNotFoundException(String.valueOf(uri));
         }
-        File file = new File(new File(getContext().getFilesDir(), report ? "performance" : "updates"), name);
+        String folder = report ? "performance" : (export ? "exports" : "updates");
+        File file = new File(new File(getContext().getFilesDir(), folder), name);
         if (!file.isFile()) {
             throw new FileNotFoundException(file.getPath());
         }
@@ -47,8 +53,13 @@ public final class UpdateProvider extends ContentProvider {
 
     @Override
     public String getType(Uri uri) {
-        return uri.getPathSegments().size() == 2
-                && "diagnostics".equals(uri.getPathSegments().get(0)) ? "application/zip" : TYPE;
+        if (uri.getPathSegments().size() == 2) {
+            String dir = uri.getPathSegments().get(0);
+            if ("diagnostics".equals(dir) || "exports".equals(dir)) {
+                return "application/zip";
+            }
+        }
+        return TYPE;
     }
 
     @Override

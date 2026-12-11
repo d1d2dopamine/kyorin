@@ -5,7 +5,7 @@
 #[cfg(target_os = "android")]
 mod exit_reports;
 #[path = "native_tombstone.rs"]
-mod native_tombstone;
+pub(crate) mod native_tombstone;
 #[cfg(target_os = "android")]
 pub fn collect_exits(home: &Path) {
     exit_reports::collect(home);

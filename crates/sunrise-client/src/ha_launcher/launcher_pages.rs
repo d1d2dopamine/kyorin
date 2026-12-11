@@ -415,6 +415,14 @@ pub(super) enum Action {
     FmExportSingle(usize),
     FmExportSelected,
     FmCloseModal,
+    // Kyorin Launcher tools: Safe Launch, backups, and APK updates
+    DisableCrashedShader,
+    BackupWorldChooser,
+    ExportWorld(usize),
+    ImportWorldZip,
+    BackupConfigZip,
+    RestoreConfigZip,
+    DownloadKyorinUpdate,
 }
 
 pub(super) fn button(
@@ -1458,6 +1466,198 @@ impl Launcher {
                         self.catalog.config.renderer.label()
                     ),
                 );
+
+                // Kyorin Home Card: Safe Launch shader crash guard, update pill, device health,
+                // and 1-tap local world / settings ZIP backup controls.
+                let inner_x = content_x + 18.0;
+                let inner_w = (content_w - 36.0).max(160.0);
+                let mut cur_y = card_y + 78.0;
+
+                if let Some(crash) = self.shader_crash.clone() {
+                    let banner_h = 40.0;
+                    ui.rounded(
+                        inner_x,
+                        cur_y,
+                        inner_w,
+                        banner_h,
+                        12.0,
+                        crate::ha_launcher::client::hud::rgba(72, 34, 28, 220),
+                    );
+                    ui.stroke_rounded(
+                        inner_x,
+                        cur_y,
+                        inner_w,
+                        banner_h,
+                        12.0,
+                        1.2,
+                        crate::ha_launcher::client::hud::rgba(235, 130, 96, 220),
+                    );
+                    let action_w = 118.0_f32.min(inner_w * 0.42);
+                    let label = format!("Shader crash: {}", crash.pack);
+                    let fit = ui.fit_text(
+                        Face::SemiBold,
+                        12.0,
+                        &label,
+                        (inner_w - action_w - 22.0).max(60.0),
+                    );
+                    ui.text(
+                        Face::SemiBold,
+                        12.0,
+                        inner_x + 12.0,
+                        cur_y + 7.0,
+                        crate::ha_launcher::client::hud::rgba(255, 220, 200, 255),
+                        &fit,
+                    );
+                    let fit_sub = ui.fit_text(
+                        Face::Regular,
+                        10.5,
+                        &crash.detail,
+                        (inner_w - action_w - 22.0).max(60.0),
+                    );
+                    ui.text(
+                        Face::Regular,
+                        10.5,
+                        inner_x + 12.0,
+                        cur_y + 22.0,
+                        crate::ha_launcher::client::hud::rgba(235, 185, 165, 230),
+                        &fit_sub,
+                    );
+                    button(
+                        &mut ui,
+                        &mut self.targets,
+                        [
+                            inner_x + inner_w - action_w - 6.0,
+                            cur_y + 5.0,
+                            action_w,
+                            30.0,
+                        ],
+                        "Disable Shader",
+                        Action::DisableCrashedShader,
+                        true,
+                    );
+                    cur_y += banner_h + 8.0;
+                } else if let Some(update) = self.available_update.clone() {
+                    let banner_h = 36.0;
+                    ui.rounded(inner_x, cur_y, inner_w, banner_h, 12.0, my3_accent_soft());
+                    ui.stroke_rounded(
+                        inner_x,
+                        cur_y,
+                        inner_w,
+                        banner_h,
+                        12.0,
+                        1.2,
+                        my3_accent(),
+                    );
+                    let action_w = 112.0_f32.min(inner_w * 0.40);
+                    let msg = format!("Kyorin {} available", update.version);
+                    let fit = ui.fit_text(
+                        Face::SemiBold,
+                        12.5,
+                        &msg,
+                        (inner_w - action_w - 22.0).max(60.0),
+                    );
+                    ui.text(
+                        Face::SemiBold,
+                        12.5,
+                        inner_x + 12.0,
+                        cur_y + 10.0,
+                        my3_text(),
+                        &fit,
+                    );
+                    let dl_label = if self.update_download.is_some() {
+                        "Downloading…"
+                    } else {
+                        "Update APK"
+                    };
+                    button(
+                        &mut ui,
+                        &mut self.targets,
+                        [
+                            inner_x + inner_w - action_w - 6.0,
+                            cur_y + 4.0,
+                            action_w,
+                            28.0,
+                        ],
+                        dl_label,
+                        Action::DownloadKyorinUpdate,
+                        true,
+                    );
+                    cur_y += banner_h + 8.0;
+                }
+
+                // Compact Device Health + 1-tap Diagnostics bar
+                if cur_y + 34.0 <= card_y + card_h - 46.0 {
+                    let health_h = 32.0;
+                    ui.rounded(inner_x, cur_y, inner_w, health_h, 10.0, my3_card_bg());
+                    ui.border(inner_x, cur_y, inner_w, health_h, 10.0, my3_card_border());
+                    let diag_w = 96.0_f32.min(inner_w * 0.34);
+                    let fit_h = ui.fit_text(
+                        Face::Regular,
+                        11.5,
+                        &self.health_line,
+                        (inner_w - diag_w - 22.0).max(60.0),
+                    );
+                    ui.text(
+                        Face::Regular,
+                        11.5,
+                        inner_x + 10.0,
+                        cur_y + 9.0,
+                        my3_muted(),
+                        &fit_h,
+                    );
+                    button(
+                        &mut ui,
+                        &mut self.targets,
+                        [
+                            inner_x + inner_w - diag_w - 4.0,
+                            cur_y + 3.0,
+                            diag_w,
+                            26.0,
+                        ],
+                        if self.diagnostic_export.is_some() {
+                            "Exporting…"
+                        } else {
+                            "Diagnostics"
+                        },
+                        Action::ExportDiagnostics,
+                        false,
+                    );
+                    cur_y += health_h + 8.0;
+                }
+
+                // Local-first Backup & Restore strip (Worlds ZIP + Settings & Layouts ZIP)
+                if cur_y + 32.0 <= card_y + card_h - 8.0 {
+                    let gap = 6.0;
+                    let bw = ((inner_w - gap * 3.0) / 4.0).max(52.0);
+                    let items = [
+                        (
+                            if compact { "World ZIP" } else { "Backup World" },
+                            Action::BackupWorldChooser,
+                        ),
+                        (
+                            if compact { "Import W." } else { "Import World" },
+                            Action::ImportWorldZip,
+                        ),
+                        (
+                            if compact { "Cfg ZIP" } else { "Backup Config" },
+                            Action::BackupConfigZip,
+                        ),
+                        (
+                            if compact { "Restore" } else { "Restore Config" },
+                            Action::RestoreConfigZip,
+                        ),
+                    ];
+                    for (idx, (lbl, act)) in items.into_iter().enumerate() {
+                        button(
+                            &mut ui,
+                            &mut self.targets,
+                            [inner_x + idx as f32 * (bw + gap), cur_y, bw, 30.0],
+                            lbl,
+                            act,
+                            false,
+                        );
+                    }
+                }
 
                 let btn_y = (h - 92.0).max(card_y + card_h + 12.0);
                 let play_w = content_w.min(256.0);
@@ -2810,10 +3010,14 @@ impl Launcher {
             content_w + 4.0,
             (bottom - top).max(1.0),
         ]));
-        let entries_snapshot = self.catalog.fm_entries.clone();
-        for (idx, entry) in entries_snapshot.iter().enumerate() {
+        let entries_len = self.catalog.fm_entries.len();
+        for idx in 0..entries_len {
             let y = top + idx as f32 * row_h - self.catalog.scroll;
             let card_h = 46.0;
+            if y + card_h < top - 4.0 || y > bottom + 4.0 {
+                continue;
+            }
+            let entry = &self.catalog.fm_entries[idx];
             let selected = self.catalog.fm_selected.contains(&entry.rel_path);
             let check_r = [content_x + 6.0, y + 7.0, 32.0, 32.0];
             let actions_w = if compact { 164.0 } else { 204.0 };
@@ -3712,13 +3916,21 @@ impl Launcher {
         ui.rounded(gx, log_y, gw, log_h, 12.0, my3_card_bg());
         ui.border(gx, log_y, gw, log_h, 12.0, my3_card_border());
 
-        let summary_str = crate::ha_launcher::diagnostics::summary(&self.home);
-        let err_str = std::fs::read_to_string(self.home.join("android-error.txt"))
-            .ok()
-            .map(|e| crate::ha_launcher::diagnostics::redact(&e))
-            .unwrap_or_else(|| {
-                "None — last session exited cleanly with zero unhandled errors.".into()
-            });
+        let (summary_str, err_str) = if let Some((at, sum, err)) = &self.cached_diag_modal
+            && at.elapsed() < Duration::from_secs(2)
+        {
+            (sum.clone(), err.clone())
+        } else {
+            let sum = crate::ha_launcher::diagnostics::summary(&self.home);
+            let err = std::fs::read_to_string(self.home.join("android-error.txt"))
+                .ok()
+                .map(|e| crate::ha_launcher::diagnostics::redact(&e))
+                .unwrap_or_else(|| {
+                    "None — last session exited cleanly with zero unhandled errors.".into()
+                });
+            self.cached_diag_modal = Some((Instant::now(), sum.clone(), err.clone()));
+            (sum, err)
+        };
 
         ui.text(
             Face::SemiBold,
@@ -3947,11 +4159,21 @@ impl Launcher {
         let step_y = 66.0;
 
         let game_home = self.catalog.config.game_home(&self.home);
-        let opts =
-            crate::ha_launcher::client::settings::Settings::load(&game_home.join("options.txt"));
-        let touch_cfg = crate::ha_launcher::client::touch::Settings::load_from(
-            &game_home.join("sunrise-touch.json"),
-        );
+        let (opts, touch_cfg) = if let Some((path, at, opts, touch)) = &self.cached_settings
+            && *path == game_home
+            && at.elapsed() < Duration::from_millis(1500)
+        {
+            (opts.clone(), touch.clone())
+        } else {
+            let opts = crate::ha_launcher::client::settings::Settings::load(
+                &game_home.join("options.txt"),
+            );
+            let touch = crate::ha_launcher::client::touch::Settings::load_from(
+                &game_home.join("sunrise-touch.json"),
+            );
+            self.cached_settings = Some((game_home.clone(), Instant::now(), opts.clone(), touch.clone()));
+            (opts, touch)
+        };
 
         match cat {
             SettingsCategory::Video => {
@@ -6799,8 +7021,104 @@ impl Launcher {
                 self.catalog.editing = None;
                 crate::ha_launcher::platform::hide();
             }
+            Some(Action::DisableCrashedShader) => {
+                let game_home = self.catalog.config.game_home(&self.home);
+                match crate::ha_launcher::kyorin_tools::disable_shader_pack(&game_home) {
+                    Ok(()) => {
+                        let name = self
+                            .shader_crash
+                            .take()
+                            .map_or_else(|| "Shader pack".into(), |c| c.pack);
+                        self.catalog.status =
+                            format!("Disabled '{name}'. Safe Launch ready — press Play.");
+                    }
+                    Err(e) => {
+                        self.catalog.status = format!("Could not disable shader: {e}");
+                    }
+                }
+            }
+            Some(Action::BackupWorldChooser) => {
+                let game_home = self.catalog.config.game_home(&self.home);
+                let worlds = crate::ha_launcher::kyorin_tools::list_worlds(&game_home);
+                if worlds.is_empty() {
+                    self.catalog.status = "No saved worlds found in this profile yet.".into();
+                } else {
+                    self.open_chooser(chooser::Kind::WorldBackup);
+                }
+            }
+            Some(Action::ExportWorld(idx)) if self.backup_export.is_none() => {
+                self.chooser = None;
+                if let Some(world) = self.worlds_cache.get(idx).cloned() {
+                    let private_home = self.home.clone();
+                    let game_home = self.catalog.config.game_home(&self.home);
+                    let folder = world.folder;
+                    let (tx, rx) = mpsc::channel();
+                    self.backup_export = Some(rx);
+                    self.catalog.status = format!("Packing world '{folder}' into local ZIP…");
+                    std::thread::spawn(move || {
+                        let res = crate::ha_launcher::kyorin_tools::export_world_zip(
+                            &private_home,
+                            &game_home,
+                            &folder,
+                        )
+                        .map(|name| (name, format!("world '{folder}'")));
+                        let _ = tx.send(res);
+                    });
+                }
+            }
+            Some(Action::ExportWorld(_)) => {}
+            Some(Action::ImportWorldZip) => {
+                let game_home = self.catalog.config.game_home(&self.home);
+                if let Err(e) =
+                    crate::ha_launcher::documents::begin_world_zip(self.home.clone(), game_home)
+                {
+                    self.catalog.status = e;
+                }
+            }
+            Some(Action::BackupConfigZip) if self.backup_export.is_none() => {
+                let private_home = self.home.clone();
+                let game_home = self.catalog.config.game_home(&self.home);
+                let (tx, rx) = mpsc::channel();
+                self.backup_export = Some(rx);
+                self.catalog.status = "Packing Kyorin settings & layouts into local ZIP…".into();
+                std::thread::spawn(move || {
+                    let res = crate::ha_launcher::kyorin_tools::export_config_zip(
+                        &private_home,
+                        &game_home,
+                    )
+                    .map(|name| (name, "Kyorin settings & layouts".into()));
+                    let _ = tx.send(res);
+                });
+            }
+            Some(Action::BackupConfigZip) => {}
+            Some(Action::RestoreConfigZip) => {
+                let game_home = self.catalog.config.game_home(&self.home);
+                if let Err(e) =
+                    crate::ha_launcher::documents::begin_config_zip(self.home.clone(), game_home)
+                {
+                    self.catalog.status = e;
+                }
+            }
+            Some(Action::DownloadKyorinUpdate) if self.update_download.is_none() => {
+                if let Some(release) = self.available_update.clone() {
+                    let private_home = self.home.clone();
+                    let ver = release.version.clone();
+                    let (tx, rx) = mpsc::channel();
+                    self.update_download = Some(rx);
+                    self.catalog.status = format!("Downloading Kyorin {ver} APK…");
+                    std::thread::spawn(move || {
+                        let _ = tx.send(crate::ha_launcher::kyorin_tools::download_update(
+                            &private_home,
+                            &release,
+                        ));
+                    });
+                }
+            }
+            Some(Action::DownloadKyorinUpdate) => {}
             None => {}
         }
+        self.cached_settings = None;
+        self.dirty = true;
         Ok(())
     }
 

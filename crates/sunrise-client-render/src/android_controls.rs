@@ -480,8 +480,8 @@ impl TouchControls {
         {
             return None;
         }
-        let cx = if self.settings.left_handed { 0.065 } else { 0.935 };
-        let p = self.fit_placement(Placement::new(cx, 0.20, 0.092));
+        let cx = if self.settings.left_handed { 0.06 } else { 0.94 };
+        let p = self.fit_placement(Placement::new(cx, 0.20, 0.090));
         Some(p.rect(self.aspect()))
     }
     fn sprint_lock_chip_rect(&self) -> Option<[f32; 4]> {
@@ -658,24 +658,21 @@ impl TouchControls {
     pub fn placement(&self, c: Control) -> layout::Placement {
         let mut p = self.settings.placement(c);
         let factory_swap = c == Control::Offhand
-            && ((self.settings.layouts[self.settings.mode.index()][c as usize].center
+            && self.settings.layouts[self.settings.mode.index()][c as usize].center
                 == [0.80, 0.96]
-                && p.size == 0.075)
-                || (self.settings.layouts[self.settings.mode.index()][c as usize].center
-                    == [0.82, 0.90]
-                    && p.size == 0.105));
+            && p.size == 0.075;
         // Keep factory top buttons separate on tall surfaces. Custom positions
         // and every landscape layout remain exactly as the player saved them.
         if self.aspect() < 1.0
             && ((p.center[1] == 0.055 && p.size == 0.075)
-                || (p.center[1] == 0.088 && (p.size == 0.105 || p.size == 0.100)))
+                || (p.center[1] == 0.085 && (p.size == 0.100 || p.size == 0.095)))
         {
             let top = match c {
-                Control::Debug => Some((0.34, 0.16)),
-                Control::Chat => Some((0.42, 0.33)),
-                Control::Pause => Some((0.50, 0.50)),
-                Control::Settings => Some((0.58, 0.67)),
-                Control::Perspective => Some((0.66, 0.84)),
+                Control::Perspective => Some((0.60, 0.16)),
+                Control::Settings => Some((0.68, 0.33)),
+                Control::Debug => Some((0.76, 0.50)),
+                Control::Chat => Some((0.84, 0.67)),
+                Control::Pause => Some((0.92, 0.84)),
                 _ => None,
             };
             if let Some((old, new)) = top {

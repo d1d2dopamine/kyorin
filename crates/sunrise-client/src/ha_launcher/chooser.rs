@@ -16,6 +16,7 @@ pub(super) enum Kind {
     InputHost,
     UiScale,
     ControlProfile,
+    WorldBackup,
 }
 pub(super) struct Chooser {
     title: &'static str,
@@ -270,6 +271,28 @@ impl Launcher {
                             "Independent GoyControl presets stored in controls/goycontrol/. Default is protected."
                         }
                     },
+                    choices,
+                )
+            }
+            Kind::WorldBackup => {
+                let game_home = c.game_home(&self.home);
+                self.worlds_cache = crate::ha_launcher::kyorin_tools::list_worlds(&game_home);
+                let choices = self
+                    .worlds_cache
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, world)| {
+                        (
+                            world.folder.clone(),
+                            format!("saves/{} • Export as ZIP", world.folder),
+                            Action::ExportWorld(idx),
+                            idx == 0,
+                        )
+                    })
+                    .collect();
+                (
+                    "Backup a World",
+                    "Packs the selected world folder into a local ZIP and opens Android Share / Save.",
                     choices,
                 )
             }

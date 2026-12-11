@@ -66,6 +66,25 @@ pub(super) struct Launcher {
     pub(super) diagnostics_modal_open: bool,
     focus: Option<usize>,
     diagnostic_export: Option<mpsc::Receiver<std::result::Result<String, String>>>,
+    /// Kyorin: event-driven redraw flag (0% idle GPU/CPU when nothing animates).
+    pub(super) dirty: bool,
+    pub(super) cached_settings: Option<(
+        PathBuf,
+        Instant,
+        crate::ha_launcher::client::settings::Settings,
+        crate::ha_launcher::client::touch::Settings,
+    )>,
+    pub(super) cached_diag_modal: Option<(Instant, String, String)>,
+    pub(super) shader_crash: Option<crate::ha_launcher::kyorin_tools::ShaderCrashInfo>,
+    pub(super) worlds_cache: Vec<crate::ha_launcher::kyorin_tools::WorldSummary>,
+    pub(super) backup_export: Option<mpsc::Receiver<std::result::Result<(String, String), String>>>,
+    update_check: Option<
+        mpsc::Receiver<std::result::Result<Option<crate::starling_releases::Update>, String>>,
+    >,
+    pub(super) available_update: Option<crate::starling_releases::Update>,
+    pub(super) update_download: Option<mpsc::Receiver<std::result::Result<String, String>>>,
+    pub(super) health_line: String,
+    last_health_at: Option<Instant>,
 }
 
 impl Launcher {
@@ -179,11 +198,25 @@ impl Launcher {
         // the account pill must have the real face instantly, not after a page visit.
         let mut wardrobe = wardrobe::Wardrobe::new(&home);
         wardrobe.open(&catalog.config.name, &catalog.config.microsoft_client_id);
+        let app_version = crate::android::app_version()
+            .map_or_else(String::new, |(version, _)| version);
+        let shader_crash =
+            crate::ha_launcher::kyorin_tools::detect_shader_crash(&home, &game_home);
+        let update_check = if !app_version.is_empty() {
+            let ver = app_version.clone();
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(crate::ha_launcher::kyorin_tools::check_update(&ver));
+            });
+            Some(rx)
+        } else {
+            None
+        };
+        let health_line = crate::ha_launcher::kyorin_tools::device_health_line(None);
         Self {
             wardrobe,
             home,
-            app_version: crate::android::app_version()
-                .map_or_else(String::new, |(version, _)| version),
+            app_version,
             controller_edges: Default::default(),
             controller_repeat: None,
             window: None,
@@ -217,6 +250,17 @@ impl Launcher {
             diagnostics_modal_open: false,
             focus: None,
             diagnostic_export: None,
+            dirty: true,
+            cached_settings: None,
+            cached_diag_modal: None,
+            shader_crash,
+            worlds_cache: Vec::new(),
+            backup_export: None,
+            update_check,
+            available_update: None,
+            update_download: None,
+            health_line,
+            last_health_at: Some(Instant::now()),
         }
     }
 
@@ -514,6 +558,7 @@ impl Launcher {
 
 impl ApplicationHandler for Launcher {
     fn resumed(&mut self, events: &ActiveEventLoop) {
+        self.dirty = true;
         self.configure_screen();
         if let Err(error) = self.open(events) {
             self.fail(error);
@@ -528,6 +573,9 @@ impl ApplicationHandler for Launcher {
         }
     }
     fn window_event(&mut self, events: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        if !matches!(event, WindowEvent::RedrawRequested) {
+            self.dirty = true;
+        }
         if crate::ha_launcher::documents::handle_event(&event) {
             return;
         }
@@ -644,6 +692,7 @@ impl ApplicationHandler for Launcher {
             .and_then(|r| r.try_recv().ok())
         {
             self.diagnostic_export = None;
+            self.dirty = true;
             self.catalog.status = match result {
                 Ok(name) => {
                     // The share sheet, as the game's Diagnostics opens it: the report is in the
@@ -656,17 +705,69 @@ impl ApplicationHandler for Launcher {
                 Err(error) => format!("Diagnostic export failed: {error}"),
             };
         }
+        if let Some(result) = self.backup_export.as_ref().and_then(|r| r.try_recv().ok()) {
+            self.backup_export = None;
+            self.dirty = true;
+            self.catalog.status = match result {
+                Ok((name, label)) => {
+                    let _ = crate::android::share_export(&name);
+                    format!("Exported {label} ({name}). Choose where to save or share it.")
+                }
+                Err(error) => format!("Backup failed: {error}"),
+            };
+        }
+        if let Some(result) = self.update_check.as_ref().and_then(|r| r.try_recv().ok()) {
+            self.update_check = None;
+            if let Ok(Some(release)) = result {
+                self.available_update = Some(release);
+                self.dirty = true;
+            }
+        }
+        if let Some(result) = self
+            .update_download
+            .as_ref()
+            .and_then(|r| r.try_recv().ok())
+        {
+            self.update_download = None;
+            self.dirty = true;
+            self.catalog.status = match result {
+                Ok(apk_name) => {
+                    if crate::android::install_update(&apk_name) {
+                        format!("Opening Android installer for {apk_name}…")
+                    } else {
+                        format!("Downloaded {apk_name}, but Android installer could not be opened.")
+                    }
+                }
+                Err(error) => format!("Update download failed: {error}"),
+            };
+        }
+        if self.catalog.page == Page::Play
+            && self
+                .last_health_at
+                .is_none_or(|t| t.elapsed() >= Duration::from_secs(3))
+        {
+            let gpu = self.renderer.as_ref().map(|r| r.info.name.as_str());
+            let next_line = crate::ha_launcher::kyorin_tools::device_health_line(gpu);
+            if next_line != self.health_line {
+                self.health_line = next_line;
+                self.dirty = true;
+            }
+            self.last_health_at = Some(Instant::now());
+        }
         crate::ha_launcher::platform::poll_gamepad_connections();
         if let Err(error) = self.controller_frame(events) {
             self.fail(error);
+            self.dirty = true;
         }
         if let (Some(window), Some(renderer)) = (&self.window, &mut self.renderer)
             && let Err(error) = crate::ha_launcher::display::apply(window, renderer)
         {
             self.fail(error);
+            self.dirty = true;
         }
         if let Some(result) = self.worker.as_ref().and_then(|w| w.try_recv().ok()) {
             self.worker = None;
+            self.dirty = true;
             if let Err(error) = result {
                 let message = error.to_string();
                 if message.contains("Dns Failed") || message.contains("lookup address") {
@@ -686,12 +787,14 @@ impl ApplicationHandler for Launcher {
                 ed.save_name_input.clone()
             };
             crate::ha_launcher::platform::show(&text);
+            self.dirty = true;
         }
         for out in crate::ha_launcher::platform::poll() {
             if matches!(out, crate::ha_launcher::client::osk::Output::Enter) {
                 crate::ha_launcher::platform::hide();
             }
             self.edit_text(out);
+            self.dirty = true;
         }
         if let Some(audio) = &mut self.audio {
             audio.tick(false, &Default::default());
@@ -701,6 +804,8 @@ impl ApplicationHandler for Launcher {
         if let Some(notice) = crate::ha_launcher::documents::poll() {
             self.wardrobe.reload();
             self.catalog.status = notice.text;
+            self.cached_settings = None;
+            self.dirty = true;
             if notice.changed {
                 self.catalog.refresh(&self.home);
                 self.catalog.show_installed(notice.kind);
@@ -708,26 +813,32 @@ impl ApplicationHandler for Launcher {
         }
         for result in crate::ha_launcher::gallery::poll() {
             self.catalog.status = result.unwrap_or_else(|e| format!("File export failed: {e}"));
+            self.dirty = true;
         }
         if self.login.poll() {
             self.refresh_wardrobe_account();
+            self.dirty = true;
         }
 
         if self.launch_pending_tick {
             self.launch_pending_tick = false;
+            self.dirty = true;
             if let Err(error) = self.launch_game() {
                 self.fail(error);
             }
         }
-        if let Some(window) = &self.window {
-            window.request_redraw();
-        }
-        let frame_ms = if self.worker.is_some()
+        let animating = self.worker.is_some()
             || self.launching
             || self.catalog.busy()
             || self.drag.is_some()
             || self.login.pending()
             || self.control_editor.is_some()
+            || self.gui.is_none()
+            || self.gui_loader.is_some()
+            || self.diagnostic_export.is_some()
+            || self.backup_export.is_some()
+            || self.update_download.is_some()
+            || crate::ha_launcher::documents::busy()
             || self
                 .catalog
                 .project_modal
@@ -737,12 +848,14 @@ impl ApplicationHandler for Launcher {
             || (self.catalog.page == Page::Skins && self.wardrobe.is_animating())
             || self
                 .feedback
-                .is_some_and(|(_, t)| t.elapsed() < Duration::from_millis(180))
-        {
-            16
-        } else {
-            33
-        };
+                .is_some_and(|(_, t)| t.elapsed() < Duration::from_millis(200));
+        if animating || self.dirty {
+            if let Some(window) = &self.window {
+                window.request_redraw();
+            }
+            self.dirty = false;
+        }
+        let frame_ms = if animating { 16 } else { 250 };
         events.set_control_flow(ControlFlow::WaitUntil(
             Instant::now() + Duration::from_millis(frame_ms),
         ));

@@ -419,6 +419,9 @@ struct SoundCache {
     bytes: usize,
     clock: u64,
 }
+#[cfg(target_os = "android")]
+const CACHE_BYTES: usize = 24 << 20;
+#[cfg(not(target_os = "android"))]
 const CACHE_BYTES: usize = 64 << 20;
 impl SoundCache {
     fn get(&mut self, key: &str) -> Option<Samples> {
@@ -2781,6 +2784,15 @@ impl Audio {
             .cache
             .lock()
             .map_or((0, 0), |c| (c.entries.len(), c.bytes))
+    }
+    /// Kyorin: drop decoded sound cache entries under Android memory pressure (they re-decode on demand).
+    pub fn trim_cache(&mut self) -> usize {
+        self.backend.cache.lock().map_or(0, |mut c| {
+            let freed = c.bytes;
+            c.entries.clear();
+            c.bytes = 0;
+            freed
+        })
     }
     /// Every sound event id (for command completion).
     /// The engine's table sizes and the mixer's channels (`status`).

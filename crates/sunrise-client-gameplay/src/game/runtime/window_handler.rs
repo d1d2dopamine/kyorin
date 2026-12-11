@@ -666,10 +666,20 @@ impl ApplicationHandler for crate::game::ClientGame<'_> {
                 if let Some(r) = &mut self.client.renderer.0 {
                     r.trim_memory();
                 }
-                let freed = self.client.streaming.trim_pool();
+                let freed_mesh = self.client.streaming.trim_pool();
+                let freed_audio = self.client.audio.0.trim_cache();
+                let freed_lod = self
+                    .client
+                    .lod
+                    .0
+                    .as_mut()
+                    .map_or(0, |lod| lod.trim_memory());
                 log::info!(
-                    "Kyorin: handled Android onTrimMemory(level={trim_level}), freed {} KiB mesh pool",
-                    freed / 1024
+                    "Kyorin: handled Android onTrimMemory(level={trim_level}), freed {} KiB (mesh={} KiB, audio={} KiB, lod={} KiB)",
+                    (freed_mesh + freed_audio + freed_lod) / 1024,
+                    freed_mesh / 1024,
+                    freed_audio / 1024,
+                    freed_lod / 1024,
                 );
             }
         }
@@ -696,6 +706,10 @@ impl ApplicationHandler for crate::game::ClientGame<'_> {
             r.trim_memory();
         }
         let _ = self.client.streaming.trim_pool();
+        let _ = self.client.audio.0.trim_cache();
+        if let Some(lod) = &mut self.client.lod.0 {
+            let _ = lod.trim_memory();
+        }
         self.client.audio.0.suspend_output();
         self.touch_release_all();
         self.save_for_background();

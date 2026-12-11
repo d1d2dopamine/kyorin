@@ -1488,7 +1488,7 @@ fn thermal() -> Option<&'static Thermal> {
         .as_ref()
 }
 
-fn thermal_status() -> Option<i32> {
+pub(crate) fn thermal_status() -> Option<i32> {
     let t = thermal()?;
     // SAFETY: the function and the manager came from the NDK (`thermal`).
     t.status.map(|f| unsafe { f(t.manager) })
@@ -2005,6 +2005,21 @@ pub fn share_diagnostic(name: &str) -> bool {
         env.call_method(
             activity,
             "shareDiagnostic",
+            "(Ljava/lang/String;)V",
+            &[jni::objects::JValue::Object(&value)],
+        )
+        .map(drop)
+    })
+    .is_some()
+}
+
+/// Shares a finished Kyorin world or config backup ZIP from `files/exports/`.
+pub fn share_export(name: &str) -> bool {
+    with_activity(|env, activity| {
+        let value = env.new_string(name)?;
+        env.call_method(
+            activity,
+            "shareExport",
             "(Ljava/lang/String;)V",
             &[jni::objects::JValue::Object(&value)],
         )

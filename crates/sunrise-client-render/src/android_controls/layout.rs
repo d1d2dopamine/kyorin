@@ -704,20 +704,20 @@ fn deserialize_visibility<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[u8;
 impl Default for Settings {
     fn default() -> Self {
         let base = [
-            Placement::new(0.13, 0.76, 0.36),
-            Placement::new(0.71, 0.76, 0.135),
-            Placement::new(0.91, 0.76, 0.185),
-            Placement::new(0.81, 0.85, 0.140),
-            Placement::new(0.80, 0.60, 0.185),
-            Placement::new(0.91, 0.50, 0.185),
-            Placement::new(0.42, 0.088, 0.105),
-            Placement::new(0.50, 0.088, 0.105),
-            Placement::new(0.58, 0.088, 0.105),
-            Placement::new(0.73, 0.90, 0.110),
-            Placement::new(0.34, 0.088, 0.100),
-            Placement::new(0.66, 0.088, 0.100),
-            Placement::new(0.82, 0.90, 0.105),
-            Placement::new(0.91, 0.31, 0.150),
+            Placement::new(0.13, 0.76, 0.36),  // Move (left thumb)
+            Placement::new(0.69, 0.77, 0.120), // Sprint
+            Placement::new(0.91, 0.78, 0.180), // Jump (right thumb anchor)
+            Placement::new(0.79, 0.85, 0.135), // Sneak (clean slide beside Jump)
+            Placement::new(0.79, 0.64, 0.175), // Attack (natural thumb arc)
+            Placement::new(0.91, 0.55, 0.175), // Use (above Jump, clear gap)
+            Placement::new(0.84, 0.085, 0.100), // Chat (top-right, clear of Jade/BossBar)
+            Placement::new(0.92, 0.085, 0.100), // Pause (top-right corner)
+            Placement::new(0.68, 0.085, 0.095), // Settings
+            Placement::new(0.69, 0.91, 0.100), // Inventory (right of hotbar, clear of Sneak)
+            Placement::new(0.76, 0.085, 0.095), // Debug / Utility Drawer (...)
+            Placement::new(0.60, 0.085, 0.095), // Perspective (hidden when drawer is on)
+            Placement::new(0.13, 0.48, 0.115), // Offhand / Swap (F) above joystick, zero overlap
+            Placement::new(0.91, 0.35, 0.140), // Shield (above Use, clear of Zoom)
         ];
         let mut layouts = [base; 3];
         layouts[2][Control::Sneak as usize] = Placement::new(0.13, 0.76, 0.125);
@@ -894,6 +894,50 @@ impl Settings {
                     || button.second_key == "key.keyboard.left.control"
                 {
                     button.second_key.clear();
+                }
+            }
+        }
+        // Kyorin: gently migrate untouched previous Kyorin factory layouts to the cleaner
+        // overlap-free layout (moves top bar out of Jade's center and separates Offhand from Sneak),
+        // without touching any user-customized button positions.
+        let fresh = Self::default().layouts;
+        for (mode_idx, row) in s.layouts.iter_mut().enumerate() {
+            if row[Control::Chat as usize].center == [0.42, 0.088]
+                && row[Control::Pause as usize].center == [0.50, 0.088]
+            {
+                for c in [
+                    Control::Chat,
+                    Control::Pause,
+                    Control::Settings,
+                    Control::Debug,
+                    Control::Perspective,
+                ] {
+                    row[c as usize].center = fresh[mode_idx][c as usize].center;
+                    row[c as usize].size = fresh[mode_idx][c as usize].size;
+                }
+            }
+            if row[Control::Offhand as usize].center == [0.82, 0.90]
+                && row[Control::Offhand as usize].size == 0.105
+            {
+                row[Control::Offhand as usize].center =
+                    fresh[mode_idx][Control::Offhand as usize].center;
+                row[Control::Offhand as usize].size =
+                    fresh[mode_idx][Control::Offhand as usize].size;
+            }
+            if row[Control::Sneak as usize].center == [0.81, 0.85]
+                && row[Control::Sneak as usize].size == 0.140
+            {
+                for c in [
+                    Control::Sprint,
+                    Control::Jump,
+                    Control::Sneak,
+                    Control::Attack,
+                    Control::Use,
+                    Control::Inventory,
+                    Control::Shield,
+                ] {
+                    row[c as usize].center = fresh[mode_idx][c as usize].center;
+                    row[c as usize].size = fresh[mode_idx][c as usize].size;
                 }
             }
         }
@@ -2143,26 +2187,28 @@ impl Settings {
             KyorinLayoutPreset::ClawPvp => {
                 let mut layouts = defaults;
                 for row in &mut layouts {
-                    // Left index finger: Attack + Shield drop-down
-                    row[Control::Attack as usize].center = [0.16, 0.24];
-                    row[Control::Attack as usize].size = 0.185;
+                    // Left index finger: Attack + Shield (clear 0.08 gap above joystick)
+                    row[Control::Attack as usize].center = [0.13, 0.24];
+                    row[Control::Attack as usize].size = 0.175;
                     row[Control::Attack as usize].passthrough = true;
-                    row[Control::Shield as usize].center = [0.16, 0.44];
-                    row[Control::Shield as usize].size = 0.150;
+                    row[Control::Shield as usize].center = [0.13, 0.43];
+                    row[Control::Shield as usize].size = 0.140;
                     row[Control::Shield as usize].passthrough = true;
-                    // Right index finger: Sneak (quick crouch/strafe)
-                    row[Control::Sneak as usize].center = [0.84, 0.24];
-                    row[Control::Sneak as usize].size = 0.145;
+                    // Right index finger: Sneak (clear of top bar & Zoom)
+                    row[Control::Sneak as usize].center = [0.83, 0.23];
+                    row[Control::Sneak as usize].size = 0.135;
                     row[Control::Sneak as usize].passthrough = true;
-                    // Right thumb: Jump + Use + Offhand swap
-                    row[Control::Jump as usize].center = [0.90, 0.72];
-                    row[Control::Jump as usize].size = 0.190;
+                    // Right thumb: Jump + Use + Offhand swap (clear of Inventory & hotbar)
+                    row[Control::Jump as usize].center = [0.91, 0.76];
+                    row[Control::Jump as usize].size = 0.185;
                     row[Control::Jump as usize].passthrough = true;
-                    row[Control::Use as usize].center = [0.79, 0.58];
-                    row[Control::Use as usize].size = 0.185;
+                    row[Control::Use as usize].center = [0.80, 0.61];
+                    row[Control::Use as usize].size = 0.175;
                     row[Control::Use as usize].passthrough = true;
-                    row[Control::Offhand as usize].center = [0.81, 0.88];
-                    row[Control::Offhand as usize].size = 0.115;
+                    row[Control::Offhand as usize].center = [0.79, 0.87];
+                    row[Control::Offhand as usize].size = 0.110;
+                    row[Control::Inventory as usize].center = [0.68, 0.91];
+                    row[Control::Inventory as usize].size = 0.095;
                     for p in row.iter_mut() {
                         p.opacity = 0.68;
                     }
@@ -2391,8 +2437,8 @@ mod tests {
         for row in settings.layouts {
             assert_eq!(row[6].center, [0.25, 0.2]);
             assert_eq!(row[6].opacity, 0.35);
-            assert_eq!(row[Control::Debug as usize].center, [0.34, 0.088]);
-            assert_eq!(row[Control::Perspective as usize].center, [0.66, 0.088]);
+            assert_eq!(row[Control::Debug as usize].center, [0.76, 0.085]);
+            assert_eq!(row[Control::Perspective as usize].center, [0.60, 0.085]);
         }
         let roundtrip: Settings =
             serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();

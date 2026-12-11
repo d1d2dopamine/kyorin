@@ -1334,6 +1334,10 @@ impl Lod {
     pub fn kept(&self) -> (usize, usize) {
         (self.kept.len(), self.kept.bytes())
     }
+    /// Kyorin: drop idle kept far tiles under Android memory pressure.
+    pub fn trim_memory(&mut self) -> usize {
+        self.kept.clear()
+    }
     pub fn progress(&self) -> (usize, usize) {
         let mut desired = 0;
         let mut sampled = 0;
