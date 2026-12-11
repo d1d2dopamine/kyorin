@@ -1680,6 +1680,7 @@ impl crate::game::ClientGame<'_> {
                 ),
                 PanelAction::ToggleQuickMove
                 | PanelAction::DepositMatching
+                | PanelAction::Sort
                 | PanelAction::CraftMax => {}
             }
         }

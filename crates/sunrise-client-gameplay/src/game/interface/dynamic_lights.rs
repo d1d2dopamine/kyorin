@@ -81,10 +81,7 @@ impl ClientGame<'_> {
                 .iter()
                 .filter(|m| !m.removed)
                 .filter(move |m| {
-                    center.is_none_or(|c| {
-                        let d = m.core.position - c;
-                        d.length_squared() <= MAX_LIGHT_DIST_SQ
-                    })
+                    center.is_none_or(|c| m.core.position.distance_squared(c) <= MAX_LIGHT_DIST_SQ)
                 })
                 .filter_map(move |m| {
                     let (level, item) = brighter(
@@ -111,8 +108,7 @@ impl ClientGame<'_> {
                 .iter()
                 .filter(move |dropped| {
                     center.is_none_or(|c| {
-                        let d = dropped.core.position - c;
-                        d.length_squared() <= MAX_LIGHT_DIST_SQ
+                        dropped.core.position.distance_squared(c) <= MAX_LIGHT_DIST_SQ
                     })
                 })
                 .filter_map(move |dropped| {

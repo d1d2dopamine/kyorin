@@ -10,6 +10,7 @@ use sunrise_client::{
     android_control_ui::{Action, Gesture},
     debug_keys::KeyAction,
 };
+use sunrise_gameplay_common::game::game_mode_common::GameModeCommonGameExt1 as _;
 use sunrise_gameplay_common::game::held_items::HeldItemsGameExt1 as _;
 use sunrise_gameplay_common::game::pick_ray::PickRayGameExt1 as _;
 use winit::event::{Touch, TouchPhase};
