@@ -208,6 +208,7 @@ pub mod screen_layout;
 pub mod screen_narrator;
 pub mod skull_models;
 pub mod social_screen;
+pub mod mobile_performance;
 pub mod starling_releases;
 pub mod starling_store;
 pub mod world_geometry;

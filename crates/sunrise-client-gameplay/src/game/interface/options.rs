@@ -1219,13 +1219,17 @@ mod frame_cap_tests {
 mod menu_frame_cap_tests {
     use super::menu_frame_cap;
 
-    /// A phone's menu over the world draws at most 60 FPS; the world itself, and a computer's
-    /// menu, keep the limit.
     #[test]
-    fn a_menu_caps_the_frame_rate_on_a_phone_only() {
-        let capped = if cfg!(target_os = "android") { 60 } else { 300 };
-        assert_eq!(menu_frame_cap(300, true), capped);
-        assert_eq!(menu_frame_cap(300, false), 300);
-        assert_eq!(menu_frame_cap(30, true), 30);
+    fn menu_limit_uses_idle_time_only_on_android() {
+        if cfg!(target_os = "android") {
+            // A live thermal limit may lower the active cap further.
+            assert!(menu_frame_cap(300, true, 0) <= 60);
+            assert_eq!(menu_frame_cap(300, true, 701), 24);
+            assert_eq!(menu_frame_cap(20, false, 701), 20);
+        } else {
+            assert_eq!(menu_frame_cap(300, true, 701), 300);
+            assert_eq!(menu_frame_cap(300, false, 0), 300);
+        }
+        assert_eq!(menu_frame_cap(20, true, 0), 20);
     }
 }

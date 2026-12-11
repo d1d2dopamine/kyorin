@@ -30,22 +30,20 @@ pub(super) fn mod_focus(focused: bool) -> bool {
 /// 60 FPS while interacting, and drops to 24 FPS once static (>700 ms since last touch) so the
 /// GPU and CPU cool down in menus without sacrificing responsiveness.
 pub(super) fn menu_frame_cap(limit: i32, has_screen: bool, idle_ms: i64) -> i32 {
-    let mut capped = if cfg!(target_os = "android") && has_screen {
-        if idle_ms > 700 {
-            limit.min(24)
-        } else {
-            limit.min(60)
-        }
-    } else {
-        limit
-    };
     #[cfg(target_os = "android")]
-    if capped > 0
-        && let Some(thermal) = crate::android::thermal_fps_cap()
-    {
-        capped = capped.min(thermal);
-    }
-    capped
+    let thermal = if limit > 0 {
+        crate::android::thermal_fps_cap()
+    } else {
+        None
+    };
+    #[cfg(not(target_os = "android"))]
+    let thermal = None;
+    sunrise_client::mobile_performance::frame_limit(
+        limit,
+        cfg!(target_os = "android") && has_screen,
+        idle_ms,
+        thermal,
+    )
 }
 
 impl crate::game::ClientGame<'_> {

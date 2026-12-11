@@ -243,6 +243,10 @@ impl Setup {
             "frame_ms_p50": self.percentile_ms(0.5),
             "frame_ms_p90": self.percentile_ms(0.9),
             "frame_ms_p99": self.percentile_ms(0.99),
+            "worst_frame_ms": self.worst_ms,
+            "thermal_status_max": self.thermal_max,
+            "battery_max_c": self.battery_max_c,
+            "cpu_max_c": self.cpu_max_c,
             "cpu_ms": per(self.cpu_ms, self.frames),
             "gpu_ms": per(self.gpu_ms, self.gpu_frames),
         })
@@ -643,6 +647,11 @@ impl crate::game::ClientGame<'_> {
             {
                 self.client.perf_lab.thermal = Some(now);
                 let system = self.system_sample();
+                if let Some(g) = self.client.perf_lab.guided.as_mut() {
+                    let variant = g.variant();
+                    let tally = &mut g.tallies[variant];
+                    tally.thermal_max = tally.thermal_max.max(system.thermal_status);
+                }
                 if let Some(s) = self
                     .client
                     .perf_lab
@@ -780,6 +789,14 @@ impl crate::game::ClientGame<'_> {
             .tallies
             .iter()
             .enumerate()
+            .filter(|(_, candidate)| {
+                sunrise_client::mobile_performance::steady_enough(
+                    g.tallies[0].percentile_ms(0.99),
+                    candidate.percentile_ms(0.99),
+                    g.tallies[0].thermal_max,
+                    candidate.thermal_max,
+                )
+            })
             .max_by(|a, b| a.1.fps().total_cmp(&b.1.fps()))
             .map_or(0, |(i, _)| i);
         let best_fps = g.tallies[best].fps();
