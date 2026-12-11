@@ -1,12 +1,7 @@
 // game-module-cfg: target_os = "android"
-//! Android: the prompt, over the title screen, when GitHub has a newer Starling release than this
-//! one: the newest of the organisation's repository and Starling's own (starling_releases, which
-//! also keeps Horizon Android's releases and preview builds out). Update downloads its APK and
-//! hands it to Android's installer, which asks the player (and, the first time, to allow
-//! installing from Starling) and offers to open the game again once it is in; Tomorrow asks again
-//! in a day; No, at the next start. Only a release asks: a test build is signed with another key,
-//! and the release could not install over it (`STARLING_UPDATE_TEST=<version>` makes one ask as
-//! that version, to try the prompt).
+//! Android: signed Kyorin installations check their own release channel on startup.
+//! Android asks the player before installing a downloaded APK. STARLING_UPDATE_TEST
+//! simulates an installed version for testing the prompt.
 use super::native_builds::{density, wrapped};
 use sha2::{Digest, Sha256};
 use std::cell::Cell;
@@ -72,7 +67,7 @@ fn now() -> u64 {
 /// A repository's latest release, as GitHub's API serves it.
 fn latest(url: &str, current: &str) -> Result<serde_json::Value, String> {
     let text = ureq::get(url)
-        .set("User-Agent", &format!("Starling/{current}"))
+        .set("User-Agent", &format!("Kyorin/{current}"))
         .set("Accept", "application/vnd.github+json")
         .timeout(Duration::from_secs(15))
         .call()
@@ -82,13 +77,12 @@ fn latest(url: &str, current: &str) -> Result<serde_json::Value, String> {
     serde_json::from_str(&text).map_err(|e| e.to_string())
 }
 
-/// The newest Starling release on GitHub, when it is newer than `current` and has its APK: every
-/// repository asked, an error only when none answered.
+/// Return the newest compatible APK, or an error if no feed answered.
 fn check(current: &str) -> Result<Option<Release>, String> {
     let mut found = Vec::new();
     let mut errors = Vec::new();
     for repository in releases::REPOSITORIES {
-        match latest(&releases::latest_url(repository), current) {
+        match latest(&releases::update_url(repository, current), current) {
             Ok(release) => found.extend(releases::update_in(&release, current)),
             Err(e) => errors.push(format!("{repository}: {e}")),
         }

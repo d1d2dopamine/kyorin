@@ -1,18 +1,6 @@
-//! Where Starling's releases come out, and what of a release is Starling's: for the update prompt
-//! (game/update_offer.rs) and the native mod builds (game/native_builds.rs), on Android.
-//!
-//! Starling and Horizon Android are one project now, in the organisation's repository
-//! (starling-client/starling); Starling's own (JuanLuci/starling) is where its releases came out
-//! before, and still do until the merged one. Both are asked, the organisation's first, so an
-//! install follows the releases wherever they come out. The organisation's repository also holds
-//! Horizon Android's releases (its APKs are named after it) and preview builds of Starling
-//! (`starling-preview-...`): only an APK named `starling-<version>-...` is an update.
+//! APK updates and native mod releases for Kyorin on Android.
+//! Only installed development builds follow the rolling kyorin-dev release.
 
-/// What this build's release APKs are named before their version (`<prefix>-<version>-<abi>.apk`):
-/// Starling's own release, which plays offline too, keeps `starling`; the online-only one (the
-/// release under Sunrise, built with `STARLING_ONLINE=1`) is `starling-online`. An install takes only
-/// an APK of its own kind, so one installed online never updates into the offline build, nor the
-/// other way round, wherever the two come out.
 pub const APK_PREFIX: &str = if starling_account::OFFLINE {
     "kyorin"
 } else {
@@ -22,9 +10,24 @@ pub const APK_PREFIX: &str = if starling_account::OFFLINE {
 /// The repositories, as GitHub's API names them.
 pub const REPOSITORIES: [&str; 1] = ["d1d2dopamine/kyorin"];
 
-/// A repository's latest release, as GitHub's API serves it.
-pub fn latest_url(repository: &str) -> String {
-    format!("https://api.github.com/repos/{repository}/releases/latest")
+fn dev_version(version: &str) -> Option<(&str, u32)> {
+    let (base, run) = version.split_once("-dev.")?;
+    let mut parts = base.split('.');
+    for _ in 0..3 {
+        parts.next()?.parse::<u32>().ok()?;
+    }
+    let run = run.parse::<u32>().ok()?;
+    (parts.next().is_none() && run > 0).then_some((base, run))
+}
+
+/// Choose a feed from the installed APK, never from an available release.
+pub fn update_url(repository: &str, current: &str) -> String {
+    let feed = if dev_version(current).is_some() {
+        "tags/kyorin-dev"
+    } else {
+        "latest"
+    };
+    format!("https://api.github.com/repos/{repository}/releases/{feed}")
 }
 
 /// A repository's release of native mod builds (native-mods.yml publishes to it).
@@ -85,15 +88,35 @@ pub fn update_in(latest: &serde_json::Value, current: &str) -> Option<Update> {
 
 fn update_for_abi(latest: &serde_json::Value, current: &str, abi: &str) -> Option<Update> {
     let tag = latest["tag_name"].as_str()?;
-    if !newer(tag, current) {
-        return None;
-    }
-    let version = tag.trim_start_matches('v');
-    let name = format!("{APK_PREFIX}-{version}-{abi}.apk");
-    let apk = latest["assets"]
-        .as_array()?
-        .iter()
-        .find(|a| a["name"].as_str() == Some(name.as_str()))?;
+    let assets = latest["assets"].as_array()?;
+    let (version, apk) = if let Some((base, installed)) = dev_version(current) {
+        if tag != "kyorin-dev" {
+            return None;
+        }
+        // The workflow replaces the APK in place. Its label travels with that exact
+        // asset, unlike the release notes, which are updated in a separate request.
+        let (_, version, apk) = assets
+            .iter()
+            .filter_map(|asset| {
+                let version = asset["label"].as_str()?;
+                let (next, run) = dev_version(version)?;
+                let name = format!("{APK_PREFIX}-{next}-{abi}.apk");
+                (run > installed && !newer(base, next) && asset["name"].as_str()? == name)
+                    .then_some((run, version, asset))
+            })
+            .max_by_key(|&(run, _, _)| run)?;
+        (version, apk)
+    } else {
+        let version = tag.strip_prefix('v')?;
+        if !newer(version, current) || latest["prerelease"] == true {
+            return None;
+        }
+        let name = format!("{APK_PREFIX}-{version}-{abi}.apk");
+        let apk = assets
+            .iter()
+            .find(|a| a["name"].as_str() == Some(name.as_str()))?;
+        (version, apk)
+    };
     Some(Update {
         version: version.to_owned(),
         name: apk["name"].as_str()?.to_owned(),
@@ -323,6 +346,37 @@ mod tests {
     }
 
     #[test]
+    fn rolling_updates_require_a_matching_newer_asset_in_the_installed_channel() {
+        let current = "0.9.1-dev.9";
+        assert!(update_url("repo", current).ends_with("/tags/kyorin-dev"));
+        assert!(update_url("repo", "0.9.1").ends_with("/latest"));
+        let mut dev = json!({"tag_name":"kyorin-dev", "prerelease":true, "assets":[
+            asset("kyorin-0.9.1-arm64-v8a.apk"), asset("kyorin-0.9.2-arm64-v8a.apk")
+        ]});
+        let check = |r: &serde_json::Value| update_for_abi(r, current, "arm64-v8a");
+        assert_eq!(check(&dev), None);
+        for bad in [
+            "0.9.1-dev.8",
+            current,
+            "0.9.1-dev.x",
+            "0.9.2-dev.11",
+            "0.9.1-custom.11",
+        ] {
+            dev["assets"][0]["label"] = json!(bad);
+            assert_eq!(check(&dev), None);
+        }
+        dev["assets"][0]["label"] = json!("0.9.1-dev.10");
+        assert_eq!(check(&dev).unwrap().version, "0.9.1-dev.10");
+        dev["assets"][1]["label"] = json!("0.9.2-dev.11");
+        assert_eq!(check(&dev).unwrap().version, "0.9.2-dev.11");
+        assert_eq!(update_for_abi(&dev, "0.9.1", "arm64-v8a"), None);
+        assert_eq!(update_for_abi(&dev, current, "x86"), None);
+        dev["tag_name"] = json!("v0.9.2");
+        assert_eq!(check(&dev), None);
+        assert_eq!(update_for_abi(&dev, "0.9.1", "arm64-v8a"), None);
+    }
+
+    #[test]
     fn versions_compare_number_by_number() {
         assert!(newer("v0.8.0", "0.2.2"));
         assert!(newer("v0.2.10", "0.2.9"));
@@ -337,7 +391,8 @@ mod tests {
             json!({"tag_name": "v0.7.8", "assets": [asset("Sunrise-Android-0.7.8-arm64-v8a.apk")]});
         assert_eq!(update_for_abi(&sunrise, "0.2.2", "arm64-v8a"), None);
         // A preview build is another app, signed with another key.
-        let preview = json!({"tag_name": "v0.8.0", "assets": [asset("kyorin-preview-0.8.0-arm64-v8a.apk")]});
+        let preview =
+            json!({"tag_name": "v0.8.0", "assets": [asset("kyorin-preview-0.8.0-arm64-v8a.apk")]});
         assert_eq!(update_for_abi(&preview, "0.2.2", "arm64-v8a"), None);
         let release = json!({"tag_name": "v0.8.0", "assets": [
             asset("kyorin-preview-0.8.0-arm64-v8a.apk"),

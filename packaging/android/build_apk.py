@@ -358,13 +358,30 @@ def compile_java(build_tools, android_jar, out):
     return dex / "classes.dex"
 
 
+def ci_version(channel, run, tag):
+    """The same workflow numbers both channels. A retry keeps its build number."""
+    if channel not in ("stable", "dev", "custom") or not 0 < run <= 2_100_000_000 - VERSION_CODE:
+        raise ValueError("Invalid Kyorin channel or workflow run number")
+    if channel == "stable" and tag != f"v{VERSION_NAME}":
+        raise ValueError(f"Expected stable tag v{VERSION_NAME}, got {tag}")
+    name = VERSION_NAME if channel == "stable" else f"{VERSION_NAME}-{channel}.{run}"
+    return name, VERSION_CODE + run
+
+
+def apk_version():
+    channel = os.environ.get("KYORIN_CHANNEL")
+    if not channel:
+        return VERSION_NAME, VERSION_CODE
+    return ci_version(channel, int(os.environ["GITHUB_RUN_NUMBER"]), os.environ["GITHUB_REF_NAME"])
+
+
 def version_name(variant):
     """The APK's versionName: the release's VERSION_NAME, and a test build's (Preview, Dev) with
     its variant and commit after it. Compile asks the native-mod build service for the game of this
     version, and the service has the released versions' code only: a test build numbered as the
     release got that release's game in place of its own (NativeMods.chosen loaded it)."""
     if not variant:
-        return VERSION_NAME
+        return apk_version()[0]
     try:
         commit = subprocess.check_output(
             ["git", "rev-parse", "--short=10", "HEAD"], cwd=ROOT, text=True,
@@ -426,7 +443,7 @@ def link_resources(aapt2, android_jar, out, assets, variant, abi=ABI):
         "--java", out / "generated", "--custom-package", "io.github.juanluci.starling",
         "-I", android_jar,
         "--min-sdk-version", MIN_SDK, "--target-sdk-version", TARGET_SDK,
-        "--version-code", VERSION_CODE, "--version-name", version_name(variant),
+        "--version-code", apk_version()[1], "--version-name", version_name(variant),
         *debug,
         "-A", assets,
         *sorted(compiled.glob("*.flat")),

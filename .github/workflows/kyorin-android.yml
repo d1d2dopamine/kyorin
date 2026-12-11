@@ -43,6 +43,8 @@ jobs:
     timeout-minutes: 150
     env:
       ABI: arm64-v8a
+      KYORIN_CHANNEL: ${{ startsWith(github.ref, 'refs/tags/v') && 'stable' || (inputs.release_tag == 'kyorin-dev' || !inputs.release_tag) && 'dev' || 'custom' }}
+      PUBLISH: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.publish_release }}
       TARGET: aarch64-linux-android
       PROFILE: ${{ startsWith(github.ref, 'refs/tags/v') && 'fast' || inputs.profile || 'fast' }}
     steps:
@@ -51,6 +53,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+
+      - name: Check APK version and update channel
+        run: |
+          python3 packaging/android/test_kyorin.py
+          cd packaging/android
+          version=$(python3 -c 'import build_apk; print(build_apk.version_name(None))')
+          echo "APK_VERSION=$version" >> "$GITHUB_ENV"
 
       - uses: actions/setup-java@v4
         with:
@@ -65,6 +74,10 @@ jobs:
       - name: Install Rust for Android and cargo-ndk
         run: |
           bash tools/ci/rustup_install.sh --profile minimal --component rust-src --target "$TARGET"
+          rustc --edition 2024 --test crates/sunrise-client/src/mobile_performance.rs -o "$RUNNER_TEMP/mobile-tests"
+          "$RUNNER_TEMP/mobile-tests"
+          rustc --edition 2024 --test crates/sunrise-client-gameplay/src/game/starling/touch/inventory_sort.rs -o "$RUNNER_TEMP/sort-tests"
+          "$RUNNER_TEMP/sort-tests"
           cargo install cargo-ndk --version 3.5.4 --locked
 
       - uses: Swatinem/rust-cache@v2
@@ -92,8 +105,12 @@ jobs:
         run: |
           if [ -n "$KEYSTORE" ]; then
             echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/kyorin-release.jks"
+            test -s "$RUNNER_TEMP/kyorin-release.jks"
             echo "SUNRISE_ANDROID_KEYSTORE=$RUNNER_TEMP/kyorin-release.jks" >> "$GITHUB_ENV"
             echo "KYORIN_SIGNED=true" >> "$GITHUB_ENV"
+          elif [ "$PUBLISH" = true ]; then
+            echo "::error::Publishing requires KYORIN_KEYSTORE_BASE64"
+            exit 1
           else
             echo "KYORIN_KEYSTORE_BASE64 not set; falling back to ephemeral debug keystore"
             echo "KYORIN_SIGNED=false" >> "$GITHUB_ENV"
@@ -131,7 +148,9 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release
         env:
           GH_TOKEN: ${{ github.token }}
+          DEV_TAG: ${{ inputs.release_tag || 'kyorin-dev' }}
         run: |
+          test "$KYORIN_SIGNED" = true
           APK=$(ls target/android/kyorin-*.apk | head -n 1)
           SHORT_SHA=$(git rev-parse --short HEAD)
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
@@ -146,19 +165,21 @@ jobs:
               --notes-file "$RUNNER_TEMP/release-notes.md" \
               --latest
           else
-            TAG="${{ inputs.release_tag || 'kyorin-dev' }}"
+            TAG="$DEV_TAG"
+            # GitHub stores this version label with the APK, even when replacing the same file.
+            ASSET="$APK#$APK_VERSION"
             {
-              echo "Kyorin arm64-v8a dev build from commit \`$SHORT_SHA\` (profile: \`$PROFILE\`, persistent signing key: \`$KYORIN_SIGNED\`)."
+              echo "Kyorin arm64-v8a dev build $APK_VERSION from commit \`$SHORT_SHA\` (profile: \`$PROFILE\`, persistent signing key: \`$KYORIN_SIGNED\`)."
               echo ""
               echo "Download and install the \`.apk\` directly on your Android phone."
               echo ""
               echo "Based on [Starling](https://github.com/starling-client/starling)."
             } > "$RUNNER_TEMP/release-notes.md"
             if gh release view "$TAG" >/dev/null 2>&1; then
-              gh release upload "$TAG" "$APK" --clobber
+              gh release upload "$TAG" "$ASSET" --clobber
               gh release edit "$TAG" --title "Kyorin ($TAG · $SHORT_SHA)" --notes-file "$RUNNER_TEMP/release-notes.md" --prerelease
             else
-              gh release create "$TAG" "$APK" \
+              gh release create "$TAG" "$ASSET" \
                 --title "Kyorin ($TAG · $SHORT_SHA)" \
                 --notes-file "$RUNNER_TEMP/release-notes.md" \
                 --prerelease
