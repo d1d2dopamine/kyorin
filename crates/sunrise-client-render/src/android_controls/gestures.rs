@@ -26,9 +26,26 @@ pub fn scrub(width: f32, height: f32, point: [f32; 2], slot: usize) -> (usize, b
     (next, cancel)
 }
 
-/// Only a deliberate forward push locks running. Diagonal steering still sprints normally.
+/// The thumb must travel from its actual touchdown, even on a fixed joystick
+/// touched above its center. The guide and activation share the same line.
+pub fn lock_line(center: f32, start: f32, radius: f32) -> f32 {
+    (center - 1.90 * radius)
+        .min(start - (1.45 * radius).max(0.16))
+        .max(0.035)
+}
+
+/// Starting near the upper rim of a fixed stick must not count as a push.
+pub fn sprint_push(forward: f32, travel: f32, radius: f32) -> bool {
+    forward > 1.05 && travel >= (radius * 0.65).max(0.075)
+}
+
 pub fn lock_direction(dx: f32, dy: f32) -> bool {
-    dy > 1.32 && dx.abs() <= dy * 0.60
+    dy > 0.0 && dx.abs() <= dy * 0.45
+}
+
+/// Tap controls need a larger slop than a dedicated camera surface.
+pub fn look_slop(camera_only: bool) -> f32 {
+    if camera_only { 0.0025 } else { 0.010 }
 }
 
 /// Cancel the tap as soon as the thumb starts steering, even if it later returns.
@@ -46,6 +63,24 @@ pub fn warn_durability(previous: Option<(usize, u32)>, key: usize, left: u32) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn small_forward_pushes_and_high_touchdowns_do_not_lock() {
+        assert!(!sprint_push(1.2, 0.02, 0.15));
+        assert!(sprint_push(1.2, 0.18, 0.15));
+        let line = lock_line(0.76, 0.76, 0.15);
+        assert!(0.76 - 1.32 * 0.15 > line);
+        assert!(0.76 - 1.91 * 0.15 < line);
+        assert!(0.58 - 0.15 > lock_line(0.76, 0.58, 0.15));
+        assert!(0.70 - 0.14 > lock_line(0.70, 0.70, 0.05));
+        assert!(lock_line(0.25, 0.25, 0.20) > 0.0);
+    }
+
+    #[test]
+    fn early_camera_response_preserves_tap_slop() {
+        assert!(look_slop(true) < 0.003);
+        assert_eq!(look_slop(false), 0.010);
+    }
+
     #[test]
     fn drag_above_bar_can_select_but_never_drop() {
         assert_eq!(hotbar_slot(360., 200., [180., 155.]), None);
@@ -88,7 +123,7 @@ mod tests {
         assert!(lock_direction(-0.2, 1.4));
         assert!(!lock_direction(1.4, 1.4));
         assert!(!lock_direction(-1.4, 1.4));
-        assert!(!lock_direction(0., 1.31));
+        assert!(!lock_direction(0.8, 1.4));
         assert!(!lock_direction(0., -2.));
     }
 }

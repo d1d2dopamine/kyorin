@@ -113,6 +113,9 @@ pub fn camera_delta_with_mouse(
     invert_y: bool,
     zoom_scale: f32,
 ) -> [f32; 2] {
+    if delta == [0.0; 2] {
+        return delta;
+    }
     let base = camera_delta(delta, width, height, s);
     let m = if mouse_sensitivity.is_finite() {
         mouse_sensitivity.clamp(0.0, 1.0)
@@ -228,6 +231,7 @@ pub struct TouchControls {
     pub utility_drawer_open: bool,
     pub zoom_held: bool,
     pub sprint_locked: bool,
+    move_start_y: f32,
     pub sprint_lock_pulse: bool,
     /// Only a new tap can stop locked running, never the lift that started it.
     stop_tap: Option<(u64, [f32; 2], Instant)>,
@@ -291,6 +295,7 @@ impl Default for TouchControls {
             utility_drawer_open: false,
             zoom_held: false,
             sprint_locked: false,
+            move_start_y: 0.0,
             sprint_lock_pulse: false,
             stop_tap: None,
             sneak_latched: false,
@@ -996,7 +1001,7 @@ impl TouchControls {
             }
         }
         self.draw_custom(b, a);
-        // Kyorin: Auto-Sprint Lock visual guide above the active joystick, plus [RUN] chip,
+        // Kyorin: Auto-Sprint Lock visual guide above the active joystick, plus [STOP] chip,
         // vanilla Hold-to-Zoom [Z] button, and collapsible [...] utility drawer.
         if self.editor.is_none() && !self.in_menu && !self.inventory_mode {
             let hud_alpha = (0.72 * self.hud_opacity_scale.clamp(0.0, 1.0) * 255.0).round() as u8;
@@ -1011,19 +1016,25 @@ impl TouchControls {
                 }) {
                     let dy = (anchor[1] - point[1]) / radius.max(0.01);
                     let dx = (point[0] - anchor[0]) * self.aspect() / radius.max(0.01);
-                    if !self.sprint_locked && dy > 0.78 && dx.abs() <= dy * 0.60 {
-                        let engaged = gestures::lock_direction(dx, dy);
+                    if !self.sprint_locked && dy > 1.0 && gestures::lock_direction(dx, dy) {
+                        let line = gestures::lock_line(anchor[1], self.move_start_y, radius);
                         let lock_h = (0.068 * h).max(16.0);
                         let lock_w = lock_h * 1.9;
                         let lx = (anchor[0] * w - lock_w * 0.5).clamp(2.0, w - lock_w - 2.0);
-                        let ly = ((anchor[1] - radius * 1.45) * h - lock_h * 0.5)
-                            .clamp(2.0, h - lock_h - 2.0);
-                        let col = if engaged {
-                            rgba(170, 255, 170, hud_alpha.max(210))
-                        } else {
-                            rgba(235, 235, 235, hud_alpha)
-                        };
-                        text_button(b, a, [lx, ly, lock_w, lock_h], "LOCK", engaged, col, false);
+                        let ly = (line * h - lock_h * 0.5).clamp(2.0, h - lock_h - 2.0);
+                        let progress = ((anchor[1] - radius - point[1])
+                            / (anchor[1] - radius - line).max(0.01))
+                        .clamp(0.0, 1.0);
+                        let col = rgba(235, 235, 235, hud_alpha);
+                        text_button(b, a, [lx, ly, lock_w, lock_h], "LOCK", false, col, false);
+                        b.fill(
+                            a,
+                            lx,
+                            ly + lock_h - 2.0,
+                            lock_w * progress,
+                            2.0,
+                            rgba(170, 255, 170, hud_alpha.max(210)),
+                        );
                     }
                 }
             }
@@ -1364,6 +1375,7 @@ impl TouchControls {
                 },
             };
             if matches!(role, Role::Move(_)) {
+                self.move_start_y = point[1];
                 self.stop_tap = self.sprint_locked.then(|| (id, point, Instant::now()));
             }
             self.fingers.insert(id, (role, point));
@@ -1390,6 +1402,7 @@ impl TouchControls {
         let vertical_slide = (self.vertical_movement || self.swimming) && !self.inventory_mode;
         let jump_rect = vertical_slide.then(|| self.placement(Control::Jump).rect(aspect));
         let sneak_rect = vertical_slide.then(|| self.placement(Control::Sneak).rect(aspect));
+        let camera_only = self.crosshair() && !self.settings.crosshair_gestures;
         let press_age = self.action_press_time.get(&id).map(|t| t.elapsed());
         let mut lock_change: Option<bool> = None;
         if let Some((role, previous)) = self.fingers.get_mut(&id) {
@@ -1410,7 +1423,10 @@ impl TouchControls {
             {
                 let dy = (anchor[1] - point[1]) / move_radius;
                 let dx = (point[0] - anchor[0]) * aspect / move_radius;
-                if gestures::lock_direction(dx, dy) {
+                if point[1] <= gestures::lock_line(anchor[1], self.move_start_y, move_radius)
+                    && self.move_start_y - point[1] >= 0.10
+                    && gestures::lock_direction(dx, dy)
+                {
                     lock_change = Some(true);
                 } else if dy < -0.20 {
                     lock_change = Some(false);
@@ -1424,7 +1440,10 @@ impl TouchControls {
                 ..
             } = role
             {
-                *dragged |= ((point[0] - start[0]) * aspect).hypot(point[1] - start[1]) > 0.010;
+                if !*dragged {
+                    *dragged = ((point[0] - start[0]) * aspect).hypot(point[1] - start[1])
+                        > gestures::look_slop(camera_only);
+                }
                 if !*dragged && since.elapsed() >= HOLD_DELAY {
                     *committed = true;
                 }
@@ -1453,11 +1472,11 @@ impl TouchControls {
                 let d = [point[0] - previous[0], point[1] - previous[1]];
                 let mag = (d[0] * aspect).hypot(d[1]);
                 // Bow / PvP press & release stabilization: absorb tiny thumb-pad wobble during
-                // the first 35ms of a press and sub-pixel micro-jitter so aiming stays rock steady.
-                let min_step = if press_age.is_some_and(|a| a < Duration::from_millis(35)) {
-                    0.0045
+                // the first 20ms of a press and sub-pixel micro-jitter so aiming stays rock steady.
+                let min_step = if press_age.is_some_and(|a| a < Duration::from_millis(20)) {
+                    0.0030
                 } else {
-                    0.0014
+                    0.0010
                 };
                 if mag < min_step {
                     [0.0; 2]
@@ -1616,8 +1635,11 @@ impl TouchControls {
                     }
                     // Bedrock starts auto sprint beyond the joystick background,
                     // and stops it as soon as the finger returns inside it.
-                    let sprint = state.left[1] > 1.0
-                        || (self.sprint_locked && self.settings.auto_sprint_lock);
+                    let sprint = gestures::sprint_push(
+                        state.left[1],
+                        self.move_start_y - point[1],
+                        radius,
+                    ) || (self.sprint_locked && self.settings.auto_sprint_lock);
                     if self.sprint_locked
                         && self.settings.auto_sprint_lock
                         && self.settings.mode != Mode::Dpad

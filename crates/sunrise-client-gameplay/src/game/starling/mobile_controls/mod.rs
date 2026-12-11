@@ -141,7 +141,7 @@ impl crate::game::ClientGame<'_> {
         };
         self.mobile_rocket_boost()
             || self.held().is_some_and(uses)
-            || (self.pick().is_none() && self.offhand.as_ref().is_some_and(uses))
+            || (self.offhand.as_ref().is_some_and(uses) && self.pick().is_none())
     }
     /// How far the block being mined is, for the touch controls' ring: the server's word on a
     /// server, the player's own mining in single player.
@@ -962,12 +962,17 @@ impl crate::game::ClientGame<'_> {
         if !self.client.captured && self.client.focused {
             self.capture(true);
         }
-        self.client.mobile.controls.projectile_crosshair = self
-            .held()
-            .into_iter()
-            .chain(self.offhand.as_ref())
-            .any(|s| sunrise_client::android_controls::projectile_crosshair(&s.item));
-        self.client.mobile.controls.hold_uses_item = self.mobile_hold_uses_item();
+        if t.phase != TouchPhase::Moved {
+            self.client.mobile.controls.projectile_crosshair = self
+                .held()
+                .into_iter()
+                .chain(self.offhand.as_ref())
+                .any(|s| sunrise_client::android_controls::projectile_crosshair(&s.item));
+        }
+        // Role::Look captures this once. Avoid a world ray cast per motion sample.
+        if t.phase == TouchPhase::Started {
+            self.client.mobile.controls.hold_uses_item = self.mobile_hold_uses_item();
+        }
         if self.client.chat_ui.hide_gui
             && t.phase == TouchPhase::Started
             && self.client.mobile.controls.control_at(n)
@@ -2261,9 +2266,13 @@ impl crate::game::ClientGame<'_> {
                         .settings
                         .resolution_scale_percent = clamped;
                     self.client.settings.sunrise.resolution_scale = clamped;
+                    if changed {
+                        self.client.dynamic_resolution.reset();
+                    }
+                    let actual_scale = self.world_scale();
                     if let Some(r) = self.client.renderer.0.as_mut() {
                         r.set_world_post(
-                            clamped as f32 / 100.0,
+                            actual_scale,
                             self.client.settings.sunrise.fxaa,
                             self.client.settings.sunrise.taa,
                             self.client.settings.sunrise.upscaling.ratio(),
