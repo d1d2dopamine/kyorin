@@ -31,8 +31,10 @@ const HOLD: Duration = Duration::from_millis(240);
 const DOUBLE_TAP: Duration = Duration::from_millis(400);
 /// How long a moved stack takes to slide to its slot.
 const SLIDE: Duration = Duration::from_millis(140);
-/// How far from a slot's middle a finger still means it: half its 18-pixel cell and 4 beyond.
-const REACH: f32 = 13.0;
+/// How far from a slot's middle a finger still magnetically snaps to it: half its 18px cell + 6px.
+const REACH: f32 = 15.0;
+/// Safe margin around container windows where a slightly off-edge tap does not drop items.
+const DROP_BUFFER: f32 = 22.0;
 /// Degrees the player turns for each GUI pixel a finger drags across it.
 const TURN: f32 = 2.5;
 
@@ -41,14 +43,26 @@ const REPEAT_DELAY: Duration = Duration::from_millis(280);
 const REPEAT_STEP: Duration = Duration::from_millis(85);
 /// Width of the vanilla-styled mobile quick-action panel beside containers (GUI pixels).
 const PANEL_W: f32 = 78.0;
+const PANEL_MIN_W: f32 = 58.0;
 const PANEL_GAP: f32 = 6.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PanelSide {
+    Right,
+    Left,
+    Bottom,
+    Top,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PanelAction {
     ToggleQuickMove,
     DepositMatching,
+    TakeAll,
     Sort,
+    SortBag,
     CraftMax,
+    ClearCraft,
     Dec,
     Half,
     Inc,
@@ -65,9 +79,36 @@ struct Sorting {
     device: DeviceId,
     container: Option<(i32, i32, i32)>,
     menu_generation: Option<u64>,
+    slots: std::ops::Range<usize>,
     expected: Vec<Option<ItemStack>>,
     next: Instant,
     remaining: usize,
+}
+
+/// Paced 1-per-frame Shift-click looting for storage containers (server-safe).
+struct TakeAll {
+    device: DeviceId,
+    container: Option<(i32, i32, i32)>,
+    menu_generation: Option<u64>,
+    slots: Vec<usize>,
+    next: Instant,
+}
+
+/// Direct finger drag-and-drop from one slot to another (or clearly outside to drop).
+struct Drag {
+    finger: u64,
+    from: usize,
+    gui: (f32, f32),
+    hover: Option<usize>,
+    over_drop: bool,
+}
+
+/// Touch target tracking when `self.carried` holds an item (e.g. from recipe book).
+struct CarriedTouch {
+    finger: u64,
+    gui: (f32, f32),
+    hover: Option<usize>,
+    over_drop: bool,
 }
 
 struct PanelHold {
@@ -80,8 +121,13 @@ struct PanelHold {
 #[derive(Default)]
 pub(super) struct SlotTouch {
     sorting: Option<Sorting>,
+    take_all: Option<TakeAll>,
     /// The finger on a slot (or outside the window with a stack picked), not yet lifted or moved.
     down: Option<Down>,
+    /// Direct finger drag-and-drop from a slot to another slot.
+    drag: Option<Drag>,
+    /// Active finger placing an externally carried item cleanly into a slot.
+    carried_touch: Option<CarriedTouch>,
     picked: Option<Picked>,
     /// Stacks sliding to the slots they went to.
     slides: Vec<Slide>,
@@ -104,6 +150,20 @@ pub(super) struct SlotTouch {
 impl SlotTouch {
     pub(super) fn cancel_sort(&mut self) {
         self.sorting = None;
+        self.take_all = None;
+        self.drag = None;
+        self.carried_touch = None;
+        self.down = None;
+        self.spread = None;
+        self.panel_hold = None;
+    }
+
+    pub(in crate::game) fn toggle_quick_move(&mut self) {
+        self.quick_move ^= true;
+    }
+
+    pub(in crate::game) fn quick_move_active(&self) -> bool {
+        self.quick_move
     }
 }
 
@@ -156,10 +216,11 @@ impl Picked {
 
 impl crate::game::ClientGame<'_> {
     /// The screens whose slots the fingers work as Bedrock's.
+    /// Kept active even if `self.carried` is temporarily non-empty so touch never falls back
+    /// into desktop mouse emulation (`android_menu_touch`).
     fn slot_touch_screen(&self) -> bool {
         matches!(self.client.screen, Screen::Inventory | Screen::Creative)
             && self.client.title.0.is_none()
-            && self.carried.is_none()
             && self.has_touch()
     }
 
@@ -170,7 +231,56 @@ impl crate::game::ClientGame<'_> {
         if self.client.mobile.ui.virtual_mouse {
             return false;
         }
-        self.has_touch() && self.carried.is_none()
+        self.has_touch()
+    }
+
+    /// True only when `gui` is clearly outside the window frame (past `DROP_BUFFER`),
+    /// preventing accidental drops from slight edge misses on touchscreens.
+    fn touch_far_outside(&self, batch: &HudBatch, gui: (f32, f32)) -> bool {
+        if let Some((rect, _)) = self.slot_panel_rect(batch)
+            && gui.0 >= rect[0] - 4.0
+            && gui.0 <= rect[0] + rect[2] + 4.0
+            && gui.1 >= rect[1] - 4.0
+            && gui.1 <= rect[1] + rect[3] + 4.0
+        {
+            return false;
+        }
+        let window = self.window_image(batch);
+        let (left, right) = if self.client.screen == Screen::Creative {
+            Self::creative_bounds(batch)
+        } else {
+            (window.left as f32, (window.left + window.width) as f32)
+        };
+        let top = window.top as f32;
+        let bottom = (window.top + window.height) as f32;
+        gui.0 < left - DROP_BUFFER
+            || gui.0 > right + DROP_BUFFER
+            || gui.1 < top - DROP_BUFFER
+            || gui.1 > bottom + DROP_BUFFER
+    }
+
+    /// Safely stashes an externally `carried` stack into the first open backpack/hotbar slot.
+    fn touch_stash_carried(
+        &mut self,
+        event_loop: &dyn EventLoopCtl,
+        id: WindowId,
+        device: DeviceId,
+    ) {
+        if self.carried.is_none() {
+            return;
+        }
+        for slot in (9..36).chain(0..9) {
+            if self.slot_view(slot).is_none() {
+                self.touch_slot_click(event_loop, id, device, slot, MouseButton::Left, false);
+                if self.carried.is_none() {
+                    break;
+                }
+            }
+        }
+        if self.carried.is_some() && self.client.screen == Screen::Creative {
+            self.carried = None;
+        }
+        self.touch_unhover(event_loop, id, device);
     }
 
     fn touch_gui_batch(&self) -> HudBatch {
@@ -261,9 +371,18 @@ impl crate::game::ClientGame<'_> {
         id: WindowId,
         t: &Touch,
     ) -> bool {
-        if t.phase == TouchPhase::Started && self.client.touch.slots.sorting.take().is_some() {
-            // A second tap on Sort means Stop. Other touches continue as usual.
-            if self.slot_panel_hit(t.location) == Some(PanelAction::Sort) {
+        if t.phase == TouchPhase::Started {
+            let had_sort = self.client.touch.slots.sorting.take().is_some();
+            let had_take = self.client.touch.slots.take_all.take().is_some();
+            if had_sort
+                && matches!(
+                    self.slot_panel_hit(t.location),
+                    Some(PanelAction::Sort | PanelAction::SortBag)
+                )
+            {
+                return true;
+            }
+            if had_take && self.slot_panel_hit(t.location) == Some(PanelAction::TakeAll) {
                 return true;
             }
         }
@@ -287,6 +406,104 @@ impl crate::game::ClientGame<'_> {
         if !self.slot_touch_screen() {
             self.client.touch.slots = SlotTouch::default();
             return false;
+        }
+        // Handle an active finger placing an externally carried item cleanly without desktop lag.
+        if self.carried.is_some() || self.client.touch.slots.carried_touch.is_some() {
+            self.client.touch.slots.picked = None;
+            self.client.touch.slots.down = None;
+            self.client.touch.slots.drag = None;
+            self.client.touch.slots.spread = None;
+            let batch = self.touch_gui_batch();
+            let gui = self.interface_point([t.location.x as f32, t.location.y as f32], batch.scale);
+            match t.phase {
+                TouchPhase::Started => {
+                    if let Some(action) = self.slot_panel_hit(t.location) {
+                        self.slot_panel_trigger(event_loop, id, t.device_id, action);
+                        return true;
+                    }
+                    let (slot, outside) = self.slot_touch_at(t.location);
+                    let hover = slot.filter(|&s| !self.touch_display_slot(s));
+                    let over_drop = self.touch_drop_at(t.location).is_some()
+                        || (hover.is_none() && self.touch_far_outside(&batch, gui));
+                    if hover.is_none() && !over_drop {
+                        // Swallow near-edge misses outside the window so desktop mouse logic
+                        // never accidentally throws the carried stack.
+                        return outside;
+                    }
+                    self.client.touch.slots.carried_touch = Some(CarriedTouch {
+                        finger: t.id,
+                        gui,
+                        hover,
+                        over_drop,
+                    });
+                    return true;
+                }
+                TouchPhase::Moved => {
+                    if self
+                        .client
+                        .touch
+                        .slots
+                        .carried_touch
+                        .as_ref()
+                        .is_some_and(|c| c.finger == t.id)
+                    {
+                        let (slot, _) = self.slot_touch_at(t.location);
+                        let hover = slot.filter(|&s| !self.touch_display_slot(s));
+                        let over_drop = self.touch_drop_at(t.location).is_some()
+                            || (hover.is_none() && self.touch_far_outside(&batch, gui));
+                        if let Some(c) = &mut self.client.touch.slots.carried_touch {
+                            c.gui = gui;
+                            c.hover = hover;
+                            c.over_drop = over_drop;
+                        }
+                        return true;
+                    }
+                    return false;
+                }
+                TouchPhase::Ended | TouchPhase::Cancelled => {
+                    if let Some(ct) = self
+                        .client
+                        .touch
+                        .slots
+                        .carried_touch
+                        .take_if(|c| c.finger == t.id)
+                    {
+                        if t.phase == TouchPhase::Ended && self.carried.is_some() {
+                            let (slot, _) = self.slot_touch_at(t.location);
+                            let target = slot
+                                .filter(|&s| !self.touch_display_slot(s))
+                                .or(ct.hover);
+                            if let Some(target_slot) = target {
+                                self.touch_slot_click(
+                                    event_loop,
+                                    id,
+                                    t.device_id,
+                                    target_slot,
+                                    MouseButton::Left,
+                                    false,
+                                );
+                                self.touch_vibrate(8);
+                            } else if ct.over_drop || self.touch_drop_at(t.location).is_some() {
+                                let at = self.touch_drop_at(t.location).unwrap_or(t.location);
+                                self.client.inv_clicks = Default::default();
+                                self.client.inv_drag = None;
+                                self.touch_click_at(
+                                    event_loop,
+                                    id,
+                                    t.device_id,
+                                    at,
+                                    MouseButton::Left,
+                                    false,
+                                );
+                                self.touch_vibrate(10);
+                            }
+                            self.touch_unhover(event_loop, id, t.device_id);
+                        }
+                        return true;
+                    }
+                    return false;
+                }
+            }
         }
         if let Some(hold) = &self.client.touch.slots.panel_hold
             && hold.finger == t.id
@@ -325,25 +542,27 @@ impl crate::game::ClientGame<'_> {
                     return true;
                 }
                 if self.client.touch.slots.down.is_some()
+                    || self.client.touch.slots.drag.is_some()
                     || self.client.touch.slots.turning.is_some()
                     || self.client.touch.slots.spread.is_some()
                 {
                     return true;
                 }
                 let batch = self.touch_gui_batch();
-                let (x, _) =
+                let gui =
                     self.interface_point([t.location.x as f32, t.location.y as f32], batch.scale);
-                self.bedrock_side(x, batch.width);
+                self.bedrock_side(gui.0, batch.width);
                 if self.touch_on_player(t.location) {
                     self.client.touch.slots.turning = Some((t.id, t.location.x));
                     return true;
                 }
-                let (slot, outside) = self.slot_touch_at(t.location);
+                let (slot, _outside) = self.slot_touch_at(t.location);
                 let picked = self.client.touch.slots.picked.is_some();
-                // With a stack picked, the creative screen's Destroy Item slot and a tab's grid
-                // of items off its cells take a tap as outside the window does.
+                let far_outside = slot.is_none() && self.touch_far_outside(&batch, gui);
+                // With a stack picked, only the Creative Destroy Item slot / tab grid or an
+                // explicit tap clearly past DROP_BUFFER drops the stack.
                 let target = slot.is_some()
-                    || (picked && (outside || self.touch_drop_at(t.location).is_some()));
+                    || (picked && (far_outside || self.touch_drop_at(t.location).is_some()));
                 if !target {
                     // A button, a tab, the recipe book: the pointer's, and the pick is dropped.
                     if picked {
@@ -360,44 +579,104 @@ impl crate::game::ClientGame<'_> {
                 true
             }
             TouchPhase::Moved => {
+                if self
+                    .client
+                    .touch
+                    .slots
+                    .drag
+                    .as_ref()
+                    .is_some_and(|d| d.finger == t.id)
+                {
+                    let batch = self.touch_gui_batch();
+                    let gui = self
+                        .interface_point([t.location.x as f32, t.location.y as f32], batch.scale);
+                    let (slot, _) = self.slot_touch_at(t.location);
+                    let hover = slot.filter(|&s| !self.touch_display_slot(s) && s != 200);
+                    let over_drop = self.touch_drop_at(t.location).is_some()
+                        || (hover.is_none() && self.touch_far_outside(&batch, gui));
+                    if let Some(drag) = &mut self.client.touch.slots.drag {
+                        drag.gui = gui;
+                        drag.hover = hover;
+                        drag.over_drop = over_drop;
+                    }
+                    return true;
+                }
+                if self.client.touch.slots.drag.is_some() {
+                    return true;
+                }
                 if let Some(spread) = &self.client.touch.slots.spread {
                     if spread.finger == t.id {
                         self.touch_spread_over(t.location);
                     }
                     return true;
                 }
-                let Some(down) = &self.client.touch.slots.down else {
+                let Some((down_id, down_loc, down_slot, down_held)) = self
+                    .client
+                    .touch
+                    .slots
+                    .down
+                    .as_ref()
+                    .map(|d| (d.touch.id, d.touch.location, d.slot, d.held))
+                else {
                     return false;
                 };
-                if down.touch.id != t.id {
+                if down_id != t.id {
                     return true;
                 }
                 let layout = self.touch_layout();
                 let slop = sunrise_client::touch::slop(layout.width, layout.height);
-                let (dx, dy) = (
-                    t.location.x - down.touch.location.x,
-                    t.location.y - down.touch.location.y,
-                );
-                if (dx * dx + dy * dy).sqrt() < f64::from(slop) {
+                let (dx, dy) = (t.location.x - down_loc.x, t.location.y - down_loc.y);
+                let dist = (dx * dx + dy * dy).sqrt();
+                let can_direct_drag = self.client.touch.slots.picked.is_none()
+                    && !down_held
+                    && down_slot.is_some_and(|s| {
+                        s != 200 && !self.touch_display_slot(s) && self.touch_has_stack(s)
+                    });
+                let threshold = if can_direct_drag {
+                    f64::from(slop) * 0.65
+                } else {
+                    f64::from(slop)
+                };
+                if dist < threshold {
                     return true;
                 }
                 // From a slot with a stack picked (or the half the finger held): drawn across
                 // slots, which share it out. A tab's items still scroll under a finger.
                 if self.client.touch.slots.picked.is_some()
-                    && let Some(slot) = down.slot
+                    && let Some(slot) = down_slot
                     && !self.touch_display_slot(slot)
                 {
-                    let finger = down.touch.id;
                     self.client.touch.slots.down = None;
                     self.client.touch.slots.spread = Some(Spread {
-                        finger,
+                        finger: down_id,
                         slots: Vec::new(),
                     });
                     self.touch_spread_add(slot);
                     self.touch_spread_over(t.location);
                     return true;
                 }
-                if down.held {
+                // Direct mobile Drag & Drop: pulling a stack from an inventory/chest slot drags it
+                // cleanly to any target slot with magnetic highlight and instant swap on release.
+                if can_direct_drag && let Some(from) = down_slot {
+                    self.client.touch.slots.down = None;
+                    let batch = self.touch_gui_batch();
+                    let gui = self
+                        .interface_point([t.location.x as f32, t.location.y as f32], batch.scale);
+                    let (slot, _) = self.slot_touch_at(t.location);
+                    let hover = slot.filter(|&s| !self.touch_display_slot(s) && s != 200);
+                    let over_drop = self.touch_drop_at(t.location).is_some()
+                        || (hover.is_none() && self.touch_far_outside(&batch, gui));
+                    self.client.touch.slots.drag = Some(Drag {
+                        finger: down_id,
+                        from,
+                        gui,
+                        hover,
+                        over_drop,
+                    });
+                    self.touch_vibrate(6);
+                    return true;
+                }
+                if down_held {
                     return true;
                 }
                 // It moves: the pointer's from where it landed (a list scrolls, a scrollbar
@@ -425,6 +704,72 @@ impl crate::game::ClientGame<'_> {
                 true
             }
             TouchPhase::Ended | TouchPhase::Cancelled => {
+                if let Some(drag) = self.client.touch.slots.drag.take_if(|d| d.finger == t.id) {
+                    if t.phase == TouchPhase::Ended {
+                        let batch = self.touch_gui_batch();
+                        let gui = self.interface_point(
+                            [t.location.x as f32, t.location.y as f32],
+                            batch.scale,
+                        );
+                        let (slot, _) = self.slot_touch_at(t.location);
+                        let target = slot
+                            .filter(|&s| !self.touch_display_slot(s) && s != 200)
+                            .or(drag.hover);
+                        let over_drop = self.touch_drop_at(t.location).is_some()
+                            || (target.is_none() && self.touch_far_outside(&batch, gui));
+                        if over_drop {
+                            let p = Picked {
+                                slot: drag.from,
+                                half: false,
+                                amount: None,
+                                at: Instant::now(),
+                            };
+                            let at = self.touch_drop_at(t.location).unwrap_or(t.location);
+                            let want = self
+                                .touch_stack(p.slot)
+                                .map_or(1, |s| p.selected_count(s.count));
+                            self.touch_grab_exact(event_loop, id, t.device_id, p, want);
+                            self.touch_click_at(
+                                event_loop,
+                                id,
+                                t.device_id,
+                                at,
+                                MouseButton::Left,
+                                false,
+                            );
+                            self.touch_put_back(event_loop, id, t.device_id, p);
+                            self.touch_unhover(event_loop, id, t.device_id);
+                            self.touch_vibrate(12);
+                        } else if let Some(to) = target {
+                            if to == drag.from {
+                                self.touch_pick(event_loop, id, t.device_id, drag.from, false);
+                            } else {
+                                let p = Picked {
+                                    slot: drag.from,
+                                    half: false,
+                                    amount: None,
+                                    at: Instant::now(),
+                                };
+                                let want = self
+                                    .touch_stack(p.slot)
+                                    .map_or(1, |s| p.selected_count(s.count));
+                                self.touch_transfer_exact(
+                                    event_loop,
+                                    id,
+                                    t.device_id,
+                                    p,
+                                    to,
+                                    want,
+                                );
+                                self.touch_unhover(event_loop, id, t.device_id);
+                                self.touch_vibrate(10);
+                            }
+                        } else {
+                            self.touch_unhover(event_loop, id, t.device_id);
+                        }
+                    }
+                    return true;
+                }
                 if let Some(spread) = self.client.touch.slots.spread.take_if(|s| s.finger == t.id) {
                     if t.phase == TouchPhase::Ended {
                         self.touch_spread_end(
@@ -442,12 +787,18 @@ impl crate::game::ClientGame<'_> {
                     return self.client.touch.slots.down.is_some();
                 };
                 if t.phase == TouchPhase::Ended && !down.held {
-                    // Off the slots the tap is where the finger landed, the place it was judged.
-                    let at = match down.slot {
+                    // Use the live slot under release when available so slight finger drift snaps
+                    // cleanly instead of missing the target cell.
+                    let (end_slot, _) = self.slot_touch_at(t.location);
+                    let final_slot = match down.slot {
+                        Some(_) => end_slot.or(down.slot),
+                        None => None,
+                    };
+                    let at = match final_slot {
                         Some(_) => t.location,
                         None => down.touch.location,
                     };
-                    self.touch_slot_tap(event_loop, id, t.device_id, down.slot, at);
+                    self.touch_slot_tap(event_loop, id, t.device_id, final_slot, at);
                 }
                 true
             }
@@ -508,7 +859,9 @@ impl crate::game::ClientGame<'_> {
         match (picked, slot) {
             (None, Some(slot)) => {
                 if self.touch_has_stack(slot) {
-                    if self.client.touch.slots.quick_move && !self.touch_display_slot(slot) {
+                    if (self.client.touch.slots.quick_move || self.has_shift_down())
+                        && !self.touch_display_slot(slot)
+                    {
                         let before = self.touch_contents();
                         self.touch_slot_click(
                             event_loop,
@@ -527,10 +880,15 @@ impl crate::game::ClientGame<'_> {
             }
             (None, None) => {}
             (Some(p), None) => {
-                // A mouse carrying it clicks there: out of the window it is thrown, on the
-                // Destroy Item slot it is destroyed, on a tab's grid of items it goes back to the
-                // tab. What the hand still holds goes back where the pick was.
-                let at = self.touch_drop_at(at).unwrap_or(at);
+                // Only drop when explicitly on creative trash/tab or clearly past DROP_BUFFER.
+                let batch = self.touch_gui_batch();
+                let gui = self.interface_point([at.x as f32, at.y as f32], batch.scale);
+                let drop_at = self.touch_drop_at(at);
+                if drop_at.is_none() && !self.touch_far_outside(&batch, gui) {
+                    self.touch_unpick(event_loop, id, device);
+                    return;
+                }
+                let at = drop_at.unwrap_or(at);
                 let want = self
                     .touch_stack(p.slot)
                     .map_or(1, |s| p.selected_count(s.count));
@@ -580,6 +938,7 @@ impl crate::game::ClientGame<'_> {
                     self.touch_transfer_exact(event_loop, id, device, p, slot, want);
                     self.touch_slide(&before, p.slot);
                     self.touch_unpick(event_loop, id, device);
+                    self.touch_vibrate(8);
                 }
             }
         }
@@ -629,7 +988,12 @@ impl crate::game::ClientGame<'_> {
             return;
         }
         match slots[..] {
-            [] => {}
+            [] => {
+                // Slight finger jitter over a slot should still act as a tap rather than vanishing.
+                if let (Some(slot), _) = self.slot_touch_at(at) {
+                    self.touch_slot_tap(event_loop, id, device, Some(slot), at);
+                }
+            }
             [slot] => self.touch_slot_tap(event_loop, id, device, Some(slot), at),
             _ => {
                 let before = self.touch_contents();
@@ -637,25 +1001,42 @@ impl crate::game::ClientGame<'_> {
                     .touch_stack(p.slot)
                     .map_or(1, |s| p.selected_count(s.count));
                 self.touch_grab_exact(event_loop, id, device, p, want);
-                for (i, &slot) in slots.iter().enumerate() {
-                    let position = self.touch_slot_center(slot);
-                    self.handle_window_event(
-                        event_loop,
-                        id,
-                        WindowEvent::CursorMoved {
-                            device_id: device,
-                            position,
-                        },
-                        InputOrigin::User,
-                    );
-                    if i == 0 {
-                        self.touch_mouse_button(event_loop, id, device, ElementState::Pressed);
+                if self.client.touch.slots.place_one && !self.touch_display_slot(p.slot) {
+                    for &slot in &slots {
+                        if self.carried.is_none() {
+                            break;
+                        }
+                        self.touch_slot_click(
+                            event_loop,
+                            id,
+                            device,
+                            slot,
+                            MouseButton::Right,
+                            false,
+                        );
                     }
+                } else {
+                    for (i, &slot) in slots.iter().enumerate() {
+                        let position = self.touch_slot_center(slot);
+                        self.handle_window_event(
+                            event_loop,
+                            id,
+                            WindowEvent::CursorMoved {
+                                device_id: device,
+                                position,
+                            },
+                            InputOrigin::User,
+                        );
+                        if i == 0 {
+                            self.touch_mouse_button(event_loop, id, device, ElementState::Pressed);
+                        }
+                    }
+                    self.touch_mouse_button(event_loop, id, device, ElementState::Released);
                 }
-                self.touch_mouse_button(event_loop, id, device, ElementState::Released);
                 self.touch_put_back(event_loop, id, device, p);
                 self.touch_slide(&before, p.slot);
                 self.touch_unpick(event_loop, id, device);
+                self.touch_vibrate(10);
             }
         }
     }
@@ -907,8 +1288,8 @@ impl crate::game::ClientGame<'_> {
         }
     }
 
-    /// The touch inventory over the screen: stacks sliding to their slots, the pick, and the
-    /// vanilla-styled mobile quick-action panel beside the container.
+    /// The touch inventory over the screen: stacks sliding to their slots, the pick, direct
+    /// drag-and-drop preview, and the vanilla-styled mobile quick-action panel.
     pub(in crate::game) fn draw_slot_touch(&mut self, batch: &mut HudBatch) {
         if !self.slot_touch_screen() {
             return;
@@ -916,7 +1297,108 @@ impl crate::game::ClientGame<'_> {
         self.draw_slides(batch);
         self.draw_slot_pick(batch);
         self.draw_spread(batch);
+        self.draw_drag(batch);
+        self.draw_carried_hover(batch);
         self.draw_slot_panel(batch);
+    }
+
+    /// Visual feedback for direct finger Drag & Drop: dims source slot, highlights magnetic
+    /// target slot, and draws the dragged stack slightly above the fingertip.
+    fn draw_drag(&mut self, batch: &mut HudBatch) {
+        let Some((from, gui, hover, over_drop)) = self
+            .client
+            .touch
+            .slots
+            .drag
+            .as_ref()
+            .map(|d| (d.from, d.gui, d.hover, d.over_drop))
+        else {
+            return;
+        };
+        let Some(stack) = self.touch_stack(from) else {
+            return;
+        };
+        let (fx, fy) = self.touch_slot_gui(from, batch);
+        batch.fill(&self.client.gui.atlas, fx, fy, 16.0, 16.0, rgba(0, 0, 0, 95));
+        if let Some(target) = hover {
+            let (tx, ty) = self.touch_slot_gui(target, batch);
+            let border = if target == from {
+                rgba(255, 255, 255, 255)
+            } else {
+                rgba(85, 255, 85, 255)
+            };
+            let fill = if target == from {
+                rgba(255, 255, 255, 45)
+            } else {
+                rgba(85, 255, 85, 55)
+            };
+            let atlas = &self.client.gui.atlas;
+            batch.fill(atlas, tx - 1.0, ty - 1.0, 18.0, 1.0, border);
+            batch.fill(atlas, tx - 1.0, ty + 16.0, 18.0, 1.0, border);
+            batch.fill(atlas, tx - 1.0, ty, 1.0, 16.0, border);
+            batch.fill(atlas, tx + 16.0, ty, 1.0, 16.0, border);
+            batch.fill(atlas, tx, ty, 16.0, 16.0, fill);
+        }
+        // Lift icon 6 GUI px above fingertip so the finger never hides the dragged item.
+        let ix = (gui.0 - 8.0).floor();
+        let iy = (gui.1 - 14.0).floor();
+        self.draw_slot_item(batch, None, usize::MAX, &Some(stack), ix, iy);
+        if over_drop {
+            let atlas = &self.client.gui.atlas;
+            let label = "Drop";
+            let tw = HudBatch::text_width(atlas, label);
+            batch.text(
+                atlas,
+                label,
+                (gui.0 - tw * 0.5).floor(),
+                iy + 17.0,
+                rgba(255, 85, 85, 255),
+                true,
+            );
+        }
+    }
+
+    /// Visual feedback when placing an externally carried item cleanly with touch.
+    fn draw_carried_hover(&mut self, batch: &mut HudBatch) {
+        let Some(carried) = self.carried.clone() else {
+            return;
+        };
+        let Some((gui, hover, over_drop)) = self
+            .client
+            .touch
+            .slots
+            .carried_touch
+            .as_ref()
+            .map(|c| (c.gui, c.hover, c.over_drop))
+        else {
+            return;
+        };
+        if let Some(target) = hover {
+            let (tx, ty) = self.touch_slot_gui(target, batch);
+            let border = rgba(85, 255, 85, 255);
+            let atlas = &self.client.gui.atlas;
+            batch.fill(atlas, tx - 1.0, ty - 1.0, 18.0, 1.0, border);
+            batch.fill(atlas, tx - 1.0, ty + 16.0, 18.0, 1.0, border);
+            batch.fill(atlas, tx - 1.0, ty, 1.0, 16.0, border);
+            batch.fill(atlas, tx + 16.0, ty, 1.0, 16.0, border);
+            batch.fill(atlas, tx, ty, 16.0, 16.0, rgba(85, 255, 85, 55));
+        }
+        let ix = (gui.0 - 8.0).floor();
+        let iy = (gui.1 - 14.0).floor();
+        self.draw_slot_item(batch, None, usize::MAX, &Some(carried), ix, iy);
+        if over_drop {
+            let atlas = &self.client.gui.atlas;
+            let label = "Drop";
+            let tw = HudBatch::text_width(atlas, label);
+            batch.text(
+                atlas,
+                label,
+                (gui.0 - tw * 0.5).floor(),
+                iy + 17.0,
+                rgba(255, 85, 85, 255),
+                true,
+            );
+        }
     }
 
     /// The slots a finger drew the pick across, framed, each with what it would get: the stack
@@ -943,7 +1425,11 @@ impl crate::game::ClientGame<'_> {
         } else {
             p.selected_count(stack.count)
         };
-        let share = count / slots.len().max(1) as u32;
+        let share = if self.client.touch.slots.place_one && !self.touch_display_slot(p.slot) {
+            1
+        } else {
+            count / slots.len().max(1) as u32
+        };
         let white = rgba(255, 255, 255, 255);
         for slot in slots {
             let there = self.slot_view(slot);
@@ -1020,23 +1506,23 @@ impl crate::game::ClientGame<'_> {
         } else {
             (window.left as f32, (window.left + window.width) as f32)
         };
-        let panel_side = self.slot_panel_rect(batch).map(|(_, on_right)| on_right);
+        let panel_side = self.slot_panel_rect(batch).map(|(_, side)| side);
         // Clear of the window's frame and of the mobile action panel.
         const GAP: f32 = 8.0;
         let (room_right, room_left) = (batch.width - right - GAP - 4.0, left - GAP - 4.0);
         let room = match panel_side {
-            Some(true) => room_left,
-            Some(false) => room_right,
-            None => room_right.max(room_left),
+            Some(PanelSide::Right) => room_left,
+            Some(PanelSide::Left) => room_right,
+            _ => room_right.max(room_left),
         };
         let lines = self.wrap_tooltip(self.stack_tooltip(&stack), room);
         let width = lines
             .iter()
             .map(|(t, _)| self.client.gui.atlas.font.width_text(t))
             .fold(0.0, f32::max);
-        let (tx, ty) = if panel_side != Some(true) && width <= room_right {
+        let (tx, ty) = if panel_side != Some(PanelSide::Right) && width <= room_right {
             (right + GAP, y + 4.0)
-        } else if panel_side != Some(false) && width <= room_left {
+        } else if panel_side != Some(PanelSide::Left) && width <= room_left {
             (left - GAP - width, y + 4.0)
         } else {
             let bottom = (window.top + window.height) as f32;
@@ -1176,50 +1662,68 @@ impl crate::game::ClientGame<'_> {
         }
     }
 
-    /// Rectangle `[x, y, w, h]` of the vanilla mobile quick-action panel, and whether it sits on
-    /// the right side of the container (`None` when the screen is too narrow beside the window).
-    fn slot_panel_rect(&self, batch: &HudBatch) -> Option<([f32; 4], bool)> {
+    /// Adaptive rectangle `[x, y, w, h]` of the vanilla mobile quick-action panel.
+    /// Prefers right/left side (shrinking down to `PANEL_MIN_W` if tight), and falls back to a
+    /// neat horizontal vanilla bar below/above the window so Sort and controls never disappear.
+    fn slot_panel_rect(&self, batch: &HudBatch) -> Option<([f32; 4], PanelSide)> {
         let window = self.window_image(batch);
         let (left, right) = if self.client.screen == Screen::Creative {
             Self::creative_bounds(batch)
         } else {
             (window.left as f32, (window.left + window.width) as f32)
         };
+        let top = window.top as f32;
+        let bottom = (window.top + window.height) as f32;
         let room_right = batch.width - right - PANEL_GAP - 2.0;
         let room_left = left - PANEL_GAP - 2.0;
-        let on_right = if self.touch_left_handed() {
-            if room_left >= PANEL_W {
-                false
-            } else if room_right >= PANEL_W {
-                true
+        let side = if self.touch_left_handed() {
+            if room_left >= PANEL_MIN_W {
+                Some((PanelSide::Left, room_left.floor().clamp(PANEL_MIN_W, PANEL_W)))
+            } else if room_right >= PANEL_MIN_W {
+                Some((PanelSide::Right, room_right.floor().clamp(PANEL_MIN_W, PANEL_W)))
             } else {
-                return None;
+                None
             }
-        } else if room_right >= PANEL_W {
-            true
-        } else if room_left >= PANEL_W {
-            false
+        } else if room_right >= PANEL_MIN_W {
+            Some((PanelSide::Right, room_right.floor().clamp(PANEL_MIN_W, PANEL_W)))
+        } else if room_left >= PANEL_MIN_W {
+            Some((PanelSide::Left, room_left.floor().clamp(PANEL_MIN_W, PANEL_W)))
         } else {
-            return None;
+            None
         };
-        let has_pick = self.client.touch.slots.picked.is_some();
-        let extra_idle = usize::from(self.has_storage_container())
-            + usize::from(self.sortable_slots().is_some())
-            + usize::from(self.has_craft_result());
-        let h = if has_pick {
-            114.0
-        } else {
-            30.0 + 24.0 * extra_idle as f32
-        };
-        let x = if on_right {
-            (right + PANEL_GAP).floor()
-        } else {
-            (left - PANEL_GAP - PANEL_W).floor()
-        };
-        let y = (window.top as f32 + (window.height as f32 - h) * 0.5)
-            .clamp(4.0, (batch.height - h - 4.0).max(4.0))
+        let has_carried = self.carried.is_some();
+        let has_pick = !has_carried && self.client.touch.slots.picked.is_some();
+        if let Some((panel_side, w)) = side {
+            let h = if has_carried {
+                54.0
+            } else if has_pick {
+                114.0
+            } else {
+                let count = self.idle_panel_actions().len().max(1);
+                8.0 + 21.0 * count as f32
+            };
+            let x = if panel_side == PanelSide::Right {
+                (right + PANEL_GAP).floor()
+            } else {
+                (left - PANEL_GAP - w).floor()
+            };
+            let y = (top + (window.height as f32 - h) * 0.5)
+                .clamp(4.0, (batch.height - h - 4.0).max(4.0))
+                .floor();
+            return Some(([x, y, w, h], panel_side));
+        }
+        // Horizontal fallback bar under or above the container window on very narrow layouts.
+        let h = if has_pick { 48.0 } else { 26.0 };
+        let w = (right - left).clamp(132.0, (batch.width - 8.0).max(132.0)).floor();
+        let x = ((left + right - w) * 0.5)
+            .clamp(4.0, (batch.width - w - 4.0).max(4.0))
             .floor();
-        Some(([x, y, PANEL_W, h], on_right))
+        let (y, panel_side) = if batch.height - bottom >= h + 5.0 {
+            ((bottom + 3.0).floor(), PanelSide::Bottom)
+        } else {
+            ((top - h - 3.0).max(2.0).floor(), PanelSide::Top)
+        };
+        Some(([x, y, w, h], panel_side))
     }
 
     fn has_storage_container(&self) -> bool {
@@ -1237,6 +1741,14 @@ impl crate::game::ClientGame<'_> {
             && (9..=54).contains(&self.common.open_container_size())
     }
 
+    fn container_has_items(&self) -> bool {
+        if !self.has_storage_container() {
+            return false;
+        }
+        let n = self.common.open_container_size();
+        (300..300 + n).any(|s| self.slot_view(s).is_some())
+    }
+
     fn has_craft_result(&self) -> bool {
         self.client.screen == Screen::Inventory
             && self.container.is_none()
@@ -1245,60 +1757,166 @@ impl crate::game::ClientGame<'_> {
             && self.slot_view(200).is_some()
     }
 
-    /// Slots eligible for 1-tap vanilla Sort: open storage container, or player backpack (9..36).
-    /// Hotbar (0..9) is always left untouched.
-    fn sortable_slots(&self) -> Option<std::ops::Range<usize>> {
+    fn craft_input_slots(&self) -> std::ops::Range<usize> {
+        if self.client.screen == Screen::Inventory
+            && self.container.is_none()
+            && self.station.is_none()
+            && !self.mount_active()
+            && matches!(self.common.craft_size, 2 | 3)
+        {
+            100..100 + self.common.craft_size * self.common.craft_size
+        } else {
+            0..0
+        }
+    }
+
+    fn has_craft_items(&self) -> bool {
+        self.craft_input_slots()
+            .any(|s| self.slot_view(s).is_some())
+    }
+
+    /// True whenever the player's main 27-slot backpack (`9..36`) is visible and sortable:
+    /// survival inventory, creative inventory tab, crafting table, furnaces, stations, mounts, chests.
+    fn bag_sortable(&self) -> bool {
+        if self.creative_inventory_open()
+            || (self.client.screen == Screen::Creative && self.client.bedrock_items.is_some())
+        {
+            return true;
+        }
+        if self.client.screen == Screen::Inventory && self.shown_native_screen().is_none() {
+            let visible = self.slots();
+            return (9..36).all(|s| visible.contains(&s));
+        }
+        false
+    }
+
+    fn container_sortable_slots(&self) -> Option<std::ops::Range<usize>> {
         if self.has_storage_container() {
             let n = self.common.open_container_size();
             return Some(300..300 + n);
         }
-        if self.client.screen == Screen::Inventory
-            && self.container.is_none()
-            && self.station.is_none()
-            && self.shown_native_screen().is_none()
-            && matches!(self.remote_menu_type(), None | Some("inventory"))
-            && !self.mount_active()
-        {
+        None
+    }
+
+    /// Primary slots eligible for 1-tap vanilla Sort: open storage container, or player backpack (9..36).
+    /// Hotbar (0..9) is always left untouched.
+    fn sortable_slots(&self) -> Option<std::ops::Range<usize>> {
+        if let Some(range) = self.container_sortable_slots() {
+            return Some(range);
+        }
+        if self.bag_sortable() {
             return Some(9..36);
         }
         None
     }
 
-    fn slot_panel_buttons(&self, rect: [f32; 4]) -> Vec<(PanelAction, [f32; 4])> {
-        let [x, y, _, _] = rect;
-        let ix = x + 4.0;
-        if self.client.touch.slots.picked.is_none() {
-            let mut out = vec![(PanelAction::ToggleQuickMove, [ix, y + 5.0, 70.0, 20.0])];
-            let mut next_y = y + 29.0;
-            if self.has_storage_container() {
-                out.push((PanelAction::DepositMatching, [ix, next_y, 70.0, 20.0]));
-                next_y += 24.0;
+    fn sort_range_valid(&self, range: &std::ops::Range<usize>) -> bool {
+        if *range == (9..36) {
+            self.bag_sortable()
+        } else {
+            self.container_sortable_slots().as_ref() == Some(range)
+        }
+    }
+
+    fn idle_panel_actions(&self) -> Vec<PanelAction> {
+        let mut out = vec![PanelAction::ToggleQuickMove];
+        if self.has_storage_container() {
+            out.push(PanelAction::DepositMatching);
+            if self.container_has_items() || self.client.touch.slots.take_all.is_some() {
+                out.push(PanelAction::TakeAll);
             }
+            out.push(PanelAction::Sort);
+            if self.bag_sortable() {
+                out.push(PanelAction::SortBag);
+            }
+        } else {
             if self.sortable_slots().is_some() {
-                out.push((PanelAction::Sort, [ix, next_y, 70.0, 20.0]));
-                next_y += 24.0;
+                out.push(PanelAction::Sort);
             }
             if self.has_craft_result() {
-                out.push((PanelAction::CraftMax, [ix, next_y, 70.0, 20.0]));
+                out.push(PanelAction::CraftMax);
             }
-            return out;
+            if self.has_craft_items() {
+                out.push(PanelAction::ClearCraft);
+            }
         }
+        out
+    }
+
+    fn slot_panel_buttons(&self, rect: [f32; 4], side: PanelSide) -> Vec<(PanelAction, [f32; 4])> {
+        let [x, y, w, _] = rect;
+        let horizontal = matches!(side, PanelSide::Bottom | PanelSide::Top);
+        if self.carried.is_some() {
+            if horizontal {
+                let bx = x + 28.0;
+                let bw = ((w - 35.0) * 0.5).max(24.0);
+                return vec![
+                    (PanelAction::Back, [bx, y + 4.0, bw, 18.0]),
+                    (PanelAction::Drop, [bx + bw + 3.0, y + 4.0, bw, 18.0]),
+                ];
+            }
+            let ix = x + 4.0;
+            let bw = ((w - 10.0) * 0.5).floor();
+            return vec![
+                (PanelAction::Back, [ix, y + 30.0, bw, 18.0]),
+                (PanelAction::Drop, [ix + bw + 2.0, y + 30.0, w - 8.0 - bw - 2.0, 18.0]),
+            ];
+        }
+        if self.client.touch.slots.picked.is_none() {
+            let actions = self.idle_panel_actions();
+            if horizontal {
+                let n = actions.len().max(1) as f32;
+                let gap = 2.0;
+                let bw = ((w - 8.0 - gap * (n - 1.0)) / n).max(20.0);
+                return actions
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, a)| (a, [x + 4.0 + i as f32 * (bw + gap), y + 4.0, bw, 18.0]))
+                    .collect();
+            }
+            let ix = x + 4.0;
+            let bw = (w - 8.0).max(40.0);
+            return actions
+                .into_iter()
+                .enumerate()
+                .map(|(i, a)| (a, [ix, y + 5.0 + i as f32 * 21.0, bw, 18.0]))
+                .collect();
+        }
+        if horizontal {
+            let top_x = x + 50.0;
+            let top_w = ((w - 58.0) / 3.0).max(18.0);
+            let bot_w = ((w - 14.0) / 4.0).max(24.0);
+            return vec![
+                (PanelAction::Dec, [top_x, y + 4.0, top_w, 18.0]),
+                (PanelAction::Half, [top_x + top_w + 2.0, y + 4.0, top_w, 18.0]),
+                (PanelAction::Inc, [top_x + (top_w + 2.0) * 2.0, y + 4.0, top_w, 18.0]),
+                (PanelAction::TogglePlaceOne, [x + 4.0, y + 25.0, bot_w, 18.0]),
+                (PanelAction::QuickMovePicked, [x + 6.0 + bot_w, y + 25.0, bot_w, 18.0]),
+                (PanelAction::Back, [x + 8.0 + bot_w * 2.0, y + 25.0, bot_w, 18.0]),
+                (PanelAction::Drop, [x + 10.0 + bot_w * 3.0, y + 25.0, bot_w, 18.0]),
+            ];
+        }
+        let ix = x + 4.0;
+        let inner_w = (w - 8.0).max(48.0);
+        let third = ((inner_w - 2.0) / 3.0).floor();
+        let mid = inner_w - third * 2.0 - 2.0;
+        let half = ((inner_w - 2.0) * 0.5).floor();
         vec![
-            (PanelAction::Dec, [ix, y + 28.0, 22.0, 18.0]),
-            (PanelAction::Half, [ix + 23.0, y + 28.0, 24.0, 18.0]),
-            (PanelAction::Inc, [ix + 48.0, y + 28.0, 22.0, 18.0]),
-            (PanelAction::TogglePlaceOne, [ix, y + 49.0, 70.0, 18.0]),
-            (PanelAction::QuickMovePicked, [ix, y + 70.0, 70.0, 18.0]),
-            (PanelAction::Back, [ix, y + 91.0, 34.0, 18.0]),
-            (PanelAction::Drop, [ix + 36.0, y + 91.0, 34.0, 18.0]),
+            (PanelAction::Dec, [ix, y + 28.0, third, 18.0]),
+            (PanelAction::Half, [ix + third + 1.0, y + 28.0, mid, 18.0]),
+            (PanelAction::Inc, [ix + third + mid + 2.0, y + 28.0, third, 18.0]),
+            (PanelAction::TogglePlaceOne, [ix, y + 49.0, inner_w, 18.0]),
+            (PanelAction::QuickMovePicked, [ix, y + 70.0, inner_w, 18.0]),
+            (PanelAction::Back, [ix, y + 91.0, half, 18.0]),
+            (PanelAction::Drop, [ix + half + 2.0, y + 91.0, inner_w - half - 2.0, 18.0]),
         ]
     }
 
     fn slot_panel_hit(&self, p: PhysicalPosition<f64>) -> Option<PanelAction> {
         let batch = self.touch_gui_batch();
-        let (rect, _) = self.slot_panel_rect(&batch)?;
+        let (rect, side) = self.slot_panel_rect(&batch)?;
         let (gx, gy) = self.interface_point([p.x as f32, p.y as f32], batch.scale);
-        self.slot_panel_buttons(rect)
+        self.slot_panel_buttons(rect, side)
             .into_iter()
             .find(|(_, r)| gx >= r[0] && gx < r[0] + r[2] && gy >= r[1] && gy < r[1] + r[3])
             .map(|(a, _)| a)
@@ -1334,7 +1952,9 @@ impl crate::game::ClientGame<'_> {
 
     /// One complete move per frame at most, spaced on a server. Never begin a
     /// second move if the inventory diverged from the predicted result.
+    /// Also paces container `Take All` transfers safely (1 Shift-click per step).
     pub(super) fn sort_frame(&mut self, event_loop: &dyn EventLoopCtl) {
+        self.take_all_frame(event_loop);
         let Some(mut job) = self.client.touch.slots.sorting.take() else {
             return;
         };
@@ -1346,11 +1966,13 @@ impl crate::game::ClientGame<'_> {
             return;
         }
         if !self.slot_touch_screen()
+            || self.common.carried.is_some()
             || self.has_shift_down()
             || job.container != self.common.container
             || job.menu_generation != self.client.remote.as_ref().map(|r| r.menu.generation)
             || self.client.touch.slots.picked.is_some()
             || job.remaining == 0
+            || !self.sort_range_valid(&job.slots)
         {
             return;
         }
@@ -1358,9 +1980,7 @@ impl crate::game::ClientGame<'_> {
             self.client.touch.slots.sorting = Some(job);
             return;
         }
-        let Some(slots) = self.sortable_slots() else {
-            return;
-        };
+        let slots = job.slots.clone();
         if slots.len() != job.expected.len()
             || slots
                 .clone()
@@ -1402,6 +2022,69 @@ impl crate::game::ClientGame<'_> {
         self.client.touch.slots.sorting = Some(job);
     }
 
+    fn take_all_frame(&mut self, event_loop: &dyn EventLoopCtl) {
+        let Some(mut job) = self.client.touch.slots.take_all.take() else {
+            return;
+        };
+        let Some(id) = self.client.window.0.as_ref().map(|w| w.id()) else {
+            return;
+        };
+        #[cfg(target_os = "android")]
+        if self.client.mobile.ui.virtual_mouse {
+            return;
+        }
+        if !self.slot_touch_screen()
+            || !self.has_storage_container()
+            || self.common.carried.is_some()
+            || job.container != self.common.container
+            || job.menu_generation != self.client.remote.as_ref().map(|r| r.menu.generation)
+            || self.client.touch.slots.picked.is_some()
+        {
+            return;
+        }
+        if Instant::now() < job.next {
+            self.client.touch.slots.take_all = Some(job);
+            return;
+        }
+        while let Some(slot) = job.slots.pop() {
+            let Some(before) = self.slot_view(slot) else {
+                continue;
+            };
+            self.touch_slot_click(event_loop, id, job.device, slot, MouseButton::Left, true);
+            if self.slot_view(slot).as_ref() == Some(&before) {
+                // Player inventory is full (nothing moved from this slot): stop cleanly.
+                self.touch_vibrate(12);
+                return;
+            }
+            if !job.slots.is_empty() {
+                if self.client.remote.is_some() {
+                    job.next = Instant::now() + Duration::from_millis(60);
+                }
+                self.client.touch.slots.take_all = Some(job);
+            } else {
+                self.touch_vibrate(14);
+            }
+            return;
+        }
+        self.touch_vibrate(14);
+    }
+
+    fn start_sort(&mut self, device: DeviceId, slots: std::ops::Range<usize>) {
+        if self.common.carried.is_some() || self.client.touch.slots.down.is_some() {
+            return;
+        }
+        self.client.touch.slots.take_all = None;
+        self.client.touch.slots.sorting = Some(Sorting {
+            device,
+            container: self.common.container,
+            menu_generation: self.client.remote.as_ref().map(|r| r.menu.generation),
+            remaining: slots.len() * 2,
+            expected: slots.clone().map(|slot| self.slot_view(slot)).collect(),
+            slots,
+            next: Instant::now(),
+        });
+    }
+
     fn slot_panel_trigger(
         &mut self,
         event_loop: &dyn EventLoopCtl,
@@ -1415,6 +2098,11 @@ impl crate::game::ClientGame<'_> {
         match action {
             PanelAction::ToggleQuickMove => {
                 self.client.touch.slots.quick_move ^= true;
+                #[cfg(target_os = "android")]
+                {
+                    self.client.mobile.controls.inventory_shift =
+                        self.client.touch.slots.quick_move;
+                }
             }
             PanelAction::DepositMatching => {
                 if !self.has_storage_container() {
@@ -1447,27 +2135,56 @@ impl crate::game::ClientGame<'_> {
                     self.touch_vibrate(14);
                 }
             }
-            PanelAction::Sort => {
-                if self.common.carried.is_some() || self.client.touch.slots.down.is_some() {
+            PanelAction::TakeAll => {
+                if !self.has_storage_container() || self.common.carried.is_some() {
                     return;
                 }
-                let Some(slots) = self.sortable_slots() else {
+                self.client.touch.slots.sorting = None;
+                let n = self.common.open_container_size();
+                // Reverse order so `pop()` loots from top-left slot 300 forward.
+                let slots: Vec<usize> = (300..300 + n)
+                    .rev()
+                    .filter(|&s| self.slot_view(s).is_some())
+                    .collect();
+                if slots.is_empty() {
                     return;
-                };
-                self.client.touch.slots.sorting = Some(Sorting {
+                }
+                self.client.touch.slots.take_all = Some(TakeAll {
                     device,
                     container: self.common.container,
                     menu_generation: self.client.remote.as_ref().map(|r| r.menu.generation),
-                    remaining: slots.len() * 2,
-                    expected: slots.map(|slot| self.slot_view(slot)).collect(),
+                    slots,
                     next: Instant::now(),
                 });
+            }
+            PanelAction::Sort => {
+                if let Some(slots) = self.sortable_slots() {
+                    self.start_sort(device, slots);
+                }
+            }
+            PanelAction::SortBag => {
+                if self.bag_sortable() {
+                    self.start_sort(device, 9..36);
+                }
             }
             PanelAction::CraftMax => {
                 if self.has_craft_result() {
                     let before = self.touch_contents();
                     self.touch_slot_click(event_loop, id, device, 200, MouseButton::Left, true);
                     self.touch_slide(&before, 200);
+                    self.touch_vibrate(12);
+                }
+            }
+            PanelAction::ClearCraft => {
+                let slots = self.craft_input_slots();
+                let mut moved = false;
+                for slot in slots {
+                    if self.slot_view(slot).is_some() {
+                        self.touch_slot_click(event_loop, id, device, slot, MouseButton::Left, true);
+                        moved = true;
+                    }
+                }
+                if moved {
                     self.touch_vibrate(12);
                 }
             }
@@ -1488,13 +2205,24 @@ impl crate::game::ClientGame<'_> {
                 self.touch_unpick(event_loop, id, device);
             }
             PanelAction::Back => {
-                self.touch_unpick(event_loop, id, device);
+                if self.carried.is_some() {
+                    self.touch_stash_carried(event_loop, id, device);
+                } else {
+                    self.touch_unpick(event_loop, id, device);
+                }
             }
             PanelAction::Drop => {
+                let outside = PhysicalPosition::new(4.0, 4.0);
+                if self.carried.is_some() {
+                    self.client.inv_clicks = Default::default();
+                    self.client.inv_drag = None;
+                    self.touch_click_at(event_loop, id, device, outside, MouseButton::Left, false);
+                    self.touch_unhover(event_loop, id, device);
+                    return;
+                }
                 let Some(p) = self.client.touch.slots.picked else {
                     return;
                 };
-                let outside = PhysicalPosition::new(4.0, 4.0);
                 if self.client.touch.slots.place_one && !self.touch_display_slot(p.slot) {
                     self.touch_grab_exact(event_loop, id, device, p, 1);
                     self.touch_click_at(event_loop, id, device, outside, MouseButton::Left, false);
@@ -1522,12 +2250,17 @@ impl crate::game::ClientGame<'_> {
         }
     }
 
-    /// Vanilla-styled Minecraft mobile quick-action panel beside containers.
+    /// Vanilla-styled Minecraft mobile quick-action panel beside (or below/above) containers.
     fn draw_slot_panel(&mut self, batch: &mut HudBatch) {
-        let Some((rect, _)) = self.slot_panel_rect(batch) else {
+        let Some((rect, side)) = self.slot_panel_rect(batch) else {
             return;
         };
-        let picked = self.client.touch.slots.picked;
+        let carried = self.carried.clone();
+        let picked = if carried.is_some() {
+            None
+        } else {
+            self.client.touch.slots.picked
+        };
         let stack = picked.and_then(|p| self.touch_stack(p.slot));
         if picked.is_some() && stack.is_none() {
             self.client.touch.slots.picked = None;
@@ -1541,18 +2274,71 @@ impl crate::game::ClientGame<'_> {
             .filter(|(_, at)| at.elapsed() < Duration::from_millis(140))
             .map(|(a, _)| a);
         let [x, y, w, h] = rect;
+        let compact = w < 70.0 || matches!(side, PanelSide::Bottom | PanelSide::Top);
         draw_vanilla_panel(batch, &self.client.gui.atlas, x, y, w, h);
-        let buttons = self.slot_panel_buttons(rect);
+        let buttons = self.slot_panel_buttons(rect, side);
+        if let Some(carried_stack) = carried {
+            draw_vanilla_slot(batch, &self.client.gui.atlas, x + 5.0, y + 4.0);
+            self.draw_slot_item(batch, None, usize::MAX, &Some(carried_stack), x + 6.0, y + 5.0);
+            if !matches!(side, PanelSide::Bottom | PanelSide::Top) {
+                batch.text(
+                    &self.client.gui.atlas,
+                    "Held",
+                    x + 27.0,
+                    y + 9.0,
+                    rgba(64, 64, 64, 255),
+                    false,
+                );
+            }
+            let atlas = &self.client.gui.atlas;
+            for (action, r) in buttons {
+                match action {
+                    PanelAction::Back => draw_vanilla_btn(
+                        batch,
+                        atlas,
+                        r,
+                        "Back",
+                        true,
+                        lit == Some(PanelAction::Back),
+                    ),
+                    PanelAction::Drop => draw_vanilla_btn(
+                        batch,
+                        atlas,
+                        r,
+                        "Drop",
+                        true,
+                        lit == Some(PanelAction::Drop),
+                    ),
+                    _ => {}
+                }
+            }
+            return;
+        }
         let Some((p, stack)) = picked.zip(stack) else {
             let active = self.client.touch.slots.quick_move;
-            let label = if active { "Move: ON" } else { "Move: OFF" };
+            let move_label = if compact {
+                if active { "Move*" } else { "Move" }
+            } else if active {
+                "Move: ON"
+            } else {
+                "Move: OFF"
+            };
+            let sorting_bag = self
+                .client
+                .touch
+                .slots
+                .sorting
+                .as_ref()
+                .is_some_and(|j| j.slots == (9..36));
+            let sorting_main = self.client.touch.slots.sorting.is_some()
+                && (!self.has_storage_container() || !sorting_bag);
             for (action, r) in buttons {
                 match action {
                     PanelAction::ToggleQuickMove => draw_vanilla_btn(
                         batch,
                         &self.client.gui.atlas,
                         r,
-                        label,
+                        move_label,
                         true,
                         active || lit == Some(PanelAction::ToggleQuickMove),
                     ),
@@ -1560,29 +2346,62 @@ impl crate::game::ClientGame<'_> {
                         batch,
                         &self.client.gui.atlas,
                         r,
-                        "Store Match",
+                        if compact { "Store" } else { "Store Match" },
                         true,
                         lit == Some(PanelAction::DepositMatching),
+                    ),
+                    PanelAction::TakeAll => draw_vanilla_btn(
+                        batch,
+                        &self.client.gui.atlas,
+                        r,
+                        if self.client.touch.slots.take_all.is_some() {
+                            "Stop"
+                        } else if compact {
+                            "Take"
+                        } else {
+                            "Take All"
+                        },
+                        true,
+                        self.client.touch.slots.take_all.is_some()
+                            || lit == Some(PanelAction::TakeAll),
                     ),
                     PanelAction::Sort => draw_vanilla_btn(
                         batch,
                         &self.client.gui.atlas,
                         r,
-                        if self.client.touch.slots.sorting.is_some() {
+                        if sorting_main { "Stop" } else { "Sort" },
+                        true,
+                        sorting_main || lit == Some(PanelAction::Sort),
+                    ),
+                    PanelAction::SortBag => draw_vanilla_btn(
+                        batch,
+                        &self.client.gui.atlas,
+                        r,
+                        if sorting_bag {
                             "Stop"
+                        } else if compact {
+                            "Bag"
                         } else {
-                            "Sort"
+                            "Sort Bag"
                         },
                         true,
-                        lit == Some(PanelAction::Sort),
+                        sorting_bag || lit == Some(PanelAction::SortBag),
                     ),
                     PanelAction::CraftMax => draw_vanilla_btn(
                         batch,
                         &self.client.gui.atlas,
                         r,
-                        "Craft Max",
+                        if compact { "Craft" } else { "Craft Max" },
                         true,
                         lit == Some(PanelAction::CraftMax),
+                    ),
+                    PanelAction::ClearCraft => draw_vanilla_btn(
+                        batch,
+                        &self.client.gui.atlas,
+                        r,
+                        "Clear",
+                        true,
+                        lit == Some(PanelAction::ClearCraft),
                     ),
                     _ => {}
                 }
@@ -1597,12 +2416,26 @@ impl crate::game::ClientGame<'_> {
             p.selected_count(total)
         };
         // Header: vanilla recessed slot showing the held item + vanilla dark count label.
-        draw_vanilla_slot(batch, &self.client.gui.atlas, x + 5.0, y + 6.0);
+        let slot_y = if matches!(side, PanelSide::Bottom | PanelSide::Top) {
+            y + 4.0
+        } else {
+            y + 6.0
+        };
+        draw_vanilla_slot(batch, &self.client.gui.atlas, x + 5.0, slot_y);
         let mut preview = stack.clone();
         preview.count = want;
-        self.draw_slot_item(batch, None, usize::MAX, &Some(preview), x + 6.0, y + 7.0);
+        self.draw_slot_item(
+            batch,
+            None,
+            usize::MAX,
+            &Some(preview),
+            x + 6.0,
+            slot_y + 1.0,
+        );
         let count_text = if is_display {
             format!("x{total}")
+        } else if compact {
+            format!("{want}")
         } else {
             format!("{want}/{total}")
         };
@@ -1610,8 +2443,8 @@ impl crate::game::ClientGame<'_> {
         batch.text(
             &self.client.gui.atlas,
             &count_text,
-            x + 27.0,
-            y + 11.0,
+            x + 26.0,
+            slot_y + 5.0,
             label_col,
             false,
         );
@@ -1647,7 +2480,13 @@ impl crate::game::ClientGame<'_> {
                     batch,
                     atlas,
                     r,
-                    if place_one { "x1: ON" } else { "x1 Mode" },
+                    if compact {
+                        if place_one { "x1*" } else { "x1" }
+                    } else if place_one {
+                        "x1: ON"
+                    } else {
+                        "x1 Mode"
+                    },
                     !is_display,
                     place_one || lit == Some(PanelAction::TogglePlaceOne),
                 ),
@@ -1655,7 +2494,7 @@ impl crate::game::ClientGame<'_> {
                     batch,
                     atlas,
                     r,
-                    "Quick Move",
+                    if compact { "Move" } else { "Quick Move" },
                     !is_display,
                     lit == Some(PanelAction::QuickMovePicked),
                 ),
@@ -1677,8 +2516,11 @@ impl crate::game::ClientGame<'_> {
                 ),
                 PanelAction::ToggleQuickMove
                 | PanelAction::DepositMatching
+                | PanelAction::TakeAll
                 | PanelAction::Sort
-                | PanelAction::CraftMax => {}
+                | PanelAction::SortBag
+                | PanelAction::CraftMax
+                | PanelAction::ClearCraft => {}
             }
         }
     }

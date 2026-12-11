@@ -219,6 +219,7 @@ impl crate::game::ClientGame<'_> {
     }
     pub(in crate::game) fn mobile_shift_down(&self) -> bool {
         (matches!(self.client.screen, Screen::Inventory | Screen::Creative)
+            && self.client.mobile.ui.virtual_mouse
             && self.client.mobile.controls.inventory_shift)
             || self.client.mobile.ui.modifier_latched(KeyCode::ShiftLeft)
             || self.client.mobile.custom_keys.contains(&KeyCode::ShiftLeft)
@@ -883,7 +884,13 @@ impl crate::game::ClientGame<'_> {
             && self.client.mobile.controls.control_at(n)
                 == Some(sunrise_client::android_controls::Control::Sneak)
         {
-            self.client.mobile.controls.inventory_shift ^= true;
+            if self.client.mobile.ui.virtual_mouse {
+                self.client.mobile.controls.inventory_shift ^= true;
+            } else {
+                self.client.touch.toggle_quick_move();
+                self.client.mobile.controls.inventory_shift =
+                    self.client.touch.quick_move_active();
+            }
             self.client.mobile.controls.ignore(t.id);
             self.client.audio.0.play_button_click();
             self.android_touch_haptic(10);
@@ -928,7 +935,6 @@ impl crate::game::ClientGame<'_> {
         }
         if in_menu {
             if !self.client.mobile.ui.virtual_mouse
-                && !self.has_shift_down()
                 && self.slot_touch_event(events, id, t)
             {
                 // A tap on a slot decides the keyboard as a tap beside the text field does: an

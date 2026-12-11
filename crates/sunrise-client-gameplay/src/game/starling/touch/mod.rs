@@ -201,6 +201,16 @@ pub(super) struct Touch {
     pub(in crate::game) pending_keys: Vec<(KeyCode, &'static str)>,
 }
 
+impl Touch {
+    pub(super) fn toggle_quick_move(&mut self) {
+        self.slots.toggle_quick_move();
+    }
+
+    pub(super) fn quick_move_active(&self) -> bool {
+        self.slots.quick_move_active()
+    }
+}
+
 /// The chat bar's keys, left to right: history up and down, completion, the cursor; then Paste.
 const CHAT_KEYS: [KeyCode; 5] = [
     KeyCode::ArrowUp,
@@ -1055,10 +1065,15 @@ impl crate::game::ClientGame<'_> {
     /// Once per loop iteration, before the pads are read.
     pub(super) fn touch_frame(&mut self, event_loop: &dyn EventLoopCtl) {
         self.touch_keys_flush(event_loop);
-        // Both touch paths start sorting, but only the legacy path runs slot_touch_frame.
+        // Both touch paths run sorting and mobile slot hold/repeat timers.
         self.sort_frame(event_loop);
         #[cfg(target_os = "android")]
         if self.mobile_controls_enabled() {
+            if let Some(id) = self.client.window.0.as_ref().map(|w| w.id())
+                && !self.client.mobile.ui.virtual_mouse
+            {
+                self.slot_touch_frame(event_loop, id);
+            }
             self.client.touch.live = self.touch_playing();
             self.mobile_frame(event_loop);
             self.touch_keyboard_frame();

@@ -49,7 +49,11 @@ pub fn observe(
             Pace::Quick
         };
         let next = if cfg!(target_os = "android") {
-            let target = g.target_fps.min(frame_limit.max(1) as u32);
+            let target = if frame_limit > 0 {
+                g.target_fps.min(frame_limit as u32)
+            } else {
+                g.target_fps
+            };
             dynamic.observe_mobile(gpu_ms, cpu_ms, frame_ms, g.resolution_scale, target, pace)
         } else {
             dynamic.observe(gpu_ms, frame_ms, g.resolution_scale, g.target_fps, pace)

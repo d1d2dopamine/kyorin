@@ -1763,25 +1763,29 @@ pub fn frame_hint(cpu: std::time::Duration, fps_limit: i32) {
         let Some(window) = android_app().native_window() else {
             return;
         };
-        // No cap: the screen's fastest rate (Android's own choice may stay at 60 Hz).
-        let rate = cap.map_or_else(max_refresh_rate, |c| c as f32);
-        let ptr = window.ptr().as_ptr() as usize;
-        if (state.window, state.voted) != (ptr, rate) {
-            // 1 = ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE (for explicit FPS caps),
-            // 0 = ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT (uncapped),
-            // 0 = ANATIVEWINDOW_CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS (avoids black-screen flicker).
-            let compatibility: i8 = if cap.is_some() && rate > 0.0 { 1 } else { 0 };
-            if let Some(set_strategy) = hints.set_frame_rate_strategy {
-                // SAFETY: the window is held for the call.
-                unsafe { set_strategy(ptr as *mut std::ffi::c_void, rate, compatibility, 0) };
-            } else if let Some(set_frame_rate) = hints.set_frame_rate {
-                // SAFETY: the window is held for the call.
-                unsafe { set_frame_rate(ptr as *mut std::ffi::c_void, rate, compatibility) };
+        // Kyorin: keep hardware display refresh steady during short menu idle dips (24 FPS soft
+        // cap) so SurfaceFlinger doesn't thrash 60 Hz <-> 24 Hz modes on every inventory/menu tap.
+        if !idle_menu {
+            // No cap: the screen's fastest rate (Android's own choice may stay at 60 Hz).
+            let rate = cap.map_or_else(max_refresh_rate, |c| c as f32);
+            let ptr = window.ptr().as_ptr() as usize;
+            if (state.window, state.voted) != (ptr, rate) {
+                // 1 = ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE (for explicit FPS caps),
+                // 0 = ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT (uncapped),
+                // 0 = ANATIVEWINDOW_CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS (avoids black-screen flicker).
+                let compatibility: i8 = if cap.is_some() && rate > 0.0 { 1 } else { 0 };
+                if let Some(set_strategy) = hints.set_frame_rate_strategy {
+                    // SAFETY: the window is held for the call.
+                    unsafe { set_strategy(ptr as *mut std::ffi::c_void, rate, compatibility, 0) };
+                } else if let Some(set_frame_rate) = hints.set_frame_rate {
+                    // SAFETY: the window is held for the call.
+                    unsafe { set_frame_rate(ptr as *mut std::ffi::c_void, rate, compatibility) };
+                }
+                set_preferred_refresh_rate(if cap.is_some() { rate } else { 0.0 });
+                log::info!("Kyorin: display refresh target {rate:.0} Hz (cap {cap:?})");
+                state.window = ptr;
+                state.voted = rate;
             }
-            set_preferred_refresh_rate(if cap.is_some() { rate } else { 0.0 });
-            log::info!("Kyorin: display refresh target {rate:.0} Hz (cap {cap:?})");
-            state.window = ptr;
-            state.voted = rate;
         }
     });
 }
