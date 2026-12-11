@@ -58,6 +58,18 @@ enum PanelAction {
     Drop,
 }
 
+#[path = "inventory_sort.rs"]
+mod inventory_sort;
+
+struct Sorting {
+    device: DeviceId,
+    container: Option<(i32, i32, i32)>,
+    menu: i32,
+    expected: Vec<Option<ItemStack>>,
+    next: Instant,
+    remaining: usize,
+}
+
 struct PanelHold {
     finger: u64,
     action: PanelAction,
@@ -67,6 +79,7 @@ struct PanelHold {
 
 #[derive(Default)]
 pub(super) struct SlotTouch {
+    sorting: Option<Sorting>,
     /// The finger on a slot (or outside the window with a stack picked), not yet lifted or moved.
     down: Option<Down>,
     picked: Option<Picked>,
@@ -242,6 +255,12 @@ impl crate::game::ClientGame<'_> {
         id: WindowId,
         t: &Touch,
     ) -> bool {
+        if t.phase == TouchPhase::Started && self.client.touch.slots.sorting.take().is_some() {
+            // A second tap on Sort means Stop. Other touches continue as usual.
+            if self.slot_panel_hit(t.location) == Some(PanelAction::Sort) {
+                return true;
+            }
+        }
         // A slot drag can hand its finger to the list pointer; that pointer
         // retains ownership through the matching release.
         if self.client.touch.pointer.owns(t.id) {
@@ -439,6 +458,7 @@ impl crate::game::ClientGame<'_> {
             self.client.touch.slots = SlotTouch::default();
             return;
         }
+        self.sort_frame(event_loop, id);
         if let Some(action) = self.client.touch.slots.panel_hold.as_mut().and_then(|hold| {
             let now = Instant::now();
             if now.duration_since(hold.started) >= REPEAT_DELAY
@@ -1200,7 +1220,14 @@ impl crate::game::ClientGame<'_> {
     fn has_storage_container(&self) -> bool {
         self.client.screen == Screen::Inventory
             && self.container.is_some()
-            && self.common.open_container_size() >= 5
+            && self.shown_native_screen().is_none()
+            && matches!(
+                self.common.container_kind(),
+                Some(sunrise_level::containers::BlockEntity::Chest(_))
+            )
+            && self.machine_layout_selector().is_none()
+            && (self.client.remote.is_none() || self.remote_chest_menu().is_some())
+            && (9..=54).contains(&self.common.open_container_size())
     }
 
     fn has_craft_result(&self) -> bool {
@@ -1213,17 +1240,19 @@ impl crate::game::ClientGame<'_> {
 
     /// Slots eligible for 1-tap vanilla Sort: open storage container, or player backpack (9..36).
     /// Hotbar (0..9) is always left untouched.
-    fn sortable_slots(&self) -> Option<Vec<usize>> {
+    fn sortable_slots(&self) -> Option<std::ops::Range<usize>> {
         if self.has_storage_container() {
             let n = self.common.open_container_size();
-            return Some((300..300 + n).collect());
+            return Some(300..300 + n);
         }
         if self.client.screen == Screen::Inventory
             && self.container.is_none()
             && self.station.is_none()
+            && self.shown_native_screen().is_none()
+            && self.remote_menu_type().is_none()
             && !self.mount_active()
         {
-            return Some((9..36).collect());
+            return Some(9..36);
         }
         None
     }
@@ -1296,6 +1325,68 @@ impl crate::game::ClientGame<'_> {
         }
     }
 
+    /// One complete move per frame at most, spaced on a server. Never begin a
+    /// second move if the inventory diverged from the predicted result.
+    fn sort_frame(&mut self, event_loop: &dyn EventLoopCtl, id: WindowId) {
+        let Some(mut job) = self.client.touch.slots.sorting.take() else {
+            return;
+        };
+        if job.container != self.common.container
+            || job.menu != self.remote_menu_id()
+            || self.common.carried.is_some()
+            || self.client.touch.slots.picked.is_some()
+            || job.remaining == 0
+        {
+            return;
+        }
+        if Instant::now() < job.next {
+            self.client.touch.slots.sorting = Some(job);
+            return;
+        }
+        let Some(slots) = self.sortable_slots() else {
+            return;
+        };
+        if slots.len() != job.expected.len()
+            || slots
+                .clone()
+                .zip(&job.expected)
+                .any(|(slot, expected)| self.slot_view(slot) != *expected)
+        {
+            return;
+        }
+        let Some((from, to)) = inventory_sort::step(
+            &mut job.expected,
+            |stack| sunrise_items::items::item_max_stack(self.common.res.items(), stack),
+            |a, b| a.item == b.item && a.damage == b.damage && a.extra == b.extra,
+            |a, b| a.item < b.item || (a.item == b.item && a.count > b.count),
+            |stack| &mut stack.count,
+        ) else {
+            self.touch_vibrate(14);
+            return;
+        };
+        let src = slots.start + from;
+        let dst = slots.start + to;
+        self.touch_slot_click(event_loop, id, job.device, src, MouseButton::Left, false);
+        if self.common.carried.is_none() || self.slot_view(src).is_some() {
+            return;
+        }
+        self.touch_slot_click(event_loop, id, job.device, dst, MouseButton::Left, false);
+        if self.common.carried.is_some() && self.slot_view(src).is_none() {
+            self.touch_slot_click(event_loop, id, job.device, src, MouseButton::Left, false);
+        }
+        if self.common.carried.is_some()
+            || self.slot_view(src) != job.expected[from]
+            || self.slot_view(dst) != job.expected[to]
+        {
+            return;
+        }
+        job.remaining -= 1;
+        if self.client.remote.is_some() {
+            job.next = Instant::now() + Duration::from_millis(100);
+        }
+        self.client.touch.slots.sorting = Some(job);
+    }
+
     fn slot_panel_trigger(
         &mut self,
         event_loop: &dyn EventLoopCtl,
@@ -1342,133 +1433,20 @@ impl crate::game::ClientGame<'_> {
                 }
             }
             PanelAction::Sort => {
-                if self.common.carried.is_some() {
+                if self.common.carried.is_some() || self.client.touch.slots.down.is_some() {
                     return;
                 }
                 let Some(slots) = self.sortable_slots() else {
                     return;
                 };
-                let mut ops = 0usize;
-                let mut changed = false;
-                // Pass 1: merge partial stacks of identical items into earlier slots.
-                for i in 0..slots.len() {
-                    if ops >= 36 {
-                        break;
-                    }
-                    let Some(target) = self.slot_view(slots[i]) else {
-                        continue;
-                    };
-                    let max_stack = self
-                        .common
-                        .res
-                        .items()
-                        .get(&target.item)
-                        .map_or(64, |info| info.max_stack)
-                        .max(1);
-                    if target.count >= max_stack {
-                        continue;
-                    }
-                    for j in (i + 1)..slots.len() {
-                        if ops >= 36 {
-                            break;
-                        }
-                        let Some(cur_target) = self.slot_view(slots[i]) else {
-                            break;
-                        };
-                        if cur_target.count >= max_stack {
-                            break;
-                        }
-                        let Some(src) = self.slot_view(slots[j]) else {
-                            continue;
-                        };
-                        if src.item == cur_target.item && src.extra == cur_target.extra {
-                            self.touch_slot_click(
-                                event_loop,
-                                id,
-                                device,
-                                slots[j],
-                                MouseButton::Left,
-                                false,
-                            );
-                            self.touch_slot_click(
-                                event_loop,
-                                id,
-                                device,
-                                slots[i],
-                                MouseButton::Left,
-                                false,
-                            );
-                            if self.common.carried.is_some() {
-                                self.touch_slot_click(
-                                    event_loop,
-                                    id,
-                                    device,
-                                    slots[j],
-                                    MouseButton::Left,
-                                    false,
-                                );
-                            }
-                            ops += 1;
-                            changed = true;
-                        }
-                    }
-                }
-                // Pass 2: deterministic selection sort by (item id, count descending).
-                for i in 0..slots.len() {
-                    if ops >= 64 {
-                        break;
-                    }
-                    let mut best: Option<(usize, String, u32)> = None;
-                    for j in i..slots.len() {
-                        let Some(st) = self.slot_view(slots[j]) else {
-                            continue;
-                        };
-                        let name = st.item.as_ref();
-                        let better = match &best {
-                            None => true,
-                            Some((_, bn, bc)) => name < bn.as_str() || (name == bn.as_str() && st.count > *bc),
-                        };
-                        if better {
-                            best = Some((j, name.to_owned(), st.count));
-                        }
-                    }
-                    let Some((j, _, _)) = best else {
-                        break;
-                    };
-                    if j != i {
-                        self.touch_slot_click(
-                            event_loop,
-                            id,
-                            device,
-                            slots[j],
-                            MouseButton::Left,
-                            false,
-                        );
-                        self.touch_slot_click(
-                            event_loop,
-                            id,
-                            device,
-                            slots[i],
-                            MouseButton::Left,
-                            false,
-                        );
-                        if self.common.carried.is_some() {
-                            self.touch_slot_click(
-                                event_loop,
-                                id,
-                                device,
-                                slots[j],
-                                MouseButton::Left,
-                                false,
-                            );
-                        }
-                        ops += 1;
-                        changed = true;
-                    }
-                }
-                if changed {
-                    self.touch_vibrate(14);
-                }
+                self.client.touch.slots.sorting = Some(Sorting {
+                    device,
+                    container: self.common.container,
+                    menu: self.remote_menu_id(),
+                    remaining: slots.len() * 2,
+                    expected: slots.map(|slot| self.slot_view(slot)).collect(),
+                    next: Instant::now(),
+                });
             }
             PanelAction::CraftMax => {
                 if self.has_craft_result() {
@@ -1575,7 +1553,11 @@ impl crate::game::ClientGame<'_> {
                         batch,
                         &self.client.gui.atlas,
                         r,
-                        "Sort",
+                        if self.client.touch.slots.sorting.is_some() {
+                            "Stop"
+                        } else {
+                            "Sort"
+                        },
                         true,
                         lit == Some(PanelAction::Sort),
                     ),
