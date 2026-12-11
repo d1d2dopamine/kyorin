@@ -1644,7 +1644,7 @@ unsafe extern "C" {
 }
 
 /// The display's fastest refresh rate, asked of the activity once (0: unknown, no preference).
-fn max_refresh_rate() -> f32 {
+pub fn max_refresh_rate() -> f32 {
     static RATE: OnceLock<f32> = OnceLock::new();
     *RATE.get_or_init(|| {
         with_activity(|env, activity| env.call_method(activity, "maxRefreshRate", "()F", &[])?.f())

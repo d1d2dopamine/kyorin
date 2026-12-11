@@ -2096,9 +2096,9 @@ impl crate::game::ClientGame<'_> {
                             lab_sample = Some((ms(elapsed), ms(cpu), gpu));
                             let g = &self.client.settings.sunrise;
                             // The scale while Dynamic Resolution moves it on its own.
-                            let dynamic_scale = g
-                                .dynamic_resolution
-                                .then(|| self.client.dynamic_resolution.scale(g.resolution_scale));
+                            let dynamic_scale = g.dynamic_resolution.then(|| {
+                                frame_autotune::world_scale(g, &self.client.dynamic_resolution)
+                            });
                             let times = sunrise_hooks::perf::FrameTimes::new(
                                 ms(elapsed),
                                 ms(cpu),
@@ -2144,6 +2144,19 @@ impl crate::game::ClientGame<'_> {
                             }
                             let settled = self.client.screen == Screen::Playing
                                 && !self.client.streaming.terrain_loading();
+                            #[cfg(not(target_os = "android"))]
+                            let target_limit = limit;
+                            #[cfg(target_os = "android")]
+                            let target_limit = if g.dynamic_resolution {
+                                let hz = crate::android::max_refresh_rate();
+                                if hz.is_finite() && hz >= 30.0 {
+                                    limit.min(hz.round() as i32)
+                                } else {
+                                    limit
+                                }
+                            } else {
+                                limit
+                            };
                             frame_autotune::observe(
                                 &self.client.settings.sunrise,
                                 settled,
@@ -2153,6 +2166,7 @@ impl crate::game::ClientGame<'_> {
                                 ),
                                 r,
                                 (ms(cpu), ms(elapsed)),
+                                target_limit,
                             );
                             self.client.frame_stats.record_cpu(ms(cpu));
                             let render = r.last_encode;

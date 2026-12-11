@@ -386,7 +386,11 @@ pub fn rows() -> Vec<(Page, Vec<(&'static str, Vec<Setting>)>)> {
                         h(
                             H::DynamicResolution,
                             Medium,
-                            "Raises Resolution Scale toward 100% while the frame rate allows it.",
+                            if cfg!(target_os = "android") {
+                                "Adjusts world detail to Target FPS. At 100% it can drop to 70%. Set a lower scale to choose the minimum. The HUD stays sharp."
+                            } else {
+                                "Raises Resolution Scale toward 100% while the frame rate allows it."
+                            },
                         ),
                         h(
                             H::TargetFps,

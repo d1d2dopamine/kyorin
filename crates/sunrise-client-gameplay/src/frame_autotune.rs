@@ -15,8 +15,12 @@ pub fn observe(
     (culling, dynamic): (&mut GpuCullingAuto, &mut DynamicResolution),
     r: &mut Renderer,
     (cpu_ms, frame_ms): (f32, f32),
+    frame_limit: i32,
 ) {
     if !settled {
+        if cfg!(target_os = "android") && g.dynamic_resolution {
+            dynamic.discard_window();
+        }
         return;
     }
     let gpu_ms = r.gpu_times.last().copied();
@@ -44,9 +48,13 @@ pub fn observe(
         } else {
             Pace::Quick
         };
-        if let Some(scale) =
+        let next = if cfg!(target_os = "android") {
+            let target = g.target_fps.min(frame_limit.max(1) as u32);
+            dynamic.observe_mobile(gpu_ms, cpu_ms, frame_ms, g.resolution_scale, target, pace)
+        } else {
             dynamic.observe(gpu_ms, frame_ms, g.resolution_scale, g.target_fps, pace)
-        {
+        };
+        if let Some(scale) = next {
             // Debug only: it changes as often as the scene does, which would flood the log.
             log::debug!("Sunrise: Dynamic Resolution sets the world to {scale}%");
             apply_world_post(r, g, scale);
@@ -57,7 +65,9 @@ pub fn observe(
 /// The world's resolution scale in percent: Dynamic Resolution's where it is on, else the
 /// setting's.
 pub fn world_scale(g: &Graphics, dynamic: &DynamicResolution) -> u32 {
-    if g.dynamic_resolution {
+    if cfg!(target_os = "android") && g.dynamic_resolution {
+        dynamic.mobile_scale(g.resolution_scale)
+    } else if g.dynamic_resolution {
         dynamic.scale(g.resolution_scale)
     } else {
         g.resolution_scale

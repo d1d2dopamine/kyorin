@@ -27,12 +27,22 @@ const BACKLOG_STEP: usize = 256;
 #[derive(Default)]
 pub struct UploadPace {
     frame: Option<Duration>,
+    recovery_frames: u8,
 }
 
 impl UploadPace {
     /// One frame's interval (start to start).
     pub fn frame(&mut self, elapsed: Duration) {
         // A frame longer than a tick (a hitch, the window hidden) says nothing of the pace.
+        // A spike should not increase the next frame's mobile upload allowance.
+        // Leave two frames for the queue to settle, without starving terrain arrival.
+        self.recovery_frames = if self.frame.is_some_and(|avg| {
+            elapsed >= Duration::from_millis(12) && elapsed > avg.saturating_mul(2)
+        }) {
+            2
+        } else {
+            self.recovery_frames.saturating_sub(1)
+        };
         let elapsed = elapsed.min(Duration::from_millis(50));
         self.frame = Some(match self.frame {
             None => elapsed,
@@ -58,7 +68,9 @@ impl UploadPace {
     /// Keep a time ceiling alongside the player's byte and section limits.
     pub fn mobile_budget(&self, backlog: usize, arriving: bool, thermal: f32) -> Duration {
         let frame = self.frame.unwrap_or(Duration::from_micros(16_667));
-        let target = if arriving {
+        let target = if self.recovery_frames > 0 && !arriving {
+            (frame / 16).min(Duration::from_micros(750))
+        } else if arriving {
             (frame / 4).min(Duration::from_millis(4))
         } else if backlog >= 64 {
             (frame / 5).min(Duration::from_millis(3))
@@ -86,6 +98,18 @@ mod tests {
             pace.frame(Duration::from_micros(frame_us));
         }
         pace
+    }
+
+    #[test]
+    fn mobile_spike_limits_two_frames_and_join_still_progresses() {
+        let mut pace = paced(8_000);
+        pace.frame(Duration::from_millis(39));
+        assert!(pace.mobile_budget(80, false, 1.0) <= Duration::from_micros(750));
+        assert!(pace.mobile_budget(80, true, 1.0) > Duration::from_millis(2));
+        pace.frame(Duration::from_millis(8));
+        assert!(pace.mobile_budget(80, false, 1.0) <= Duration::from_micros(750));
+        pace.frame(Duration::from_millis(8));
+        assert!(pace.mobile_budget(80, false, 1.0) > Duration::from_millis(1));
     }
 
     #[test]

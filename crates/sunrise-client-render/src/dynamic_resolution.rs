@@ -62,6 +62,11 @@ const MIN_TIMED: usize = 8;
 #[derive(Clone, Debug, Default)]
 pub struct DynamicResolution {
     gpu: Vec<f32>,
+    // Android devices without reliable GPU timestamps use whole-frame and CPU samples.
+    frames: Vec<f32>,
+    cpu: Vec<f32>,
+    mobile_profile: Option<(u32, u32, Pace)>,
+    stable_ms: f64,
     window_ms: f64,
     since_change_ms: f64,
     /// The scale in use, in percent; `None` until the first change (the floor).
@@ -82,6 +87,119 @@ impl DynamicResolution {
     /// above 100% unless the floor itself is (then it is the floor).
     pub fn scale(&self, floor: u32) -> u32 {
         self.scale.unwrap_or(floor).clamp(floor, floor.max(100))
+    }
+
+    /// On Android the usual 100% setting means native with a 70% safety floor.
+    /// A specific lower setting remains the player's floor. Supersampling stays fixed.
+    pub fn mobile_scale(&self, configured: u32) -> u32 {
+        if configured > 100 {
+            return configured;
+        }
+        let floor = if configured == 100 {
+            70
+        } else {
+            configured.max(1)
+        };
+        self.scale.unwrap_or(configured).clamp(floor, 100)
+    }
+
+    /// Keep the HUD native. Change the world's targets only after sustained pressure,
+    /// with a slower recovery so the renderer does not repeatedly rebuild its history.
+    pub fn observe_mobile(
+        &mut self,
+        gpu_ms: Option<f32>,
+        cpu_ms: f32,
+        frame_ms: f32,
+        configured: u32,
+        target_fps: u32,
+        pace: Pace,
+    ) -> Option<u32> {
+        let profile = (configured, target_fps, pace);
+        if self.mobile_profile != Some(profile) {
+            self.discard_window();
+            self.mobile_profile = Some(profile);
+            self.since_change_ms = 0.0;
+        }
+        if !(1..=100).contains(&configured)
+            || !(0.1..=250.0).contains(&frame_ms)
+            || !cpu_ms.is_finite()
+            || cpu_ms < 0.0
+        {
+            self.discard_window();
+            return None;
+        }
+        self.window_ms += f64::from(frame_ms);
+        self.since_change_ms += f64::from(frame_ms);
+        self.frames.push(frame_ms);
+        self.cpu.push(cpu_ms);
+        if let Some(gpu) = gpu_ms.filter(|ms| ms.is_finite() && *ms > 0.0) {
+            self.gpu.push(gpu);
+        }
+        if self.window_ms < pace.window_ms() || self.frames.len() < MIN_TIMED {
+            return None;
+        }
+        let elapsed = self.window_ms;
+        self.window_ms = 0.0;
+        let frame = median(&mut self.frames);
+        let cpu = median(&mut self.cpu);
+        let timed = self.gpu.len() >= MIN_TIMED;
+        let gpu = if timed {
+            median(&mut self.gpu)
+        } else {
+            self.gpu.clear();
+            frame
+        };
+        let target = 1000.0 / target_fps.max(1) as f32;
+        let floor = if configured == 100 { 70 } else { configured };
+        let now = self.mobile_scale(configured);
+        let up = (now + pace.step()).min(100);
+        let down = if timed {
+            gpu > target * DOWN_ABOVE
+        } else {
+            // Missing timestamps: don't mistake slow simulation ticks for GPU pressure.
+            frame > target * 1.12 && cpu < target * 0.90
+        };
+        let room = if timed {
+            gpu * (up as f32 / now as f32).powi(2) < target * 0.90
+        } else {
+            frame <= target * 1.03 && cpu < target * 0.80
+        };
+        if !down && room {
+            self.stable_ms += elapsed;
+        } else {
+            self.stable_ms = 0.0;
+        }
+        if self.since_change_ms < pace.settle_ms() {
+            return None;
+        }
+        let next = if down {
+            let step = if timed && gpu > target * 1.4 {
+                10
+            } else {
+                pace.step()
+            };
+            now.saturating_sub(step).max(floor)
+        } else if self.stable_ms >= if timed { 2000.0 } else { 5000.0 } {
+            up
+        } else {
+            now
+        };
+        if next == now {
+            return None;
+        }
+        self.scale = Some(next);
+        self.stable_ms = 0.0;
+        self.since_change_ms = 0.0;
+        Some(next)
+    }
+
+    /// Do not mix menu, loading, or old target measurements into the next window.
+    pub fn discard_window(&mut self) {
+        self.gpu.clear();
+        self.cpu.clear();
+        self.frames.clear();
+        self.window_ms = 0.0;
+        self.stable_ms = 0.0;
     }
 
     /// One frame: its GPU time where its timestamps have arrived, and its whole time, in
@@ -108,12 +226,11 @@ impl DynamicResolution {
             return None;
         }
         self.window_ms = 0.0;
-        let timed = std::mem::take(&mut self.gpu);
+        let gpu = median(&mut self.gpu);
         // At or above 100% there is nothing to vary; a change still settling isn't judged yet.
         if floor >= 100 || self.since_change_ms < pace.settle_ms() {
             return None;
         }
-        let gpu = median(timed);
         let target = 1000.0 / target_fps.max(1) as f32;
         let now = self.scale(floor);
         let next = if gpu > target * DOWN_ABOVE && now > floor {
@@ -138,9 +255,11 @@ impl DynamicResolution {
     }
 }
 
-fn median(mut values: Vec<f32>) -> f32 {
-    values.sort_by(f32::total_cmp);
-    values[values.len() / 2]
+fn median(values: &mut Vec<f32>) -> f32 {
+    let mid = values.len() / 2;
+    let value = *values.select_nth_unstable_by(mid, f32::total_cmp).1;
+    values.clear();
+    value
 }
 
 #[cfg(test)]
@@ -166,6 +285,67 @@ mod tests {
             t += f64::from(frame);
         }
         answer
+    }
+
+    fn phone(
+        d: &mut DynamicResolution,
+        count: usize,
+        gpu: Option<f32>,
+        cpu: f32,
+        frame: f32,
+        setting: u32,
+    ) -> u32 {
+        for _ in 0..count {
+            d.observe_mobile(gpu, cpu, frame, setting, 60, Pace::Quick);
+        }
+        d.mobile_scale(setting)
+    }
+
+    #[test]
+    fn native_mobile_setting_has_a_floor_and_recovers_slowly() {
+        let mut d = DynamicResolution::new();
+        assert_eq!(d.mobile_scale(100), 100);
+        assert_eq!(phone(&mut d, 40, Some(25.), 4., 25., 100), 90);
+        assert_eq!(phone(&mut d, 400, Some(25.), 4., 25., 100), 70);
+        assert_eq!(phone(&mut d, 100, Some(6.), 4., 16., 100), 70);
+        assert_eq!(phone(&mut d, 1000, Some(6.), 4., 16., 100), 100);
+        assert_eq!(phone(&mut d, 400, Some(25.), 4., 25., 85), 85);
+        assert_eq!(phone(&mut d, 400, Some(25.), 4., 25., 120), 120);
+    }
+
+    #[test]
+    fn fallback_ignores_cpu_bound_frames_and_isolated_spikes() {
+        let mut d = DynamicResolution::new();
+        assert_eq!(phone(&mut d, 400, None, 21., 25., 100), 100);
+        for _ in 0..60 {
+            phone(&mut d, 1, None, 4., 95., 100);
+            phone(&mut d, 15, None, 4., 16., 100);
+        }
+        assert_eq!(d.mobile_scale(100), 100);
+        assert!(phone(&mut d, 100, None, 5., 25., 100) < 100);
+        assert_eq!(phone(&mut d, 2400, None, 4., 16., 100), 100);
+    }
+
+    #[test]
+    fn refresh_target_and_pauses_do_not_reuse_stale_samples() {
+        let mut d = DynamicResolution::new();
+        for _ in 0..100 {
+            d.observe_mobile(Some(12.), 4., 12., 100, 60, Pace::Quick);
+        }
+        assert_eq!(d.mobile_scale(100), 100);
+        for _ in 0..100 {
+            d.observe_mobile(Some(12.), 4., 12., 100, 120, Pace::Quick);
+        }
+        assert!(d.mobile_scale(100) < 100);
+        let before = d.mobile_scale(100);
+        d.discard_window();
+        assert_eq!(
+            d.observe_mobile(None, 0., 5000., 100, 120, Pace::Quick),
+            None
+        );
+        assert_eq!(d.mobile_scale(100), before);
+        d.reset();
+        assert_eq!(d.mobile_scale(100), 100);
     }
 
     #[test]
