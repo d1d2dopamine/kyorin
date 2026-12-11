@@ -203,7 +203,7 @@ impl crate::game::ClientGame<'_> {
     fn draw_jade_hud(&self, batch: &mut HudBatch) {
         use sunrise_client::hud::rgba;
         use sunrise_gameplay_common::game::block_items::BlockItemsGameExt1 as _;
-        use sunrise_gameplay_common::game::entities::pick_entity_common::CrosshairDecision;
+        use sunrise_gameplay_common::game::pick_entity_common::CrosshairDecision;
 
         let atlas = &self.client.gui.atlas;
         let has_boss = !self
