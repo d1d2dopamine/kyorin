@@ -439,7 +439,9 @@ impl SpriteAnimator {
             }
         };
         for group in &self.groups {
-            uploads.buffer(encoder, jobs, group.offset, &group.jobs);
+            if !group.jobs.is_empty() {
+                uploads.buffer(encoder, jobs, group.offset, &group.jobs);
+            }
         }
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("Animated sprites"),

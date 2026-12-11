@@ -576,6 +576,27 @@ pub struct Settings {
     /// Adapts touch button size to physical display density (dp) across phones and tablets.
     #[serde(default = "default_feedback_enabled")]
     pub auto_dpi_scale: bool,
+    /// Kyorin built-in mod: lowers first-person fire overlay so flames never block combat visibility.
+    #[serde(default = "default_feedback_enabled")]
+    pub low_fire: bool,
+    /// Kyorin built-in mod: lowers idle shield/totem/offhand items for a cleaner mobile view.
+    #[serde(default = "default_feedback_enabled")]
+    pub compact_offhand: bool,
+    /// Kyorin built-in mod: draws saturation border and held-food restore preview on the vanilla food bar.
+    #[serde(default = "default_feedback_enabled")]
+    pub appleskin_hud: bool,
+    /// Kyorin built-in mod: compact vanilla mini-WAILA pill showing crosshair block, tool check, and break %.
+    #[serde(default = "default_feedback_enabled")]
+    pub block_info_hud: bool,
+    /// Kyorin built-in mod: status effect countdown timers + low-durability (<10%) haptic & HUD warning.
+    #[serde(default = "default_feedback_enabled")]
+    pub durability_guard: bool,
+    /// Kyorin built-in mod: automatically pulls a matching stack from backpack when a hotbar slot empties.
+    #[serde(default = "default_feedback_enabled")]
+    pub auto_refill: bool,
+    /// When Gyroscope is enabled, activates gyro only while aiming (bow/crossbow/trident/zoom).
+    #[serde(default = "default_feedback_enabled")]
+    pub gyro_aim_only: bool,
     /// Active Kyorin ergonomic touch layout preset.
     #[serde(default)]
     pub kyorin_preset: KyorinLayoutPreset,
@@ -723,7 +744,7 @@ impl Default for Settings {
             sensitivity_horizontal: 1.0,
             sensitivity_vertical: 1.0,
             invert_y: false,
-            offhand_button: false,
+            offhand_button: true,
             shield_button: true,
             circle_size: 32.0,
             button_scale: 1.0,
@@ -752,6 +773,13 @@ impl Default for Settings {
             utility_drawer: true,
             tap_toggle_sneak: true,
             auto_dpi_scale: true,
+            low_fire: true,
+            compact_offhand: true,
+            appleskin_hud: true,
+            block_info_hud: true,
+            durability_guard: true,
+            auto_refill: true,
+            gyro_aim_only: true,
             kyorin_preset: KyorinLayoutPreset::Comfort,
             gyroscope: false,
             gyro_sensitivity: 1.0,
@@ -1984,6 +2012,13 @@ impl Settings {
             let prev_utility_drawer = self.utility_drawer;
             let prev_tap_toggle_sneak = self.tap_toggle_sneak;
             let prev_auto_dpi_scale = self.auto_dpi_scale;
+            let prev_low_fire = self.low_fire;
+            let prev_compact_offhand = self.compact_offhand;
+            let prev_appleskin_hud = self.appleskin_hud;
+            let prev_block_info_hud = self.block_info_hud;
+            let prev_durability_guard = self.durability_guard;
+            let prev_auto_refill = self.auto_refill;
+            let prev_gyro_aim_only = self.gyro_aim_only;
             *self = Self::default_for_style(style);
             self.active_mcpe_preset = prev_mcpe;
             self.active_goy_preset = prev_goy;
@@ -2008,6 +2043,13 @@ impl Settings {
             self.utility_drawer = prev_utility_drawer;
             self.tap_toggle_sneak = prev_tap_toggle_sneak;
             self.auto_dpi_scale = prev_auto_dpi_scale;
+            self.low_fire = prev_low_fire;
+            self.compact_offhand = prev_compact_offhand;
+            self.appleskin_hud = prev_appleskin_hud;
+            self.block_info_hud = prev_block_info_hud;
+            self.durability_guard = prev_durability_guard;
+            self.auto_refill = prev_auto_refill;
+            self.gyro_aim_only = prev_gyro_aim_only;
             match style {
                 ControlStyle::Mcpe => self.active_mcpe_preset = "default".into(),
                 ControlStyle::GoyControl => self.active_goy_preset = "default".into(),
@@ -2057,6 +2099,13 @@ impl Settings {
         loaded.utility_drawer = active.utility_drawer;
         loaded.tap_toggle_sneak = active.tap_toggle_sneak;
         loaded.auto_dpi_scale = active.auto_dpi_scale;
+        loaded.low_fire = active.low_fire;
+        loaded.compact_offhand = active.compact_offhand;
+        loaded.appleskin_hud = active.appleskin_hud;
+        loaded.block_info_hud = active.block_info_hud;
+        loaded.durability_guard = active.durability_guard;
+        loaded.auto_refill = active.auto_refill;
+        loaded.gyro_aim_only = active.gyro_aim_only;
         match loaded.control_style {
             ControlStyle::Mcpe => loaded.active_mcpe_preset = loaded.preset_id.clone(),
             ControlStyle::GoyControl => loaded.active_goy_preset = loaded.preset_id.clone(),
@@ -2087,7 +2136,7 @@ impl Settings {
             KyorinLayoutPreset::Comfort => {
                 self.layouts = defaults;
                 self.utility_drawer = true;
-                self.offhand_button = false;
+                self.offhand_button = true;
                 self.shield_button = true;
                 self.attack_button_look = true;
             }

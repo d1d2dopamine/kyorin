@@ -31,6 +31,18 @@ impl crate::game::ClientGame<'_> {
         }
     }
 
+    /// Kyorin mobile chat quick-chip helper: inserts `text` at the cursor inside the open chat box.
+    pub(in crate::game) fn chat_insert_text(&mut self, text: &str) {
+        let m = Measure(&self.client.gui.atlas.font);
+        let c = Commands {
+            dispatcher: chat_tree(&self.client.remote),
+            registries: &self.common.ui.registries,
+        };
+        if let Some(screen) = self.client.chat_ui.chat_screen.as_mut() {
+            screen.type_text(&m, &c, text);
+        }
+    }
+
     /// The pointer where the chat lays its parts out: over the on-screen keyboard the chat is
     /// drawn higher (`lift_over_keyboard`), so the point under a finger is that much lower in it.
     pub(super) fn chat_pointer(&self) -> (f32, f32) {

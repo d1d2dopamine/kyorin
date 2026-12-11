@@ -1016,7 +1016,11 @@ impl Default for Graphics {
             present_mode: PresentMode::Auto,
             pacing: Pacing::Efficient,
             workers: 0,
-            parallel_tick: ParallelTickMode::Off,
+            parallel_tick: if cfg!(target_os = "android") {
+                ParallelTickMode::Auto
+            } else {
+                ParallelTickMode::Off
+            },
             resolution_scale: 100,
             dynamic_resolution: false,
             target_fps: 60,

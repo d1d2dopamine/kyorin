@@ -659,6 +659,20 @@ impl ApplicationHandler for crate::game::ClientGame<'_> {
     }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.apply_pointer_grab_request();
+        #[cfg(target_os = "android")]
+        {
+            let trim_level = crate::android::take_trim_memory();
+            if trim_level > 0 {
+                if let Some(r) = &mut self.client.renderer.0 {
+                    r.trim_memory();
+                }
+                let freed = self.client.streaming.trim_pool();
+                log::info!(
+                    "Kyorin: handled Android onTrimMemory(level={trim_level}), freed {} KiB mesh pool",
+                    freed / 1024
+                );
+            }
+        }
         // Every event-loop pass, drawn or not: a window that stops redrawing (a lost
         // device, an occluded window) must still end after a server crash.
         self.exit_after_server_crash();
@@ -679,7 +693,9 @@ impl ApplicationHandler for crate::game::ClientGame<'_> {
             // may end the process in the background without another word.
             r.save_pipeline_cache();
             r.suspend();
+            r.trim_memory();
         }
+        let _ = self.client.streaming.trim_pool();
         self.client.audio.0.suspend_output();
         self.touch_release_all();
         self.save_for_background();

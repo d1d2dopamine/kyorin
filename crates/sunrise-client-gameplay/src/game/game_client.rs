@@ -2714,6 +2714,84 @@ impl crate::game::ClientGame<'_> {
                     &mut status_rows,
                 );
                 hud_layout::paint(batch, &g.client.gui.atlas, &status_rows);
+                // Kyorin built-in mod (AppleSkin-lite): golden saturation pips + held-food restore preview.
+                if g.client.settings.touch.appleskin_hud {
+                    let atlas = &g.client.gui.atlas;
+                    let x_right = wi / 2 + 91;
+                    let slot_y = |n: i32| -> f32 {
+                        let sx = x_right - n * 8 - 9;
+                        status_rows
+                            .iter()
+                            .find_map(|d| match d {
+                                hud_layout::GuiDraw::Sprite { x, y, .. } if *x == sx => {
+                                    Some(*y as f32)
+                                }
+                                _ => None,
+                            })
+                            .unwrap_or((hi - 39) as f32)
+                    };
+                    // 1) Golden saturation accents along each saturated drumstick (0..=20).
+                    let sat_halves = (inputs.saturation.clamp(0.0, 20.0) + 0.01).floor() as i32;
+                    if sat_halves > 0 {
+                        let gold = sunrise_client::hud::rgba(255, 210, 48, 220);
+                        let gold_dim = sunrise_client::hud::rgba(255, 185, 32, 170);
+                        for n in 0..10 {
+                            let need = n * 2 + 1;
+                            if sat_halves < need {
+                                break;
+                            }
+                            let sx = (x_right - n * 8 - 9) as f32;
+                            let sy = slot_y(n);
+                            if sat_halves > need {
+                                // Full saturated drumstick: crisp golden 1px bottom & corner frame.
+                                batch.fill(atlas, sx + 1.0, sy + 8.0, 7.0, 1.0, gold);
+                                batch.fill(atlas, sx + 1.0, sy, 7.0, 1.0, gold_dim);
+                                batch.fill(atlas, sx, sy + 1.0, 1.0, 7.0, gold_dim);
+                                batch.fill(atlas, sx + 8.0, sy + 1.0, 1.0, 7.0, gold_dim);
+                            } else {
+                                // Half saturated drumstick: right-half golden accent.
+                                batch.fill(atlas, sx + 4.0, sy + 8.0, 4.0, 1.0, gold);
+                                batch.fill(atlas, sx + 8.0, sy + 2.0, 1.0, 6.0, gold_dim);
+                            }
+                        }
+                    }
+                    // 2) Held-food hunger restore preview (pulsing vanilla food sprites).
+                    if inputs.food < 20 {
+                        let items = g.common.res.items();
+                        let nutrition = g
+                            .common
+                            .held()
+                            .into_iter()
+                            .chain(g.common.offhand.as_ref())
+                            .find_map(|stack| {
+                                let info = items.get(&stack.item)?;
+                                sunrise_sim::item_sync::food(stack, info.food)
+                                    .map(|(n, _)| n as i32)
+                                    .filter(|&n| n > 0)
+                            });
+                        if let Some(gain) = nutrition {
+                            let restored = (inputs.food + gain).min(20);
+                            let phase = ((inputs.tick.rem_euclid(24)) as f32 / 24.0) * std::f32::consts::TAU;
+                            let alpha = ((0.50 + 0.25 * phase.sin()) * 255.0).round() as u8;
+                            let tint = sunrise_client::hud::rgba(255, 255, 200, alpha);
+                            let (half_sp, full_sp) = if inputs.hunger {
+                                ("hud/food_half_hunger", "hud/food_full_hunger")
+                            } else {
+                                ("hud/food_half", "hud/food_full")
+                            };
+                            for n in 0..10 {
+                                let lo = n * 2 + 1;
+                                if restored < lo || inputs.food > lo {
+                                    continue;
+                                }
+                                let sx = (x_right - n * 8 - 9) as f32;
+                                let sy = slot_y(n);
+                                let sp = if restored > lo { full_sp } else { half_sp };
+                                batch.sprite_scaled(atlas, sp, sx, sy, 9.0, 9.0, tint);
+                            }
+                        }
+                    }
+                }
             });
             self.gui_layer(
                 VanillaGuiLayer::VehicleHealth,

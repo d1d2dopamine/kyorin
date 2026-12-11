@@ -478,6 +478,7 @@ impl crate::game::ClientGame<'_> {
             block_overlay,
             water,
             on_fire: effects.on_fire && !effects.fire_suppressed,
+            low_fire: self.client.settings.touch.low_fire,
             gui_overlays: &gui_overlays,
             custom: [&custom[0], &custom[1], &custom[2]],
         })

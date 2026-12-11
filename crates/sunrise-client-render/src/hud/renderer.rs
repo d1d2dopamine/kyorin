@@ -23,6 +23,8 @@ pub struct HudRenderer {
         crate::sprites::SpriteAnimation,
         (usize, usize, u32),
     )>,
+    /// Kyorin perf: last tick animated so 120 Hz frames skip redundant sprite loops on unchanged ticks.
+    pub(super) last_animated_tick: Option<(u64, usize)>,
     /// The shared atlas texture, for run-time glyph uploads.
     pub atlas_texture: Option<wgpu::Texture>,
     pub(super) pipeline: Pipeline,
@@ -423,6 +425,7 @@ impl HudRenderer {
             dynamic_missing: None,
             atlas_texture: None,
             sprite_animations: Vec::new(),
+            last_animated_tick: None,
             pipeline,
             picture_pipeline,
             invert_pipeline,

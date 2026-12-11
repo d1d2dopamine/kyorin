@@ -218,9 +218,13 @@ pub fn apply_mobile_defaults(tier: crate::system_stats::Tier, s: &mut crate::set
     s.weather_radius = if high { 5 } else { 3 };
     // Bedrock's touch default: the stick walks up a block without the jump button.
     s.auto_jump = true;
+    // Kyorin built-in mod default: dynamic handheld torch/lantern lighting on mobile.
+    s.extras.dynamic_lights = true;
     s.graphics_preset = "custom".into();
     let g = &mut s.sunrise;
     g.preset = Preset::Custom;
+    // Kyorin: Auto parallel tick keeps quiet worlds single-threaded and accelerates heavy mob ticks.
+    g.parallel_tick = ParallelTickMode::Auto;
     // Every tier at the window's own size, the world drawn straight to the screen. Below it the
     // world goes to a target of its own and a full-screen pass scales it up, which costs a phone
     // more than the pixels save: its GPU is held back by geometry (below), and on a Moto G51

@@ -626,10 +626,12 @@ impl Renderer {
         let now = std::time::Instant::now();
         let mut visible_lods = std::mem::take(&mut self.visible_lods);
         visible_lods.clear();
+        // Kyorin perf (Android): Minecraft block animations advance at 20 TPS; skip scanning
+        // 1,000+ visible sections on intermediate 60-120 FPS frames when the tick hasn't advanced.
+        let run_terrain_anim = self.animated_textures
+            && (!cfg!(target_os = "android") || self.last_terrain_anim_tick != Some(frame.ticks));
         // The animated layers this frame draws, marked as each list is made.
-        let mut animated = self
-            .animated_textures
-            .then_some(&mut self.active_animated_layers);
+        let mut animated = run_terrain_anim.then_some(&mut self.active_animated_layers);
         if let Some(active) = &mut animated {
             active.fill(0);
         }
@@ -726,7 +728,8 @@ impl Renderer {
                     .to_array();
             }
         }
-        if self.animated_textures {
+        if run_terrain_anim {
+            self.last_terrain_anim_tick = Some(frame.ticks);
             // The far tiles' layers were marked as they were listed.
             let lists = self.world_views.sections.sections();
             for v in visible.iter().chain(&shadow_visible).chain(lists) {

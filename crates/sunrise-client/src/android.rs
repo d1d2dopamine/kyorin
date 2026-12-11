@@ -20,6 +20,20 @@ static APP: OnceLock<AndroidApp> = OnceLock::new();
 static ARGS: OnceLock<Vec<String>> = OnceLock::new();
 /// Shared storage's Starling folder, when the player allowed the app to use it.
 static SHARED_FOLDER: OnceLock<PathBuf> = OnceLock::new();
+/// Pending Android `ComponentCallbacks2.onTrimMemory` level (0 = none pending).
+static PENDING_TRIM_MEMORY: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// Records the highest pending Android memory-trim level from the UI thread.
+pub fn record_trim_memory(level: i32) {
+    if level > 0 {
+        PENDING_TRIM_MEMORY.fetch_max(level, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Takes and clears the highest pending Android memory-trim level (0 if none).
+pub fn take_trim_memory() -> i32 {
+    PENDING_TRIM_MEMORY.swap(0, std::sync::atomic::Ordering::Relaxed)
+}
 
 /// `StarlingActivity.onStorage`, called on the UI thread before the game's thread starts.
 pub fn set_shared_folder(folder: PathBuf) {
@@ -1950,6 +1964,8 @@ pub fn main(app: AndroidApp, hooks: Start) {
 /// again an app whose process ends under its top activity, as after a crash: finish it, and its
 /// onDestroy ends the process.
 pub fn finish_and_exit() -> ! {
+    // Kyorin: flush any asynchronous background chunk/region writes before ending the process.
+    sunrise_sim::save::later::flush();
     crate::performance::stop();
     crate::diagnostics::finish();
     // The Launcher button: the app starts again into the launcher once this process is gone.

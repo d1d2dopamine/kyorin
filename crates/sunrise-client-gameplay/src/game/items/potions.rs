@@ -216,6 +216,35 @@ impl crate::game::ClientGame<'_> {
             .collect();
         let draws = hud_overlays::effects(batch.width as i32, false, &icons);
         hud_layout::paint(batch, &self.client.gui.atlas, &draws);
+        if self.client.settings.touch.durability_guard {
+            let atlas = &self.client.gui.atlas;
+            let rate = self.common.clock.rate().max(1.0);
+            for (x, y, duration) in hud_overlays::effect_positions(batch.width as i32, false, &icons) {
+                let label = if duration < 0 {
+                    "INF".to_owned()
+                } else {
+                    let secs = (duration as f32 / rate).ceil().max(0.0) as u32;
+                    format!("{}:{:02}", secs / 60, secs % 60)
+                };
+                let tw = sunrise_client::hud::HudBatch::text_width(atlas, &label);
+                let tx = (x as f32 + (24.0 - tw) * 0.5).floor();
+                let ty = y as f32 + 16.0;
+                batch.fill(
+                    atlas,
+                    tx - 1.0,
+                    ty - 1.0,
+                    tw + 2.0,
+                    9.0,
+                    sunrise_client::hud::rgba(0, 0, 0, 150),
+                );
+                let color = if duration >= 0 && duration <= 200 {
+                    sunrise_client::hud::rgba(255, 110, 110, 255)
+                } else {
+                    sunrise_client::hud::rgba(255, 255, 255, 255)
+                };
+                batch.text(atlas, &label, tx, ty, color, true);
+            }
+        }
     }
     /// `EffectsInInventory`: panels to the right of survival/creative inventory.
     /// The caller draws the returned tooltip after every other tooltip.

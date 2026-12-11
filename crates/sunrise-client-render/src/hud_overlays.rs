@@ -200,6 +200,29 @@ pub fn effects(w: i32, demo: bool, effects: &[EffectIcon]) -> Vec<GuiDraw> {
     out
 }
 
+/// Kyorin HUD helper: top-left `(x, y)` and remaining duration (ticks, `-1` = infinite) of each
+/// visible status effect icon in the same order [`effects`] draws them.
+pub fn effect_positions(w: i32, demo: bool, effects: &[EffectIcon]) -> Vec<(i32, i32, i32)> {
+    let mut sorted: Vec<&EffectIcon> = effects.iter().collect();
+    java_sort(&mut sorted, |a, b| compare_effects(b, a));
+    let (mut beneficial, mut harmful) = (0, 0);
+    let mut out = Vec::new();
+    for e in sorted.into_iter().filter(|e| e.show_icon) {
+        let mut x = w;
+        let mut y = 1 + if demo { 15 } else { 0 };
+        if e.beneficial {
+            beneficial += 1;
+            x -= 25 * beneficial;
+        } else {
+            harmful += 1;
+            x -= 25 * harmful;
+            y += 26;
+        }
+        out.push((x, y, e.duration));
+    }
+    out
+}
+
 /// The saving indicator: `Hud.tickAutosaveIndicator` fades a value towards 1
 /// while the server is saving and `extractSavingIndicator` draws the text.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

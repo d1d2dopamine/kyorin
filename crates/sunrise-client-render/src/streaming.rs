@@ -153,6 +153,13 @@ impl MeshPool {
         self.meshes.push(mesh);
         None
     }
+    /// Kyorin: drops all idle recycled mesh buffers under memory pressure and returns freed bytes.
+    fn clear_idle(&mut self) -> usize {
+        let freed = self.bytes;
+        self.meshes.clear();
+        self.bytes = 0;
+        freed
+    }
 }
 
 /// Opaque per-worker meshing cache and scratch retained between jobs on each pool worker.
@@ -446,6 +453,14 @@ impl MeshStreamer {
     }
     pub fn chunks_mut(&mut self) -> &mut ChunkStreamer<MeshJobs> {
         &mut self.chunks
+    }
+    /// Kyorin: drops all idle recycled mesh buffers under Android memory pressure or suspend.
+    pub fn trim_pool(&self) -> usize {
+        self.mesh_shared
+            .meshes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear_idle()
     }
     pub(super) fn submit_mesh_job(&mut self, at: Option<(i32, i32)>, bias: i64, job: MeshJob) {
         self.chunks.submit_auxiliary(at, bias, job);

@@ -49,6 +49,12 @@ pub(super) struct MobileControls {
     pub(in crate::game) zoom_blend: f32,
     /// Kyorin Bedrock-style hotbar swipe & long-press to drop stack.
     pub(in crate::game) hotbar_hold: Option<HotbarHold>,
+    /// Kyorin Durability Guard: `(item_label, remaining_uses, shown_at)`.
+    pub(in crate::game) durability_warn: Option<(String, u32, Instant)>,
+    /// Last warned `(slot_key, remaining_uses)` to avoid repeating haptics every frame.
+    last_durability_warn: Option<(usize, u32)>,
+    /// Kyorin Auto-Refill: tracks active hotbar `(slot, item_id, count)` to refill on depletion.
+    refill_track: Option<(usize, String, u32)>,
 }
 
 /// Whether the touch controls draw: their menu state `drawn` is this frame's `now` (not one
@@ -136,7 +142,7 @@ impl crate::game::ClientGame<'_> {
     }
     /// How far the block being mined is, for the touch controls' ring: the server's word on a
     /// server, the player's own mining in single player.
-    fn touch_mining_progress(&self) -> f32 {
+    pub(in crate::game) fn touch_mining_progress(&self) -> f32 {
         self.client
             .remote
             .as_ref()
@@ -585,7 +591,117 @@ impl crate::game::ClientGame<'_> {
                 self.client.mobile.late_custom_releases.push(token);
             }
         }
+        self.kyorin_update_mods();
         self.touch_gyro();
+    }
+    /// Kyorin built-in per-frame survival mods: Durability Guard (<10% tool/armor alert)
+    /// and Auto-Refill (pulls a matching stack from backpack 9..36 when a hotbar stack empties).
+    fn kyorin_update_mods(&mut self) {
+        let playing =
+            self.client.title.0.is_none() && self.client.screen == Screen::Playing && !self.pause;
+        if !playing || self.common.spectator() {
+            self.client.mobile.refill_track = None;
+            return;
+        }
+        // 1) Durability Guard: warn once when held tool or worn armor drops to <= 10% uses.
+        if self.client.settings.touch.durability_guard {
+            let items = self.common.res.items();
+            let mut alert: Option<(usize, String, u32)> = None;
+            if let Some(stack) = self.common.held() {
+                let info = items.get(&stack.item);
+                let max = stack.max_damage(info);
+                let dmg = stack.effective_damage(info);
+                if max >= 20 && dmg > 0 && dmg < max {
+                    let rem = (max - dmg) as u32;
+                    if rem * 10 <= max as u32 {
+                        let name = stack
+                            .item
+                            .strip_prefix("minecraft:")
+                            .unwrap_or(&stack.item)
+                            .replace('_', " ");
+                        alert = Some((self.common.selected, name, rem));
+                    }
+                }
+            }
+            if alert.is_none() {
+                for (idx, piece) in self.common.armor.iter().enumerate() {
+                    let Some(stack) = piece.as_ref() else {
+                        continue;
+                    };
+                    let info = items.get(&stack.item);
+                    let max = stack.max_damage(info);
+                    let dmg = stack.effective_damage(info);
+                    if max >= 20 && dmg > 0 && dmg < max {
+                        let rem = (max - dmg) as u32;
+                        if rem * 10 <= max as u32 {
+                            let name = stack
+                                .item
+                                .strip_prefix("minecraft:")
+                                .unwrap_or(&stack.item)
+                                .replace('_', " ");
+                            alert = Some((100 + idx, name, rem));
+                            break;
+                        }
+                    }
+                }
+            }
+            if let Some((key, label, rem)) = alert {
+                let prev = self.client.mobile.last_durability_warn;
+                if prev != Some((key, rem)) && prev.is_none_or(|(pk, pr)| pk != key || rem < pr) {
+                    self.client.mobile.last_durability_warn = Some((key, rem));
+                    self.client.mobile.durability_warn = Some((label, rem, Instant::now()));
+                    if self.client.settings.touch.combat_haptics {
+                        self.touch_vibrate(18);
+                    }
+                }
+            } else {
+                self.client.mobile.last_durability_warn = None;
+            }
+        }
+        // 2) Auto-Refill: when the active hotbar stack empties in Survival, swap a matching
+        //    stack from backpack (9..36) into the active slot using a single vanilla Swap click.
+        if self.client.settings.touch.auto_refill
+            && !self.own_player_is_creative()
+            && self.client.remote.is_some()
+            && self.common.carried.is_none()
+        {
+            let sel = self.common.selected;
+            if self.common.stack_in(sel).is_none()
+                && let Some((prev_sel, prev_item, prev_count)) =
+                    self.client.mobile.refill_track.take()
+                && prev_sel == sel
+                && prev_count > 0
+            {
+                if let Some(src) = (9..36).find(|&slot| {
+                    self.common
+                        .inventory
+                        .get(slot)
+                        .and_then(|s| s.as_ref())
+                        .is_some_and(|s| s.item.as_ref() == prev_item.as_str())
+                }) {
+                    if self.remote_menu_ops(&[(
+                        Some(src),
+                        sel as i32,
+                        sunrise_level::inventory::Input::Swap,
+                    )]) {
+                        self.touch_vibrate(8);
+                    }
+                }
+            }
+            if let Some(cur) = self.common.stack_in(sel) {
+                let unchanged = self.client.mobile.refill_track.as_ref().is_some_and(
+                    |(s, id, c)| *s == sel && *c == cur.count && id.as_str() == cur.item.as_ref(),
+                );
+                if !unchanged {
+                    self.client.mobile.refill_track =
+                        Some((sel, cur.item.as_ref().to_owned(), cur.count));
+                }
+            } else {
+                self.client.mobile.refill_track = None;
+            }
+        } else {
+            self.client.mobile.refill_track = None;
+        }
     }
     pub(in crate::game) fn mobile_draw(&self, b: &mut HudBatch) {
         use sunrise_client::android_control_ui as ui;

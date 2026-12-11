@@ -131,6 +131,101 @@ impl crate::game::ClientGame<'_> {
                 batch.fill(atlas, sx + 2.0, sy + 1.0, bar_w, 2.0, rgba(85, 255, 85, 255));
             }
         }
+        // Kyorin built-in mod: Mini-Block Info (mini-WAILA) pill centered at the top of the HUD.
+        if touch.block_info_hud && !self.common.spectator() {
+            use sunrise_gameplay_common::game::pick_ray::PickRayGameExt1 as _;
+            if let Some(hit) = self.pick() {
+                let pos = hit.pos;
+                let state = self.common.world.block(pos[0], pos[1], pos[2]);
+                let facts = self.common.res.facts().get(state);
+                if state.0 != 0
+                    && !matches!(
+                        &*facts.name,
+                        "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air"
+                    )
+                {
+                    let name = self
+                        .common
+                        .block_name_plain((pos[0], pos[1], pos[2]))
+                        .unwrap_or_else(|| {
+                            facts
+                                .name
+                                .strip_prefix("minecraft:")
+                                .unwrap_or(&facts.name)
+                                .replace('_', " ")
+                        });
+                    let tool = self.common.stack_in(self.common.selected);
+                    let can_harvest = !facts.requires_tool
+                        || self.common.res.items().correct_for_drops(tool, &facts.name);
+                    let mark = if can_harvest { "[OK] " } else { "[!] " };
+                    let mark_col = if can_harvest {
+                        rgba(85, 255, 85, 255)
+                    } else {
+                        rgba(255, 95, 95, 255)
+                    };
+                    let breaking = self.touch_mining_progress().clamp(0.0, 1.0);
+                    let pct = if breaking > 0.01 {
+                        format!(" {}%", (breaking * 100.0).round() as u32)
+                    } else {
+                        String::new()
+                    };
+                    let w_mark = HudBatch::text_width(atlas, mark);
+                    let w_name = HudBatch::text_width(atlas, &name);
+                    let w_pct = HudBatch::text_width(atlas, &pct);
+                    let pad_x = 5.0_f32;
+                    let pill_w = (w_mark + w_name + w_pct + pad_x * 2.0).ceil();
+                    let pill_h = if breaking > 0.01 { 16.0 } else { 13.0 };
+                    let has_boss = !self
+                        .client
+                        .boss_overlay
+                        .bars(sunrise_client::boss_overlay::now_millis())
+                        .is_empty();
+                    let px = ((batch.width - pill_w) * 0.5).floor();
+                    let py = if has_boss { 28.0 } else { 4.0 };
+                    batch.fill(atlas, px, py, pill_w, pill_h, rgba(0, 0, 0, 130));
+                    batch.fill(atlas, px, py, pill_w, 1.0, rgba(255, 255, 255, 40));
+                    let tx = px + pad_x;
+                    let ty = py + 3.0;
+                    batch.text(atlas, mark, tx, ty, mark_col, true);
+                    batch.text(atlas, &name, tx + w_mark, ty, rgba(255, 255, 255, 255), true);
+                    if !pct.is_empty() {
+                        batch.text(
+                            atlas,
+                            &pct,
+                            tx + w_mark + w_name,
+                            ty,
+                            rgba(170, 255, 170, 255),
+                            true,
+                        );
+                        let bw = (pill_w - 6.0).max(4.0);
+                        batch.fill(atlas, px + 3.0, py + 13.0, bw, 2.0, rgba(40, 40, 40, 220));
+                        batch.fill(
+                            atlas,
+                            px + 3.0,
+                            py + 13.0,
+                            (bw * breaking).max(1.0),
+                            2.0,
+                            rgba(85, 255, 85, 255),
+                        );
+                    }
+                }
+            }
+        }
+        // Kyorin built-in mod: Durability Guard warning pill centered above hotbar.
+        if touch.durability_guard
+            && let Some((ref label, rem, at)) = self.client.mobile.durability_warn
+            && at.elapsed() < Duration::from_millis(3200)
+        {
+            let msg = format!("Low Durability: {label} ({rem})");
+            let tw = HudBatch::text_width(atlas, &msg);
+            let pill_w = (tw + 10.0).ceil();
+            let px = ((batch.width - pill_w) * 0.5).floor();
+            let py = (batch.height - 54.0).floor();
+            batch.fill(atlas, px, py, pill_w, 13.0, rgba(32, 10, 10, 175));
+            batch.fill(atlas, px, py, pill_w, 1.0, rgba(255, 100, 80, 220));
+            batch.fill(atlas, px, py + 12.0, pill_w, 1.0, rgba(255, 100, 80, 220));
+            batch.text(atlas, &msg, px + 5.0, py + 3.0, rgba(255, 170, 85, 255), true);
+        }
     }
     /// The height the status effect icons take at the top right
     /// (`Hud.extractEffects`: beneficial at y 1, harmful at y 26).

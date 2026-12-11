@@ -68,6 +68,12 @@ impl super::HudRenderer {
         tick: u64,
         animator: &crate::gfx::animate::SpriteAnimator,
     ) {
+        let page_count = self.atlas_pages.iter().flatten().count();
+        let key = (tick, self.sprite_animations.len() + page_count * 1024);
+        if self.last_animated_tick == Some(key) {
+            return;
+        }
+        self.last_animated_tick = Some(key);
         let inputs = animator.mode_inputs();
         let inputs = Some(&inputs);
         for (texture, animations) in self

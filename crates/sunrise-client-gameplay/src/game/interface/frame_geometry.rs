@@ -415,8 +415,19 @@ impl crate::game::ClientGame<'_> {
                 }
                 _ => ItemPose::Swing,
             };
-            let m = to_world
+            let mut m = to_world
                 * sunrise_client::first_person::item_pose(left, inverse_height, attack, pose);
+            // Kyorin built-in mod: lower idle offhand shield/totem/items for a cleaner mobile view.
+            if self.client.settings.touch.compact_offhand && hand == Hand::Off {
+                let y_drop = match pose {
+                    ItemPose::Using => -0.08,
+                    ItemPose::Eat { .. } | ItemPose::Bow { .. } | ItemPose::Crossbow { .. } => 0.0,
+                    _ => -0.14,
+                };
+                if y_drop != 0.0 {
+                    m = m * glam::Mat4::from_translation(glam::Vec3::new(0.0, y_drop, -0.04));
+                }
+            }
             // Seeded by the player id plus the context ordinal.
             let (context, seed) = if left {
                 (

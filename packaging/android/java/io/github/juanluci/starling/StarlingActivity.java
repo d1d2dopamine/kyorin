@@ -149,6 +149,9 @@ public class StarlingActivity extends NativeActivity {
     /** Android took back the pointer the game had captured (android_lib.rs). */
     private static native void onPointerCaptureLost();
 
+    /** Android memory pressure callback (ComponentCallbacks2.onTrimMemory -> android_lib.rs). */
+    private static native void onTrimMemoryNative(int level);
+
     /** The launcher's picker answered: its request, its result code and the document (android_lib.rs). */
     private native void nativeDocumentResult(int request, int result, String uri);
 
@@ -487,6 +490,26 @@ public class StarlingActivity extends NativeActivity {
         } else if (requestCode == PICK_DOCUMENT) {
             nativeDocumentResult(requestCode, resultCode,
                     data == null || data.getData() == null ? null : data.getData().toString());
+        }
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        try {
+            onTrimMemoryNative(level);
+        } catch (UnsatisfiedLinkError ignored) {
+            // Library not loaded yet.
+        }
+    }
+
+    @Override
+    public void onLowMemory() {
+        super.onLowMemory();
+        try {
+            onTrimMemoryNative(TRIM_MEMORY_COMPLETE);
+        } catch (UnsatisfiedLinkError ignored) {
+            // Library not loaded yet.
         }
     }
 

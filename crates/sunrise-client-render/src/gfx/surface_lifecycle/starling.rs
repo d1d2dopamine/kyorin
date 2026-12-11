@@ -26,6 +26,28 @@ impl Renderer {
         self.detached = true;
     }
 
+    /// Kyorin (Android): releases empty GPU arena pages and drained staging buffers under
+    /// `onTrimMemory` or background suspend so Android is far less likely to kill the game.
+    pub fn trim_memory(&mut self) {
+        self.queue.wait();
+        self.graveyard.add(self.arena.trim());
+        if let Some(arena) = &mut self.translucent_arena {
+            self.graveyard.add(arena.trim());
+        }
+        self.graveyard.add(self.sorted_indices.trim());
+        if let Some(flat) = &mut self.flat {
+            let translucent = self.translucent_arena.as_ref();
+            flat.trim(|key| match key.checked_sub(crate::gfx::flat::TRANSLUCENT_KEYS) {
+                Some(page) => translucent.is_some_and(|a| a.has_page(page)),
+                None => self.arena.has_page(key),
+            });
+        }
+        for _ in 0..3 {
+            crate::gfx::arena::free_later(self.graveyard.advance());
+        }
+        let _ = self.device.poll(wgpu::PollType::Poll);
+    }
+
     /// The loading screen's surface (`BootRenderer::give_surface`) for a renderer made on its
     /// device while it drew. It goes where `resume` takes its surface from, so the window keeps the
     /// one surface it has: a second one on the same window fails on Android (the window is in use)

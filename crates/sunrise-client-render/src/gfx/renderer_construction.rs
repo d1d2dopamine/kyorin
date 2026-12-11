@@ -2693,6 +2693,7 @@ impl Renderer {
             animations,
             material_animations,
             active_animated_layers: vec![0; active_layer_words],
+            last_terrain_anim_tick: None,
             uploads,
             section_uploads,
             section_copies: None,

@@ -47,6 +47,7 @@ const PANEL_GAP: f32 = 6.0;
 enum PanelAction {
     ToggleQuickMove,
     DepositMatching,
+    Sort,
     CraftMax,
     Dec,
     Half,
@@ -1177,7 +1178,9 @@ impl crate::game::ClientGame<'_> {
             return None;
         };
         let has_pick = self.client.touch.slots.picked.is_some();
-        let extra_idle = usize::from(self.has_storage_container()) + usize::from(self.has_craft_result());
+        let extra_idle = usize::from(self.has_storage_container())
+            + usize::from(self.sortable_slots().is_some())
+            + usize::from(self.has_craft_result());
         let h = if has_pick {
             114.0
         } else {
@@ -1208,6 +1211,23 @@ impl crate::game::ClientGame<'_> {
             && self.slot_view(200).is_some()
     }
 
+    /// Slots eligible for 1-tap vanilla Sort: open storage container, or player backpack (9..36).
+    /// Hotbar (0..9) is always left untouched.
+    fn sortable_slots(&self) -> Option<Vec<usize>> {
+        if self.has_storage_container() {
+            let n = self.common.open_container_size();
+            return Some((300..300 + n).collect());
+        }
+        if self.client.screen == Screen::Inventory
+            && self.container.is_none()
+            && self.station.is_none()
+            && !self.mount_active()
+        {
+            return Some((9..36).collect());
+        }
+        None
+    }
+
     fn slot_panel_buttons(&self, rect: [f32; 4]) -> Vec<(PanelAction, [f32; 4])> {
         let [x, y, _, _] = rect;
         let ix = x + 4.0;
@@ -1216,6 +1236,10 @@ impl crate::game::ClientGame<'_> {
             let mut next_y = y + 29.0;
             if self.has_storage_container() {
                 out.push((PanelAction::DepositMatching, [ix, next_y, 70.0, 20.0]));
+                next_y += 24.0;
+            }
+            if self.sortable_slots().is_some() {
+                out.push((PanelAction::Sort, [ix, next_y, 70.0, 20.0]));
                 next_y += 24.0;
             }
             if self.has_craft_result() {
@@ -1314,6 +1338,135 @@ impl crate::game::ClientGame<'_> {
                     }
                 }
                 if moved {
+                    self.touch_vibrate(14);
+                }
+            }
+            PanelAction::Sort => {
+                if self.common.carried.is_some() {
+                    return;
+                }
+                let Some(slots) = self.sortable_slots() else {
+                    return;
+                };
+                let mut ops = 0usize;
+                let mut changed = false;
+                // Pass 1: merge partial stacks of identical items into earlier slots.
+                for i in 0..slots.len() {
+                    if ops >= 36 {
+                        break;
+                    }
+                    let Some(target) = self.slot_view(slots[i]) else {
+                        continue;
+                    };
+                    let max_stack = self
+                        .common
+                        .res
+                        .items()
+                        .get(&target.item)
+                        .map_or(64, |info| info.max_stack)
+                        .max(1);
+                    if target.count >= max_stack {
+                        continue;
+                    }
+                    for j in (i + 1)..slots.len() {
+                        if ops >= 36 {
+                            break;
+                        }
+                        let Some(cur_target) = self.slot_view(slots[i]) else {
+                            break;
+                        };
+                        if cur_target.count >= max_stack {
+                            break;
+                        }
+                        let Some(src) = self.slot_view(slots[j]) else {
+                            continue;
+                        };
+                        if src.item == cur_target.item && src.extra == cur_target.extra {
+                            self.touch_slot_click(
+                                event_loop,
+                                id,
+                                device,
+                                slots[j],
+                                MouseButton::Left,
+                                false,
+                            );
+                            self.touch_slot_click(
+                                event_loop,
+                                id,
+                                device,
+                                slots[i],
+                                MouseButton::Left,
+                                false,
+                            );
+                            if self.common.carried.is_some() {
+                                self.touch_slot_click(
+                                    event_loop,
+                                    id,
+                                    device,
+                                    slots[j],
+                                    MouseButton::Left,
+                                    false,
+                                );
+                            }
+                            ops += 1;
+                            changed = true;
+                        }
+                    }
+                }
+                // Pass 2: deterministic selection sort by (item id, count descending).
+                for i in 0..slots.len() {
+                    if ops >= 64 {
+                        break;
+                    }
+                    let mut best: Option<(usize, String, u32)> = None;
+                    for j in i..slots.len() {
+                        let Some(st) = self.slot_view(slots[j]) else {
+                            continue;
+                        };
+                        let name = st.item.as_ref();
+                        let better = match &best {
+                            None => true,
+                            Some((_, bn, bc)) => name < bn.as_str() || (name == bn.as_str() && st.count > *bc),
+                        };
+                        if better {
+                            best = Some((j, name.to_owned(), st.count));
+                        }
+                    }
+                    let Some((j, _, _)) = best else {
+                        break;
+                    };
+                    if j != i {
+                        self.touch_slot_click(
+                            event_loop,
+                            id,
+                            device,
+                            slots[j],
+                            MouseButton::Left,
+                            false,
+                        );
+                        self.touch_slot_click(
+                            event_loop,
+                            id,
+                            device,
+                            slots[i],
+                            MouseButton::Left,
+                            false,
+                        );
+                        if self.common.carried.is_some() {
+                            self.touch_slot_click(
+                                event_loop,
+                                id,
+                                device,
+                                slots[j],
+                                MouseButton::Left,
+                                false,
+                            );
+                        }
+                        ops += 1;
+                        changed = true;
+                    }
+                }
+                if changed {
                     self.touch_vibrate(14);
                 }
             }
@@ -1417,6 +1570,14 @@ impl crate::game::ClientGame<'_> {
                         "Store Match",
                         true,
                         lit == Some(PanelAction::DepositMatching),
+                    ),
+                    PanelAction::Sort => draw_vanilla_btn(
+                        batch,
+                        &self.client.gui.atlas,
+                        r,
+                        "Sort",
+                        true,
+                        lit == Some(PanelAction::Sort),
                     ),
                     PanelAction::CraftMax => draw_vanilla_btn(
                         batch,

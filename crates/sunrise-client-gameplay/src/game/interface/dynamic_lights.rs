@@ -71,12 +71,21 @@ impl ClientGame<'_> {
                         item,
                     )
                 });
+            let center = self.common.player.as_ref().map(|p| p.position);
+            // Kyorin perf: skip distant mobs/items before luminance map lookups (dynamic light max radius <= 15).
+            const MAX_LIGHT_DIST_SQ: f64 = 48.0 * 48.0;
             let mobs = self
                 .common
                 .entities
                 .mobs
                 .iter()
                 .filter(|m| !m.removed)
+                .filter(move |m| {
+                    center.is_none_or(|c| {
+                        let d = m.core.position - c;
+                        d.length_squared() <= MAX_LIGHT_DIST_SQ
+                    })
+                })
                 .filter_map(move |m| {
                     let (level, item) = brighter(
                         lum,
@@ -100,6 +109,12 @@ impl ClientGame<'_> {
                 .entities
                 .dropped
                 .iter()
+                .filter(move |dropped| {
+                    center.is_none_or(|c| {
+                        let d = dropped.core.position - c;
+                        d.length_squared() <= MAX_LIGHT_DIST_SQ
+                    })
+                })
                 .filter_map(move |dropped| {
                     let (level, item) = brighter(
                         lum,

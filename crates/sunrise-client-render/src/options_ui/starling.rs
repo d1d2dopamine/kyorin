@@ -635,14 +635,25 @@ impl OptionsUi {
         })
     }
 
-    /// Whether `cursor` is on a slider of the settings shell's pages, which a finger takes only
-    /// moving clearly sideways (touch.rs, `prefer_slider`).
+    /// Whether `cursor` is on a slider of the settings shell's or options list's pages, which a
+    /// finger takes only moving clearly sideways (touch.rs, `prefer_slider`).
     pub fn list_slider_at(&mut self, s: &Settings, size: (f32, f32), cursor: (f32, f32)) -> bool {
         if self.resource_error.is_some() || self.painting() {
             return false;
         }
-        self.shell_mut()
-            .is_some_and(|shell| shell.slider_at(s, size, cursor))
+        if let Some(shell) = self.shell_mut() {
+            return shell.slider_at(s, size, cursor);
+        }
+        if matches!(self.page(), Page::Packs | Page::HdrCalibration) {
+            return false;
+        }
+        let pad = if cfg!(target_os = "android") { 3.0 } else { 0.0 };
+        let (widgets, top, bottom, _) = self.layout(s, size.0, size.1);
+        widgets.iter().any(|wd| {
+            matches!(wd.kind, WKind::Slider { .. })
+                && ui::hovered(cursor, wd.x, wd.y - pad, wd.w, wd.h + pad * 2.0)
+                && !(wd.list && (cursor.1 < top || cursor.1 >= bottom))
+        })
     }
 
     /// A lifted finger no longer hovers a button. Text editing retains its focus.

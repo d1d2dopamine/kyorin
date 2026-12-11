@@ -274,6 +274,14 @@ impl Opt {
             Opt::TouchUtilityDrawer => "Utility Drawer (...)",
             Opt::TouchTapToggleSneak => "Tap-to-Toggle Sneak",
             Opt::TouchAutoDpiScale => "Auto DPI Button Size",
+            Opt::KyorinDynamicLights => "Dynamic Lights (Torch)",
+            Opt::KyorinLowFire => "Low Fire Overlay",
+            Opt::KyorinCompactOffhand => "Compact Offhand / Shield",
+            Opt::KyorinAppleSkin => "Food & Saturation HUD",
+            Opt::KyorinBlockInfo => "Mini Block Info (WAILA)",
+            Opt::KyorinDurabilityGuard => "Durability Guard & Timers",
+            Opt::KyorinAutoRefill => "Auto-Refill Hotbar",
+            Opt::KyorinGyroAimOnly => "Gyro Aim-Only (Bow/Zoom)",
             Opt::TouchLayoutPreset => "Layout Preset",
             Opt::TouchMouseSensitivity => "Virtual mouse sensitivity",
             Opt::TouchAnalog => "360-degree movement",
@@ -688,6 +696,22 @@ impl Opt {
             }
             Opt::TouchAutoDpiScale => {
                 Some(if s.touch.auto_dpi_scale { "ON" } else { "OFF" }.into())
+            }
+            Opt::KyorinDynamicLights => {
+                Some(if s.extras.dynamic_lights { "ON" } else { "OFF" }.into())
+            }
+            Opt::KyorinLowFire => Some(if s.touch.low_fire { "ON" } else { "OFF" }.into()),
+            Opt::KyorinCompactOffhand => {
+                Some(if s.touch.compact_offhand { "ON" } else { "OFF" }.into())
+            }
+            Opt::KyorinAppleSkin => Some(if s.touch.appleskin_hud { "ON" } else { "OFF" }.into()),
+            Opt::KyorinBlockInfo => Some(if s.touch.block_info_hud { "ON" } else { "OFF" }.into()),
+            Opt::KyorinDurabilityGuard => {
+                Some(if s.touch.durability_guard { "ON" } else { "OFF" }.into())
+            }
+            Opt::KyorinAutoRefill => Some(if s.touch.auto_refill { "ON" } else { "OFF" }.into()),
+            Opt::KyorinGyroAimOnly => {
+                Some(if s.touch.gyro_aim_only { "ON" } else { "OFF" }.into())
             }
             Opt::TouchLayoutPreset => Some(s.touch.kyorin_preset.label().into()),
             Opt::TouchControlHub => Some(
@@ -1273,6 +1297,14 @@ impl Opt {
             Opt::TouchUtilityDrawer => s.touch.utility_drawer ^= true,
             Opt::TouchTapToggleSneak => s.touch.tap_toggle_sneak ^= true,
             Opt::TouchAutoDpiScale => s.touch.auto_dpi_scale ^= true,
+            Opt::KyorinDynamicLights => s.extras.dynamic_lights ^= true,
+            Opt::KyorinLowFire => s.touch.low_fire ^= true,
+            Opt::KyorinCompactOffhand => s.touch.compact_offhand ^= true,
+            Opt::KyorinAppleSkin => s.touch.appleskin_hud ^= true,
+            Opt::KyorinBlockInfo => s.touch.block_info_hud ^= true,
+            Opt::KyorinDurabilityGuard => s.touch.durability_guard ^= true,
+            Opt::KyorinAutoRefill => s.touch.auto_refill ^= true,
+            Opt::KyorinGyroAimOnly => s.touch.gyro_aim_only ^= true,
             Opt::TouchLayoutPreset => {
                 let next = s.touch.kyorin_preset.cycle(back);
                 s.touch.apply_kyorin_preset(next);
@@ -1723,6 +1755,7 @@ pub enum Page {
     Sound,
     Controls,
     Touch,
+    KyorinMods,
     KeyBinds,
     Mouse,
     Chat,
@@ -3071,6 +3104,7 @@ impl OptionsUi {
             Page::Online => "options.online.title",
             Page::Controls => "controls.title",
             Page::Touch => "Touch Controls",
+            Page::KyorinMods => "Kyorin Mods",
             Page::KeyBinds => "controls.keybinds.title",
             Page::Mouse => "options.mouse_settings.title",
             Page::Chat => "options.chat.title",
@@ -3630,11 +3664,17 @@ impl OptionsUi {
                         button(
                             0.,
                             0.,
-                            310.,
+                            150.,
                             Text::literal("Touch Controls..."),
                             Act::Push(Page::Touch),
                         ),
-                        None,
+                        Some(button(
+                            0.,
+                            0.,
+                            150.,
+                            Text::literal("Kyorin Mods..."),
+                            Act::Push(Page::KyorinMods),
+                        )),
                     ));
                     // Starling: the touch stick on a server, and the phone's controller's rumble
                     // when the game's own pad plays it: with Sunrise's controllers mod on, the
@@ -3691,7 +3731,17 @@ impl OptionsUi {
                 self.filter_option_rows(rows)
             }
             Page::Touch => {
-                let mut rows = vec![Row::Header("Kyorin Mobile Presets & Gameplay")];
+                let mut rows = vec![Row::Header("Kyorin Mobile Presets & Mods")];
+                rows.push(Row::Buttons(
+                    button(
+                        0.,
+                        0.,
+                        310.,
+                        Text::literal("Kyorin Built-in Mods..."),
+                        Act::Push(Page::KyorinMods),
+                    ),
+                    None,
+                ));
                 rows.push(Row::Big(Opt::TouchLayoutPreset));
                 rows.extend(pairs(&[
                     Opt::TouchBridgeMode,
@@ -3704,6 +3754,7 @@ impl OptionsUi {
                     Opt::TouchUtilityDrawer,
                     Opt::TouchTapToggleSneak,
                     Opt::TouchAutoDpiScale,
+                    Opt::KyorinGyroAimOnly,
                 ]));
                 rows.push(Row::Header("Movement & Look Sensitivity"));
                 rows.push(Row::Big(Opt::TouchMode));
@@ -3758,6 +3809,35 @@ impl OptionsUi {
                     None,
                 ));
                 self.filter_option_rows(rows)
+            }
+            Page::KyorinMods => {
+                let mut rows = vec![Row::Header("Visual & Lighting Mods")];
+                rows.extend(pairs(&[
+                    Opt::KyorinDynamicLights,
+                    Opt::KyorinLowFire,
+                    Opt::KyorinCompactOffhand,
+                    Opt::TouchZoomButton,
+                ]));
+                rows.push(Row::Header("HUD & Survival Helpers"));
+                rows.extend(pairs(&[
+                    Opt::KyorinAppleSkin,
+                    Opt::KyorinBlockInfo,
+                    Opt::KyorinDurabilityGuard,
+                    Opt::TouchCompactHud,
+                    Opt::TouchArmorHud,
+                ]));
+                rows.push(Row::Header("Fair Gameplay & Mobile Ergonomics"));
+                rows.extend(pairs(&[
+                    Opt::TouchBridgeMode,
+                    Opt::TouchTimedAttack,
+                    Opt::KyorinAutoRefill,
+                    Opt::TouchAutoSprintLock,
+                    Opt::TouchCombatHaptics,
+                    Opt::TouchTapToggleSneak,
+                    Opt::TouchOffhand,
+                    Opt::KyorinGyroAimOnly,
+                ]));
+                rows
             }
             Page::Mouse => pairs(MOUSE_OPTIONS),
             Page::Chat => pairs(&[
@@ -4523,7 +4603,12 @@ impl OptionsUi {
                 }
                 _ => 0,
             };
-            if !ui::hovered((x, y), wd.x, wd.y, wd.w, wd.h) {
+            let hit = if cfg!(target_os = "android") && matches!(wd.kind, WKind::Slider { .. }) {
+                ui::hovered((x, y), wd.x, wd.y - 3.0, wd.w, wd.h + 6.0)
+            } else {
+                ui::hovered((x, y), wd.x, wd.y, wd.w, wd.h)
+            };
+            if !hit {
                 continue;
             }
             if wd.list && (y < top || y >= bottom) {

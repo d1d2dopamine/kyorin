@@ -709,7 +709,7 @@ impl crate::game::ClientGame<'_> {
     /// items"): while the touch screen plays and the layout leaves vibration on. Only the client's
     /// game buzzes: the integrated server's breaks the same block (`player_break_block`) with
     /// controls it never loaded, so their default left the phone buzzing with vibration off.
-    pub(super) fn touch_vibrate(&self, millis: u32) {
+    pub(in crate::game) fn touch_vibrate(&self, millis: u32) {
         if !self.options.execution_role.is_client() {
             return;
         }
@@ -727,14 +727,38 @@ impl crate::game::ClientGame<'_> {
     }
 
     /// Once a frame: aiming by turning the phone, while the layout asks for it and the touch
+    /// Whether the player is currently drawing/aiming a ranged item (bow, crossbow, trident, spyglass).
+    #[cfg(target_os = "android")]
+    fn kyorin_aiming_ranged(&self) -> bool {
+        let Some((slot, _)) = self.common.using else {
+            return false;
+        };
+        self.common
+            .stack_in(slot)
+            .is_some_and(|s| {
+                matches!(
+                    s.item.as_ref(),
+                    "minecraft:bow"
+                        | "minecraft:crossbow"
+                        | "minecraft:trident"
+                        | "minecraft:spyglass"
+                )
+            })
+    }
+
     /// controls play (the sensor is listened to only then). Its turn goes on the view as the
     /// mouse's would (`Entity.turn`).
     pub(in crate::game) fn touch_gyro(&mut self) {
         #[cfg(target_os = "android")]
+        let aim_gate = !self.client.mobile.controls.settings.gyro_aim_only
+            || self.client.mobile.controls.zoom_held
+            || self.kyorin_aiming_ranged();
+        #[cfg(target_os = "android")]
         let wanted = self.client.touch.live
             && self.client.mobile.controls.editor.is_none()
             && self.has_touch()
-            && self.client.mobile.controls.settings.gyroscope;
+            && self.client.mobile.controls.settings.gyroscope
+            && aim_gate;
         #[cfg(not(target_os = "android"))]
         let wanted = self.client.touch.live
             && self.client.touch.editor.is_none()
@@ -757,8 +781,13 @@ impl crate::game::ClientGame<'_> {
             let Some([x, y, rotation]) = crate::android::take_gyro() else {
                 return;
             };
+            let zoom_damp = if self.client.mobile.controls.zoom_held {
+                0.45
+            } else {
+                1.0
+            };
             let [yaw, pitch] = touch::gyro_turn([x, y], rotation as i32)
-                .map(|v| v * self.client.mobile.controls.settings.gyro_sensitivity);
+                .map(|v| v * self.client.mobile.controls.settings.gyro_sensitivity * zoom_damp);
             if yaw == 0.0 && pitch == 0.0 {
                 return;
             }
@@ -825,17 +854,38 @@ impl crate::game::ClientGame<'_> {
             self.client.touch.tap_from = Some(p);
             self.client.touch.tap_screen = Some(self.screen_mark());
         }
-        // The chat bar: a tap is its key, and the finger stays the bar's until it lifts.
+        // The chat bar: a tap is its key or Kyorin quick-chat chip, and the finger stays the bar's until it lifts.
         if t.phase == TouchPhase::Started
             && let Some(i) = self.chat_bar_at(p)
         {
             self.client.touch.chat_key = Some((i, Instant::now()));
             self.client.touch.chat_finger = Some(t.id);
-            match CHAT_KEYS.get(i) {
-                Some(&key) => {
-                    let _ = self.touch_key_tap(key);
+            match i {
+                0..=4 => {
+                    if let Some(&key) = CHAT_KEYS.get(i) {
+                        let _ = self.touch_key_tap(key);
+                    }
                 }
-                None => self.chat_paste(),
+                5 => self.chat_paste(),
+                // Kyorin quick mobile chat chips (6..=10): XYZ, /, /home, /tp, Send.
+                6 => {
+                    if let Some(pl) = &self.common.player {
+                        let coords = format!(
+                            "{} {} {}",
+                            pl.position.x.floor() as i32,
+                            pl.position.y.floor() as i32,
+                            pl.position.z.floor() as i32
+                        );
+                        self.chat_insert_text(&coords);
+                    }
+                }
+                7 => self.chat_insert_text("/"),
+                8 => self.chat_insert_text("/home"),
+                9 => self.chat_insert_text("/tp "),
+                10 => {
+                    let _ = self.touch_key_tap(KeyCode::Enter);
+                }
+                _ => {}
             }
             return true;
         }
@@ -1868,13 +1918,28 @@ impl crate::game::ClientGame<'_> {
     fn chat_bar_shown(&self) -> bool {
         self.client.screen == Screen::Chat && self.touch_shown()
     }
-    /// The chat bar's buttons in GUI pixels (x, y, w, h): at the right, just above the text
-    /// field (lifted with it over the keyboard, and out of a camera cutout's strip with it).
-    fn chat_bar(&self, batch: &HudBatch) -> [[f32; 4]; 6] {
+    /// The chat bar's buttons in GUI pixels `(id, [x, y, w, h])`: right-side navigation/paste
+    /// keys (`0..=5`) plus Kyorin left-side quick chips (`6..=10`: XYZ, `/`, `/home`, `/tp`, `Send`),
+    /// auto-trimmed on narrow displays so the two groups never overlap.
+    fn chat_bar(&self, batch: &HudBatch) -> Vec<(usize, [f32; 4])> {
         let (w, h, gap) = (24.0, 16.0, 2.0);
         let y = batch.height - 14.0 - h - 2.0;
-        let left = batch.width - 2.0 - 6.0 * w - 5.0 * gap;
-        std::array::from_fn(|i| [left + i as f32 * (w + gap), y, w, h])
+        let right_left = batch.width - 2.0 - 6.0 * w - 5.0 * gap;
+        let mut out = Vec::with_capacity(11);
+        for i in 0..6 {
+            out.push((i, [right_left + i as f32 * (w + gap), y, w, h]));
+        }
+        // Left-side Kyorin quick-chat chips: prioritize Send, XYZ, /, then /home and /tp if room permits.
+        let chips: [(usize, f32); 5] = [(10, 32.0), (6, 26.0), (7, 16.0), (8, 34.0), (9, 24.0)];
+        let mut cx = 2.0_f32;
+        let max_x = right_left - 4.0;
+        for (id, cw) in chips {
+            if cx + cw <= max_x {
+                out.push((id, [cx, y, cw, h]));
+                cx += cw + gap;
+            }
+        }
+        out
     }
     /// The chat bar's button under window pixel `p`.
     fn chat_bar_at(&self, p: [f32; 2]) -> Option<usize> {
@@ -1886,10 +1951,11 @@ impl crate::game::ClientGame<'_> {
         let (x, y) = self.interface_point(p, batch.scale);
         let y = y + lift;
         self.chat_bar(&batch)
-            .iter()
-            .position(|r| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3])
+            .into_iter()
+            .find(|(_, r)| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3])
+            .map(|(id, _)| id)
     }
-    /// The chat bar: vanilla buttons for ↑ ↓ Tab ← → and Paste, the one just tapped lit.
+    /// The chat bar: vanilla buttons for ↑ ↓ Tab ← → Paste plus Kyorin quick chips, the one just tapped lit.
     pub(super) fn draw_chat_bar(&self, batch: &mut HudBatch) {
         if !self.chat_bar_shown() {
             return;
@@ -1902,7 +1968,7 @@ impl crate::game::ClientGame<'_> {
             .filter(|(_, at)| at.elapsed() < Duration::from_millis(150))
             .map(|(i, _)| i);
         let ink = sunrise_client::hud::rgba(255, 255, 255, 255);
-        for (i, r) in self.chat_bar(batch).iter().enumerate() {
+        for (i, r) in self.chat_bar(batch) {
             let sprite = if lit == Some(i) {
                 "widget/button_highlighted"
             } else {
@@ -1910,23 +1976,30 @@ impl crate::game::ClientGame<'_> {
             };
             sunrise_client::ui::nine_slice(batch, atlas, sprite, r[0], r[1], r[2], r[3], u32::MAX);
             let c = [(r[0] + r[2] / 2.0).floor(), (r[1] + r[3] / 2.0).floor()];
+            let draw_label = |batch: &mut HudBatch, text: &str, col: u32| {
+                let tw = HudBatch::text_width(atlas, text);
+                batch.text(
+                    atlas,
+                    text,
+                    (c[0] - tw / 2.0).floor() + 1.0,
+                    c[1] - 4.0,
+                    col,
+                    true,
+                );
+            };
             match i {
-                2 => {
-                    let tw = HudBatch::text_width(atlas, "Tab");
-                    batch.text(
-                        atlas,
-                        "Tab",
-                        (c[0] - tw / 2.0).floor() + 1.0,
-                        c[1] - 4.0,
-                        ink,
-                        true,
-                    );
-                }
                 0 => arrow(batch, atlas, c, 0, ink),
                 1 => arrow(batch, atlas, c, 1, ink),
+                2 => draw_label(batch, "Tab", ink),
                 3 => arrow(batch, atlas, c, 2, ink),
                 4 => arrow(batch, atlas, c, 3, ink),
-                _ => clipboard(batch, atlas, c, ink),
+                5 => clipboard(batch, atlas, c, ink),
+                6 => draw_label(batch, "XYZ", sunrise_client::hud::rgba(170, 255, 170, 255)),
+                7 => draw_label(batch, "/", ink),
+                8 => draw_label(batch, "/home", ink),
+                9 => draw_label(batch, "/tp", ink),
+                10 => draw_label(batch, "Send", sunrise_client::hud::rgba(140, 230, 255, 255)),
+                _ => {}
             }
         }
     }

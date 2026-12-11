@@ -329,6 +329,16 @@ extern "system" fn Java_io_github_juanluci_starling_StarlingActivity_onPointerCa
     sunrise_client::android::note_pointer_capture_lost();
 }
 
+/// `StarlingActivity.onTrimMemoryNative`, called on the UI thread under Android memory pressure.
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_juanluci_starling_StarlingActivity_onTrimMemoryNative(
+    _env: *mut std::ffi::c_void,
+    _class: *mut std::ffi::c_void,
+    level: i32,
+) {
+    sunrise_client::android::record_trim_memory(level);
+}
+
 /// The system diagnostics window calls this on its worker, without starting the game.
 #[unsafe(no_mangle)]
 extern "system" fn Java_io_github_juanluci_starling_DiagnosticsActivity_makeReport(

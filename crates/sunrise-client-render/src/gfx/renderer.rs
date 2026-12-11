@@ -309,6 +309,8 @@ pub struct Renderer {
     /// The animations with LabPBR maps, and which of their frames `pbr_maps` holds.
     pub(crate) material_animations: material_animation::MaterialAnimations,
     pub(crate) active_animated_layers: Vec<u64>,
+    /// Kyorin perf (Android): last world tick whose visible animated block layers were scanned.
+    pub(crate) last_terrain_anim_tick: Option<u64>,
     pub(crate) uploads: upload::Uploads,
     /// Section meshes are staged through their own belt into
     /// `section_copies`, which the next frame records its commands after:
