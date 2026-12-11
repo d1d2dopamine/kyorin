@@ -544,6 +544,17 @@ impl crate::game::ClientGame<'_> {
             30 => self.kyorin_cycle_perf_profile(),
             #[cfg(target_os = "android")]
             31 => self.kyorin_cycle_far_horizon(),
+            #[cfg(target_os = "android")]
+            32 => {
+                self.client.pause_focus = None;
+                self.set_screen(Screen::Playing);
+                self.mobile_open_editor();
+            }
+            #[cfg(target_os = "android")]
+            33 => {
+                crate::ha_launcher::back_to_launcher();
+                self.begin_closing_save(true)?;
+            }
             _ => {}
         }
         Ok(())
@@ -552,11 +563,16 @@ impl crate::game::ClientGame<'_> {
     fn kyorin_pause_quick_buttons(
         &self,
         buttons: &[(f32, f32, f32, &'static str, u8, bool)],
-    ) -> [(f32, f32, f32, u8); 2] {
+    ) -> [(f32, f32, f32, u8); 4] {
         let (x0, bottom_y) = buttons
             .last()
             .map_or((0.0, 170.0), |&(x, y, ..)| (x, y + 26.0));
-        [(x0, bottom_y, 98.0, 30), (x0 + 106.0, bottom_y, 98.0, 31)]
+        [
+            (x0, bottom_y, 98.0, 30),
+            (x0 + 106.0, bottom_y, 98.0, 31),
+            (x0, bottom_y + 24.0, 98.0, 32),
+            (x0 + 106.0, bottom_y + 24.0, 98.0, 33),
+        ]
     }
     #[cfg(target_os = "android")]
     fn kyorin_pause_quick_label(&self, id: u8) -> String {
@@ -577,6 +593,8 @@ impl crate::game::ClientGame<'_> {
                 0 => "LOD: OFF".into(),
                 d => format!("LOD: {d} ch"),
             },
+            32 => "HUD Editor".into(),
+            33 => "Launcher".into(),
             _ => String::new(),
         }
     }

@@ -232,6 +232,10 @@ pub struct TouchControls {
     pub zoom_held: bool,
     pub sprint_locked: bool,
     pub sprint_lock_pulse: bool,
+    sneak_latched: bool,
+    action_press_time: BTreeMap<u64, Instant>,
+    pub dpi_density: f32,
+    viewport_height_px: u32,
     pub clicked: bool,
     pub context_use: bool,
     pub vertical_movement: bool,
@@ -289,6 +293,10 @@ impl Default for TouchControls {
             zoom_held: false,
             sprint_locked: false,
             sprint_lock_pulse: false,
+            sneak_latched: false,
+            action_press_time: BTreeMap::new(),
+            dpi_density: 0.0,
+            viewport_height_px: 0,
             clicked: false,
             context_use: false,
             vertical_movement: false,
@@ -314,6 +322,7 @@ impl TouchControls {
         if flying && !self.vertical_movement {
             self.latched_controls &= !(1 << (Control::Sneak as u16));
             self.last_sneak_tap = None;
+            self.sneak_latched = false;
         }
         self.vertical_movement = flying;
     }
@@ -360,6 +369,22 @@ impl TouchControls {
     /// assign them from the player's saved layout, so this never touches disk.
     pub fn viewport(&mut self, width: u32, height: u32) {
         self.aspect = width.max(1) as f32 / height.max(1) as f32;
+        self.viewport_height_px = height;
+    }
+    /// Physical-DPI button size factor so touch targets stay ~10-12mm across phones and tablets.
+    pub(super) fn dpi_button_scale(&self) -> f32 {
+        if !self.settings.auto_dpi_scale
+            || !self.dpi_density.is_finite()
+            || self.dpi_density <= 0.1
+            || self.viewport_height_px == 0
+        {
+            return 1.0;
+        }
+        let height_dp = self.viewport_height_px as f32 / self.dpi_density;
+        if height_dp < 150.0 {
+            return 1.0;
+        }
+        (400.0 / height_dp).clamp(0.84, 1.20)
     }
     /// How far the camera cutout reaches into the `width` x `height` surface from each edge, in
     /// pixels (left, top, right, bottom): the controls keep out of it (#166). All 0 leaves
@@ -507,8 +532,10 @@ impl TouchControls {
         self.fingers
             .retain(|_, (role, _)| matches!(role, Role::Ignore));
         self.passthrough_fingers.clear();
+        self.action_press_time.clear();
         self.sprint_latched = false;
         self.sprint_locked = false;
+        self.sneak_latched = false;
         self.zoom_held = false;
         self.utility_drawer_open = false;
         self.pending = PadState::default();
@@ -1081,6 +1108,7 @@ impl TouchControls {
         }
         if ended {
             self.passthrough_fingers.remove(&id);
+            self.action_press_time.remove(&id);
             let removed = self.fingers.remove(&id);
             if matches!(removed, Some((Role::Zoom, _))) {
                 self.zoom_held = self.fingers.values().any(|(r, _)| matches!(r, Role::Zoom));
@@ -1151,6 +1179,7 @@ impl TouchControls {
                 self.zoom_held = true;
                 self.clicked = true;
                 self.passthrough_fingers.insert(id);
+                self.action_press_time.insert(id, Instant::now());
                 self.fingers.insert(id, (Role::Zoom, point));
                 return [0.0; 2];
             }
@@ -1208,6 +1237,7 @@ impl TouchControls {
                     if self.placement(Control::Shield).passthrough {
                         self.passthrough_fingers.insert(id);
                     }
+                    self.action_press_time.insert(id, Instant::now());
                     self.clicked = true;
                     self.pending.triggers[0] = 1.0;
                     Role::Shield
@@ -1270,7 +1300,20 @@ impl TouchControls {
                 }
                 Some(Control::Sneak) if self.vertical_movement => {
                     self.sprint_locked = false;
+                    self.sneak_latched = false;
                     Role::Button(Button::RightStick)
+                }
+                Some(Control::Sneak)
+                    if self.settings.tap_toggle_sneak
+                        && self.settings.mode != Mode::Dpad
+                        && !self.swimming
+                        && !self.mounted
+                        && !self.inventory_mode =>
+                {
+                    self.sprint_locked = false;
+                    self.sneak_latched = !self.sneak_latched;
+                    self.clicked = true;
+                    Role::Ignore
                 }
                 Some(c) if self.placement(c).toggleable => {
                     if c == Control::Sneak {
@@ -1285,6 +1328,9 @@ impl TouchControls {
                     }
                     if self.placement(c).passthrough {
                         self.passthrough_fingers.insert(id);
+                    }
+                    if matches!(c, Control::Attack | Control::Use | Control::Jump | Control::Shield) {
+                        self.action_press_time.insert(id, Instant::now());
                     }
                     Self::button(c).map_or(Role::Ignore, Role::Button)
                 }
@@ -1317,8 +1363,24 @@ impl TouchControls {
         let auto_sprint_lock = self.settings.mode != Mode::Dpad
             && self.settings.sprint_with_joystick
             && self.settings.auto_sprint_lock;
+        let vertical_slide = (self.vertical_movement || self.swimming) && !self.inventory_mode;
+        let jump_rect = vertical_slide.then(|| self.placement(Control::Jump).rect(aspect));
+        let sneak_rect = vertical_slide.then(|| self.placement(Control::Sneak).rect(aspect));
+        let press_age = self.action_press_time.get(&id).map(|t| t.elapsed());
         let mut lock_change: Option<bool> = None;
         if let Some((role, previous)) = self.fingers.get_mut(&id) {
+            // Seamless Jump <-> Sneak thumb slide while flying or swimming.
+            if let (Some(jr), Some(sr)) = (jump_rect, sneak_rect) {
+                match *role {
+                    Role::Button(Button::South) if layout::contains(sr, point) => {
+                        *role = Role::Button(Button::RightStick);
+                    }
+                    Role::Button(Button::RightStick) if layout::contains(jr, point) => {
+                        *role = Role::Button(Button::South);
+                    }
+                    _ => {}
+                }
+            }
             if let Role::Move(anchor) = *role
                 && auto_sprint_lock
             {
@@ -1364,8 +1426,20 @@ impl TouchControls {
                     ))
             {
                 let d = [point[0] - previous[0], point[1] - previous[1]];
-                *previous = point;
-                d
+                let mag = (d[0] * aspect).hypot(d[1]);
+                // Bow / PvP press & release stabilization: absorb tiny thumb-pad wobble during
+                // the first 35ms of a press and sub-pixel micro-jitter so aiming stays rock steady.
+                let min_step = if press_age.is_some_and(|a| a < Duration::from_millis(35)) {
+                    0.0045
+                } else {
+                    0.0014
+                };
+                if mag < min_step {
+                    [0.0; 2]
+                } else {
+                    *previous = point;
+                    d
+                }
             } else {
                 *previous = point;
                 [0.0; 2]
@@ -1388,9 +1462,11 @@ impl TouchControls {
         self.clear_custom();
         self.fingers.clear();
         self.passthrough_fingers.clear();
+        self.action_press_time.clear();
         self.latched_controls = 0;
         self.last_sneak_tap = None;
         self.sprint_latched = false;
+        self.sneak_latched = false;
         self.pending = PadState::default();
         self.aim = None;
         self.tap_aim = None;
@@ -1473,6 +1549,16 @@ impl TouchControls {
             && self.sprint_latched
         {
             state.set(Button::LeftStick, true);
+        }
+        if self.sneak_latched
+            && self.settings.tap_toggle_sneak
+            && !self.vertical_movement
+            && !self.swimming
+            && !self.mounted
+            && !self.in_menu
+            && !self.inventory_mode
+        {
+            state.set(Button::RightStick, true);
         }
         if self.latched_controls != 0 {
             for c in Control::ALL {

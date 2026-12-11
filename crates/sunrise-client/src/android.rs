@@ -1532,6 +1532,47 @@ pub fn thermal_fps_cap() -> Option<i32> {
     state.cap
 }
 
+/// Proactive Android thermal pacing using `AThermal_getThermalHeadroom(10)` (API 31+).
+/// Smoothly scales down background chunk mesh upload bursts before the SoC reaches
+/// throttling temperatures — preserving FPS and visual quality without thermal spikes.
+pub fn thermal_upload_scale() -> f32 {
+    struct HeadroomState {
+        last_check: std::time::Instant,
+        scale: f32,
+    }
+    static HEADROOM: OnceLock<std::sync::Mutex<HeadroomState>> = OnceLock::new();
+    let lock = HEADROOM.get_or_init(|| {
+        std::sync::Mutex::new(HeadroomState {
+            last_check: std::time::Instant::now() - std::time::Duration::from_secs(10),
+            scale: 1.0,
+        })
+    });
+    let Ok(mut state) = lock.lock() else {
+        return 1.0;
+    };
+    // Query at most once every 2.5s (Android returns NaN if polled too frequently).
+    if state.last_check.elapsed() < std::time::Duration::from_millis(2500) {
+        return state.scale;
+    }
+    state.last_check = std::time::Instant::now();
+    if let Some(h) = thermal_headroom().filter(|v| v.is_finite()) {
+        state.scale = if h >= 0.90 {
+            0.35
+        } else if h >= 0.80 {
+            0.60
+        } else {
+            1.0
+        };
+    } else if let Some(status) = thermal_status() {
+        state.scale = match status {
+            0..=1 => 1.0,
+            2 => 0.65,
+            _ => 0.35,
+        };
+    }
+    state.scale
+}
+
 /// Functions of libandroid.so newer than Android 8, looked up at run time like `thermal`.
 struct FrameHints {
     /// ADPF's performance hint (Android 13): the manager's session for the render thread.
@@ -1660,10 +1701,20 @@ fn adpf_switch() -> (bool, Option<i64>) {
 pub fn frame_hint(cpu: std::time::Duration, fps_limit: i32) {
     let hints = frame_hints();
     let cap = (fps_limit < 260).then(|| fps_limit.clamp(10, 240));
+    let fallback_hz = {
+        let hz = max_refresh_rate();
+        if hz.is_finite() && hz >= 30.0 {
+            hz.round().clamp(60.0, 144.0) as i64
+        } else {
+            60
+        }
+    };
     let target_ns = match (cap, adpf_switch().1) {
         (None, Some(us)) => us * 1000,
-        _ => 1_000_000_000 / i64::from(cap.unwrap_or(120)),
+        (Some(c), _) => 1_000_000_000 / i64::from(c),
+        (None, None) => 1_000_000_000 / fallback_hz,
     };
+    let idle_menu = cap.is_some_and(|c| c <= 30);
     HINT_STATE.with_borrow_mut(|state| {
         if !state.session_attempted
             && adpf_switch().0
@@ -1688,7 +1739,9 @@ pub fn frame_hint(cpu: std::time::Duration, fps_limit: i32) {
                     update(state.session, target_ns);
                     state.target_ns = target_ns;
                 }
-                if let Some(report) = hints.report {
+                if !idle_menu
+                    && let Some(report) = hints.report
+                {
                     report(state.session, (cpu.as_nanos() as i64).max(1));
                 }
             }
@@ -1757,6 +1810,9 @@ pub fn main(app: AndroidApp, hooks: Start) {
     }
     crate::telemetry::mark_start();
     // The app's own files: resources, caches, the import inbox, test arguments.
+    // Keep background chunk/meshing workers at nice +10 on Android so EAS schedules them
+    // on efficiency/mid cores instead of heating the Prime core.
+    sunrise_threads::put_helpers_behind();
     let private: PathBuf = app
         .internal_data_path()
         .unwrap_or_else(|| PathBuf::from("/data/local/tmp/sunrise"));

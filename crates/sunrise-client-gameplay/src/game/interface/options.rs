@@ -1143,6 +1143,7 @@ impl crate::game::ClientGame<'_> {
         let vanilla = menu_frame_cap(
             framerate_limit(self.client.settings.max_fps as i32, context),
             context.has_screen,
+            context.now_ms.saturating_sub(context.latest_input_ms),
         );
         let limit = self.client.settings.sunrise.battery_limit(
             vanilla,

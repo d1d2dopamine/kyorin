@@ -15,6 +15,15 @@ use sunrise_gameplay_common::game::pick_ray::PickRayGameExt1 as _;
 use winit::event::{Touch, TouchPhase};
 mod mobile_platform;
 
+#[derive(Clone, Copy)]
+pub(in crate::game) struct HotbarHold {
+    pub(in crate::game) finger: u64,
+    pub(in crate::game) slot: usize,
+    pub(in crate::game) started: Instant,
+    pub(in crate::game) dropped: bool,
+    pub(in crate::game) swiped: bool,
+}
+
 #[derive(Default)]
 pub(super) struct MobileControls {
     pub controls: sunrise_client::android_controls::TouchControls,
@@ -38,6 +47,8 @@ pub(super) struct MobileControls {
     was_bow_full: bool,
     /// Kyorin smooth OptiFine-style zoom blend (0.0 = normal FOV, 1.0 = zoomed in).
     pub(in crate::game) zoom_blend: f32,
+    /// Kyorin Bedrock-style hotbar swipe & long-press to drop stack.
+    pub(in crate::game) hotbar_hold: Option<HotbarHold>,
 }
 
 /// Whether the touch controls draw: their menu state `drawn` is this frame's `now` (not one
@@ -353,6 +364,7 @@ impl crate::game::ClientGame<'_> {
                 .map_or(1, |w| w.inner_size().height),
         );
         tc.viewport(width, height);
+        tc.dpi_density = crate::android::display_density();
         tc.safe_insets(width, height, crate::android::safe_insets());
         // `common` by name: `tc` holds the client side, and the Deref would borrow all of `self`.
         let flying = self.common.player.as_ref().is_some_and(|p| p.flying);
@@ -474,12 +486,14 @@ impl crate::game::ClientGame<'_> {
             self.client.mobile.was_bow_full = false;
         }
         if let Some(held_use) = tap {
-            if self.pick_entity_hit().is_some()
+            if rocket_boost && self.client.screen == Screen::Playing {
+                state.triggers[0] = 1.;
+            } else if self.pick_entity_hit().is_some()
                 && self.using.is_none()
                 && self.client.screen == Screen::Playing
             {
                 self.remote_start_attack();
-            } else if !held_use && !rocket_boost {
+            } else if !held_use {
                 state.triggers[0] = 1.;
             }
         } else if shown
@@ -501,6 +515,36 @@ impl crate::game::ClientGame<'_> {
                 self.client.mobile.last_timed_attack_tick = self.ticks;
                 self.remote_start_attack();
             }
+        }
+        if shown
+            && !in_menu
+            && !editing
+            && self.client.focused
+            && self.client.screen == Screen::Playing
+            && !self.common.spectator()
+            && self.client.remote.is_some()
+        {
+            let should_drop = self.client.mobile.hotbar_hold.as_ref().is_some_and(|hb| {
+                !hb.dropped
+                    && !hb.swiped
+                    && hb.slot == self.common.selected
+                    && hb.started.elapsed() >= Duration::from_millis(550)
+            }) && self.common.held().is_some();
+            if should_drop {
+                if let Some(hb) = self.client.mobile.hotbar_hold.as_mut() {
+                    hb.dropped = true;
+                }
+                self.remote_drop(true);
+                if combat_haptics {
+                    mobile_platform::vibrate(sunrise_client::gamepad::Pulse {
+                        millis: 18,
+                        strong: 0.55,
+                        weak: 0.80,
+                    });
+                }
+            }
+        } else if in_menu || editing || !self.client.focused {
+            self.client.mobile.hotbar_hold = None;
         }
         self.client.pad.set_touch_state(state);
         // The chat and camera buttons act as their mappings, not as the D-pad buttons that held
@@ -749,6 +793,33 @@ impl crate::game::ClientGame<'_> {
             return;
         }
         let [left, top, right, bottom] = self.hud_safe_insets(&b);
+        if let Some(mut hb) = self.client.mobile.hotbar_hold
+            && hb.finger == t.id
+        {
+            match t.phase {
+                TouchPhase::Moved => {
+                    if let Some(slot) = sunrise_client::android_controls::hotbar_slot(
+                        b.width - left - right,
+                        b.height - top - bottom,
+                        [p[0] - left, p[1] - top],
+                    ) && slot != hb.slot
+                    {
+                        self.selected = slot;
+                        hb.slot = slot;
+                        hb.swiped = true;
+                        hb.dropped = false;
+                        hb.started = Instant::now();
+                        self.client.mobile.hotbar_hold = Some(hb);
+                        self.android_touch_haptic(6);
+                    }
+                }
+                TouchPhase::Ended | TouchPhase::Cancelled => {
+                    self.client.mobile.hotbar_hold = None;
+                }
+                _ => {}
+            }
+            return;
+        }
         if t.phase == TouchPhase::Started
             && !self.client.mobile.controls.control_at_point(n)
             && let Some(slot) = sunrise_client::android_controls::hotbar_slot(
@@ -758,7 +829,13 @@ impl crate::game::ClientGame<'_> {
             )
         {
             self.selected = slot;
-            self.client.mobile.controls.ignore(t.id);
+            self.client.mobile.hotbar_hold = Some(HotbarHold {
+                finger: t.id,
+                slot,
+                started: Instant::now(),
+                dropped: false,
+                swiped: false,
+            });
             return;
         }
         if !self.client.captured && self.client.focused {

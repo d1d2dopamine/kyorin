@@ -85,6 +85,10 @@ pub struct Config {
     /// button of the title screen and the pause menu comes back here.
     #[serde(default)]
     pub open_directly: bool,
+    /// One-time migration for Kyorin: opens the Kyorin Slate launcher on first upgrade
+    /// and applies the Kyorin Slate theme instead of inheriting old Starling purple.
+    #[serde(default)]
+    pub kyorin_launcher_migrated: bool,
     #[serde(skip_serializing_if = "OnboardingState::is_unseen")]
     pub onboarding: OnboardingState,
     pub proxy: Option<String>,
@@ -249,6 +253,12 @@ impl Config {
             .unwrap_or_default();
         config.device.migrate_missing(&value, &legacy);
         config.name = truncate_player_name(&config.name);
+        if !config.kyorin_launcher_migrated {
+            config.kyorin_launcher_migrated = true;
+            config.open_directly = false;
+            config.theme = crate::ha_launcher::client::ui_theme::LauncherThemeConfig::default();
+            let _ = config.save(home);
+        }
         config.theme.sanitize();
         crate::ha_launcher::client::ui_theme::set_active_theme(config.theme.resolve());
         crate::ha_launcher::client::ui_theme::motion::set_reduced_motion(

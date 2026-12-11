@@ -47,6 +47,7 @@ const PANEL_GAP: f32 = 6.0;
 enum PanelAction {
     ToggleQuickMove,
     DepositMatching,
+    CraftMax,
     Dec,
     Half,
     Inc,
@@ -142,6 +143,16 @@ impl crate::game::ClientGame<'_> {
             && self.has_touch()
     }
 
+    /// Suppresses vanilla's cursor-hover purple slot tooltip during direct touch so scrolling
+    /// in Creative, chests, and inventories never pops up stray hover tooltips.
+    pub(in crate::game) fn touch_suppresses_hover_tooltip(&self) -> bool {
+        #[cfg(target_os = "android")]
+        if self.client.mobile.ui.virtual_mouse {
+            return false;
+        }
+        self.has_touch() && self.carried.is_none()
+    }
+
     fn touch_gui_batch(&self) -> HudBatch {
         self.interface_batch(self.touch_size())
     }
@@ -235,8 +246,15 @@ impl crate::game::ClientGame<'_> {
         if self.client.touch.pointer.owns(t.id) {
             let layout = self.touch_layout();
             let slop = sunrise_client::touch::slop(layout.width, layout.height);
+            let mut scrolled = false;
             for event in self.client.touch.pointer.event(t, slop, Instant::now()) {
+                if matches!(event, WindowEvent::MouseWheel { .. }) {
+                    scrolled = true;
+                }
                 self.handle_window_event(event_loop, id, event, InputOrigin::User);
+            }
+            if scrolled || matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                self.touch_unhover(event_loop, id, t.device_id);
             }
             return true;
         }
@@ -367,8 +385,16 @@ impl crate::game::ClientGame<'_> {
                 let now = Instant::now();
                 let mut events = self.client.touch.pointer.event(&start, slop, now);
                 events.extend(self.client.touch.pointer.event(t, slop, now));
+                let mut scrolled = false;
                 for mouse in events {
+                    if matches!(mouse, WindowEvent::MouseWheel { .. }) {
+                        scrolled = true;
+                    }
                     self.handle_window_event(event_loop, id, mouse, InputOrigin::User);
+                }
+                if scrolled {
+                    self.client.touch.slots.picked = None;
+                    self.touch_unhover(event_loop, id, t.device_id);
                 }
                 true
             }
@@ -501,7 +527,14 @@ impl crate::game::ClientGame<'_> {
             }
             (Some(p), Some(slot)) => {
                 let before = self.touch_contents();
-                if self.client.touch.slots.place_one && !self.touch_display_slot(p.slot) {
+                let swapping_different = !self.touch_display_slot(p.slot)
+                    && self.slot_view(p.slot).zip(self.slot_view(slot)).is_some_and(
+                        |(a, b)| a.item != b.item || a.extra != b.extra,
+                    );
+                if self.client.touch.slots.place_one
+                    && !self.touch_display_slot(p.slot)
+                    && !swapping_different
+                {
                     self.touch_transfer_exact(event_loop, id, device, p, slot, 1);
                     self.touch_slide(&before, p.slot);
                     if let Some(rem) = self.slot_view(p.slot) {
@@ -793,6 +826,10 @@ impl crate::game::ClientGame<'_> {
         button: MouseButton,
         shift: bool,
     ) {
+        // Clear desktop double-click / quick-craft state so rapid synthetic swap clicks
+        // (grab A -> place B -> return B to A) are never swallowed as double-click/drag.
+        self.client.inv_clicks = Default::default();
+        self.client.inv_drag = None;
         let at = self.touch_slot_center(slot);
         self.touch_click_at(event_loop, id, device, at, button, shift);
     }
@@ -1057,6 +1094,36 @@ impl crate::game::ClientGame<'_> {
         let want = want.clamp(1, count);
         let half = count.div_ceil(2);
         let target_stack = self.slot_view(target);
+        let different_item = target_stack
+            .as_ref()
+            .is_some_and(|t| t.item != src.item || t.extra != src.extra);
+        // Bedrock-style automatic 1-tap swap: moving onto a slot holding a different item
+        // cleanly exchanges the two stacks without leaving anything stuck on the cursor.
+        if different_item {
+            self.touch_slot_click(event_loop, id, device, p.slot, MouseButton::Left, false);
+            self.touch_slot_click(event_loop, id, device, target, MouseButton::Left, false);
+            if self.carried.is_some() {
+                self.touch_slot_click(event_loop, id, device, p.slot, MouseButton::Left, false);
+            }
+            if self.carried.is_some() {
+                // Fallback if `p.slot` couldn't accept the swapped item (e.g., armor/output slot):
+                // place the displaced item into the first open player inventory slot.
+                for fallback in 0..36 {
+                    if self.slot_view(fallback).is_none() {
+                        self.touch_slot_click(
+                            event_loop,
+                            id,
+                            device,
+                            fallback,
+                            MouseButton::Left,
+                            false,
+                        );
+                        break;
+                    }
+                }
+            }
+            return;
+        }
         let can_right_drop = target_stack
             .as_ref()
             .is_none_or(|t| t.item == src.item && t.extra == src.extra);
@@ -1110,13 +1177,11 @@ impl crate::game::ClientGame<'_> {
             return None;
         };
         let has_pick = self.client.touch.slots.picked.is_some();
-        let has_container = self.has_storage_container();
+        let extra_idle = usize::from(self.has_storage_container()) + usize::from(self.has_craft_result());
         let h = if has_pick {
             114.0
-        } else if has_container {
-            54.0
         } else {
-            30.0
+            30.0 + 24.0 * extra_idle as f32
         };
         let x = if on_right {
             (right + PANEL_GAP).floor()
@@ -1135,13 +1200,26 @@ impl crate::game::ClientGame<'_> {
             && self.common.open_container_size() >= 5
     }
 
+    fn has_craft_result(&self) -> bool {
+        self.client.screen == Screen::Inventory
+            && self.container.is_none()
+            && self.station.is_none()
+            && !self.mount_active()
+            && self.slot_view(200).is_some()
+    }
+
     fn slot_panel_buttons(&self, rect: [f32; 4]) -> Vec<(PanelAction, [f32; 4])> {
         let [x, y, _, _] = rect;
         let ix = x + 4.0;
         if self.client.touch.slots.picked.is_none() {
             let mut out = vec![(PanelAction::ToggleQuickMove, [ix, y + 5.0, 70.0, 20.0])];
+            let mut next_y = y + 29.0;
             if self.has_storage_container() {
-                out.push((PanelAction::DepositMatching, [ix, y + 29.0, 70.0, 20.0]));
+                out.push((PanelAction::DepositMatching, [ix, next_y, 70.0, 20.0]));
+                next_y += 24.0;
+            }
+            if self.has_craft_result() {
+                out.push((PanelAction::CraftMax, [ix, next_y, 70.0, 20.0]));
             }
             return out;
         }
@@ -1239,6 +1317,14 @@ impl crate::game::ClientGame<'_> {
                     self.touch_vibrate(14);
                 }
             }
+            PanelAction::CraftMax => {
+                if self.has_craft_result() {
+                    let before = self.touch_contents();
+                    self.touch_slot_click(event_loop, id, device, 200, MouseButton::Left, true);
+                    self.touch_slide(&before, 200);
+                    self.touch_vibrate(12);
+                }
+            }
             PanelAction::Dec | PanelAction::Inc | PanelAction::Half => {
                 self.slot_panel_step(action);
             }
@@ -1332,6 +1418,14 @@ impl crate::game::ClientGame<'_> {
                         true,
                         lit == Some(PanelAction::DepositMatching),
                     ),
+                    PanelAction::CraftMax => draw_vanilla_btn(
+                        batch,
+                        &self.client.gui.atlas,
+                        r,
+                        "Craft Max",
+                        true,
+                        lit == Some(PanelAction::CraftMax),
+                    ),
                     _ => {}
                 }
             }
@@ -1423,7 +1517,9 @@ impl crate::game::ClientGame<'_> {
                     true,
                     lit == Some(PanelAction::Drop),
                 ),
-                PanelAction::ToggleQuickMove | PanelAction::DepositMatching => {}
+                PanelAction::ToggleQuickMove
+                | PanelAction::DepositMatching
+                | PanelAction::CraftMax => {}
             }
         }
     }

@@ -574,40 +574,42 @@ impl crate::game::ClientGame<'_> {
         let browser_tip = self.draw_mod_browser(batch);
         self.draw_screen_phase(batch, sunrise_client::screen_draw::RenderPhase::Foreground);
         self.draw_carried(batch);
-        if inventory {
-            if Self::creative_trash_hovered(batch, self.client.cursor) {
-                // `CreativeModeInventoryScreen`: the destroy slot's tooltip is
-                // `inventory.binSlot`, not an English literal.
-                let destroy = self.translate_with_fallback("inventory.binSlot", "Destroy Item");
-                self.tooltip(batch, &destroy, self.client.cursor.0, self.client.cursor.1);
-            } else if let Some(slot) =
-                self.slot_at(batch, self.client.cursor.0, self.client.cursor.1)
-                && let Some(stack) = self.slot_view(slot)
-                && self.tooltip_with_carried(&stack)
+        if !self.touch_suppresses_hover_tooltip() {
+            if inventory {
+                if Self::creative_trash_hovered(batch, self.client.cursor) {
+                    // `CreativeModeInventoryScreen`: the destroy slot's tooltip is
+                    // `inventory.binSlot`, not an English literal.
+                    let destroy = self.translate_with_fallback("inventory.binSlot", "Destroy Item");
+                    self.tooltip(batch, &destroy, self.client.cursor.0, self.client.cursor.1);
+                } else if let Some(slot) =
+                    self.slot_at(batch, self.client.cursor.0, self.client.cursor.1)
+                    && let Some(stack) = self.slot_view(slot)
+                    && self.tooltip_with_carried(&stack)
+                {
+                    let tabs = self.creative_tooltip_tabs(&stack, false);
+                    self.draw_stack_tooltip_with(
+                        batch,
+                        &stack,
+                        false,
+                        self.client.cursor.0,
+                        self.client.cursor.1,
+                        tabs,
+                    );
+                }
+            } else if let Some((item, grid)) = hovered
+                && self.tooltip_with_carried(&item)
             {
-                let tabs = self.creative_tooltip_tabs(&stack, false);
+                let tabs = self.creative_tooltip_tabs(&item, grid);
+                // A `CustomCreativeSlot`: TooltipFlag.asCreative.
                 self.draw_stack_tooltip_with(
                     batch,
-                    &stack,
-                    false,
+                    &item,
+                    grid,
                     self.client.cursor.0,
                     self.client.cursor.1,
                     tabs,
                 );
             }
-        } else if let Some((item, grid)) = hovered
-            && self.tooltip_with_carried(&item)
-        {
-            let tabs = self.creative_tooltip_tabs(&item, grid);
-            // A `CustomCreativeSlot`: TooltipFlag.asCreative.
-            self.draw_stack_tooltip_with(
-                batch,
-                &item,
-                grid,
-                self.client.cursor.0,
-                self.client.cursor.1,
-                tabs,
-            );
         }
         if let Some(lines) = effect_tip {
             self.draw_tooltip_lines(batch, &lines, self.client.cursor.0, self.client.cursor.1);

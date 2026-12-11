@@ -1054,7 +1054,7 @@ impl Arena {
 #[cfg(all(target_os = "android", target_pointer_width = "64"))]
 fn page_ceiling(page_bytes: u64) -> u64 {
     if page_bytes == PAGE_BYTES {
-        32 << 20
+        16 << 20
     } else {
         page_bytes
     }

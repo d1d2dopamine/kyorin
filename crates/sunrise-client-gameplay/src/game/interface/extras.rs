@@ -114,6 +114,23 @@ impl crate::game::ClientGame<'_> {
                 slot_x += cell + 2.0;
             }
         }
+        // Bedrock-style green progress bar inside a held hotbar slot before dropping the stack.
+        if let Some(hb) = self.client.mobile.hotbar_hold
+            && !hb.dropped
+            && !hb.swiped
+            && hb.slot < 9
+            && self.common.inventory.get(hb.slot).and_then(|s| s.as_ref()).is_some()
+        {
+            let elapsed_ms = hb.started.elapsed().as_secs_f32() * 1000.0;
+            if elapsed_ms >= 130.0 {
+                let frac = ((elapsed_ms - 130.0) / 420.0).clamp(0.0, 1.0);
+                let sx = (batch.width / 2.0 - 90.0 + hb.slot as f32 * 20.0).floor();
+                let sy = (batch.height - 20.0).floor();
+                let bar_w = (14.0 * frac).clamp(1.0, 14.0);
+                batch.fill(atlas, sx + 2.0, sy + 1.0, 14.0, 2.0, rgba(40, 40, 40, 230));
+                batch.fill(atlas, sx + 2.0, sy + 1.0, bar_w, 2.0, rgba(85, 255, 85, 255));
+            }
+        }
     }
     /// The height the status effect icons take at the top right
     /// (`Hud.extractEffects`: beneficial at y 1, harmful at y 26).

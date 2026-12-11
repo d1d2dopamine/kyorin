@@ -785,6 +785,8 @@ pub enum Opt {
     TouchArmorHud,
     TouchZoomButton,
     TouchUtilityDrawer,
+    TouchTapToggleSneak,
+    TouchAutoDpiScale,
     TouchLayoutPreset,
     TouchDynamicJoystick,
     TouchDynamicAreaX,

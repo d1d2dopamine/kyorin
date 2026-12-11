@@ -991,7 +991,11 @@ impl Default for Graphics {
             } else {
                 ParticleCullingMode::Off
             },
-            leaf_culling: LeafCullingMode::Off,
+            leaf_culling: if cfg!(target_os = "android") {
+                LeafCullingMode::Hidden
+            } else {
+                LeafCullingMode::Off
+            },
             opaque_ice: false,
             cache_shulker_boxes: cfg!(target_os = "android"),
             // Sign text has used its renderer cache independently of the new model caches.

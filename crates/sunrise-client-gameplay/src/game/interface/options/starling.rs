@@ -26,12 +26,16 @@ pub(super) fn mod_focus(focused: bool) -> bool {
     cfg!(target_os = "android") || focused
 }
 
-/// Starling: on a phone a menu over the world (pause, inventory, ...) draws at most 60 frames a
-/// second. A paused game's menu draws its kept backdrop (`menu_blur_cache`) so cheaply that it
-/// ran at 300+ FPS, warming the phone for nothing. A computer keeps its limit.
-pub(super) fn menu_frame_cap(limit: i32, has_screen: bool) -> i32 {
+/// Starling / Kyorin: on a phone a menu over the world (pause, inventory, ...) draws at most
+/// 60 FPS while interacting, and drops to 24 FPS once static (>700 ms since last touch) so the
+/// GPU and CPU cool down in menus without sacrificing responsiveness.
+pub(super) fn menu_frame_cap(limit: i32, has_screen: bool, idle_ms: i64) -> i32 {
     let mut capped = if cfg!(target_os = "android") && has_screen {
-        limit.min(60)
+        if idle_ms > 700 {
+            limit.min(24)
+        } else {
+            limit.min(60)
+        }
     } else {
         limit
     };

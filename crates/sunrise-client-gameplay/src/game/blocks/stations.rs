@@ -2106,7 +2106,7 @@ impl crate::game::ClientGame<'_> {
     /// Hovered-slot tooltip on the plain inventory, crafting and container screens.
     pub fn draw_slot_tooltip(&mut self, batch: &mut HudBatch) {
         // An item dragged off the item panel covers the slot under it.
-        if self.mod_browser_dragging() {
+        if self.mod_browser_dragging() || self.touch_suppresses_hover_tooltip() {
             return;
         }
         let Some(slot) = self.slot_at(batch, self.client.cursor.0, self.client.cursor.1) else {

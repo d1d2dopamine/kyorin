@@ -570,6 +570,12 @@ pub struct Settings {
     /// Collapses rare utility buttons (F3, F5, F1, F2) into a single vanilla "..." drawer.
     #[serde(default = "default_feedback_enabled")]
     pub utility_drawer: bool,
+    /// Single tap on Sneak toggles crouch on/off in gameplay (auto-reverts to hold in flight/water).
+    #[serde(default = "default_feedback_enabled")]
+    pub tap_toggle_sneak: bool,
+    /// Adapts touch button size to physical display density (dp) across phones and tablets.
+    #[serde(default = "default_feedback_enabled")]
+    pub auto_dpi_scale: bool,
     /// Active Kyorin ergonomic touch layout preset.
     #[serde(default)]
     pub kyorin_preset: KyorinLayoutPreset,
@@ -744,6 +750,8 @@ impl Default for Settings {
             armor_hud: true,
             zoom_button: true,
             utility_drawer: true,
+            tap_toggle_sneak: true,
+            auto_dpi_scale: true,
             kyorin_preset: KyorinLayoutPreset::Comfort,
             gyroscope: false,
             gyro_sensitivity: 1.0,
@@ -1974,6 +1982,8 @@ impl Settings {
             let prev_armor_hud = self.armor_hud;
             let prev_zoom_button = self.zoom_button;
             let prev_utility_drawer = self.utility_drawer;
+            let prev_tap_toggle_sneak = self.tap_toggle_sneak;
+            let prev_auto_dpi_scale = self.auto_dpi_scale;
             *self = Self::default_for_style(style);
             self.active_mcpe_preset = prev_mcpe;
             self.active_goy_preset = prev_goy;
@@ -1996,6 +2006,8 @@ impl Settings {
             self.armor_hud = prev_armor_hud;
             self.zoom_button = prev_zoom_button;
             self.utility_drawer = prev_utility_drawer;
+            self.tap_toggle_sneak = prev_tap_toggle_sneak;
+            self.auto_dpi_scale = prev_auto_dpi_scale;
             match style {
                 ControlStyle::Mcpe => self.active_mcpe_preset = "default".into(),
                 ControlStyle::GoyControl => self.active_goy_preset = "default".into(),
@@ -2043,6 +2055,8 @@ impl Settings {
         loaded.armor_hud = active.armor_hud;
         loaded.zoom_button = active.zoom_button;
         loaded.utility_drawer = active.utility_drawer;
+        loaded.tap_toggle_sneak = active.tap_toggle_sneak;
+        loaded.auto_dpi_scale = active.auto_dpi_scale;
         match loaded.control_style {
             ControlStyle::Mcpe => loaded.active_mcpe_preset = loaded.preset_id.clone(),
             ControlStyle::GoyControl => loaded.active_goy_preset = loaded.preset_id.clone(),

@@ -169,12 +169,24 @@ mod par_chunks_tests {
 /// a base M4 (4 performance and 6 efficiency cores) a fast flight's p99 frame went from
 /// 20 ms with 9 workers to 7 ms with 3 (#11294).
 pub fn default_workers() -> usize {
-    workers_for(worker_count(), performance_cores)
+    #[cfg(target_os = "android")]
+    {
+        // On mobile big.LITTLE SoCs (e.g. 1 Prime + 3 Big + 4 Little), spawning
+        // cores - 1 workers saturates the Prime core to ~95C and competes with
+        // the render and server threads. Keeping background workers at half the
+        // core count (clamped 2..=4) keeps thermals cool with zero quality loss.
+        worker_count().div_ceil(2).clamp(2, 4)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        workers_for(worker_count(), performance_cores)
+    }
 }
 
 /// [`default_workers`] for `cores` cores, of which `performance` (asked only here, the
 /// sysctl) are performance cores where the machine tells them apart (`None` elsewhere):
 /// one less than the smaller count, at least 1.
+#[allow(dead_code)]
 fn workers_for(cores: usize, performance: impl FnOnce() -> Option<usize>) -> usize {
     let fast = performance().filter(|&n| n > 0).unwrap_or(cores);
     cores.min(fast).saturating_sub(1).max(1)
@@ -239,6 +251,7 @@ fn performance_cores() -> Option<usize> {
 }
 
 #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
+#[allow(dead_code)]
 fn performance_cores() -> Option<usize> {
     None
 }

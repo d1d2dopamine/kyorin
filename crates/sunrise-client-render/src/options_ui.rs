@@ -272,6 +272,8 @@ impl Opt {
             Opt::TouchArmorHud => "Armor Durability HUD",
             Opt::TouchZoomButton => "Zoom Button",
             Opt::TouchUtilityDrawer => "Utility Drawer (...)",
+            Opt::TouchTapToggleSneak => "Tap-to-Toggle Sneak",
+            Opt::TouchAutoDpiScale => "Auto DPI Button Size",
             Opt::TouchLayoutPreset => "Layout Preset",
             Opt::TouchMouseSensitivity => "Virtual mouse sensitivity",
             Opt::TouchAnalog => "360-degree movement",
@@ -680,6 +682,12 @@ impl Opt {
             Opt::TouchZoomButton => Some(if s.touch.zoom_button { "ON" } else { "OFF" }.into()),
             Opt::TouchUtilityDrawer => {
                 Some(if s.touch.utility_drawer { "ON" } else { "OFF" }.into())
+            }
+            Opt::TouchTapToggleSneak => {
+                Some(if s.touch.tap_toggle_sneak { "ON" } else { "OFF" }.into())
+            }
+            Opt::TouchAutoDpiScale => {
+                Some(if s.touch.auto_dpi_scale { "ON" } else { "OFF" }.into())
             }
             Opt::TouchLayoutPreset => Some(s.touch.kyorin_preset.label().into()),
             Opt::TouchControlHub => Some(
@@ -1263,6 +1271,8 @@ impl Opt {
             Opt::TouchArmorHud => s.touch.armor_hud ^= true,
             Opt::TouchZoomButton => s.touch.zoom_button ^= true,
             Opt::TouchUtilityDrawer => s.touch.utility_drawer ^= true,
+            Opt::TouchTapToggleSneak => s.touch.tap_toggle_sneak ^= true,
+            Opt::TouchAutoDpiScale => s.touch.auto_dpi_scale ^= true,
             Opt::TouchLayoutPreset => {
                 let next = s.touch.kyorin_preset.cycle(back);
                 s.touch.apply_kyorin_preset(next);
@@ -3692,6 +3702,8 @@ impl OptionsUi {
                     Opt::TouchArmorHud,
                     Opt::TouchZoomButton,
                     Opt::TouchUtilityDrawer,
+                    Opt::TouchTapToggleSneak,
+                    Opt::TouchAutoDpiScale,
                 ]));
                 rows.push(Row::Header("Movement & Look Sensitivity"));
                 rows.push(Row::Big(Opt::TouchMode));

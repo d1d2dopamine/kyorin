@@ -248,10 +248,13 @@ impl crate::game::ClientGame<'_> {
                 self.client.pending_uploads_order = order;
                 drop(order_span);
                 let (limit, budget) = if budgeted {
-                    (
-                        g.chunk_updates as usize,
-                        u64::from(g.upload_budget_kib) * 1024,
-                    )
+                    let mut budget_bytes = u64::from(g.upload_budget_kib) * 1024;
+                    #[cfg(target_os = "android")]
+                    if budget_bytes > 0 {
+                        let scale = crate::android::thermal_upload_scale();
+                        budget_bytes = ((budget_bytes as f32 * scale) as u64).max(256 * 1024);
+                    }
+                    (g.chunk_updates as usize, budget_bytes)
                 } else {
                     (0, 0)
                 };
