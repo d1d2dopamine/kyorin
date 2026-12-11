@@ -682,7 +682,7 @@ impl crate::game::ClientGame<'_> {
                     if self.remote_menu_ops(&[(
                         Some(src),
                         sel as i32,
-                        sunrise_level::inventory::Input::Swap,
+                        sunrise_sim::menu::Input::Swap,
                     )]) {
                         self.touch_vibrate(8);
                     }

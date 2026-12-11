@@ -1855,6 +1855,7 @@ impl Page {
             // Starling's own pages.
             Self::Diagnostics
             | Self::Touch
+            | Self::KyorinMods
             | Self::NativeGame
             | Self::CustomButtons
             | Self::CustomButton(_)
