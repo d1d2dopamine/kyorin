@@ -169,12 +169,9 @@ pub fn screen_direction(
     ray.map(|v| v / length)
 }
 
-pub fn hotbar_slot(width: f32, height: f32, point: [f32; 2]) -> Option<usize> {
-    let x = point[0] - (width / 2.0 - 90.0);
-    // Slightly taller touch hitbox above the 22px vanilla hotbar so thumbs do not miss.
-    (point[1] >= height - 30.0 && point[1] < height && (0.0..180.0).contains(&x))
-        .then(|| (x / 20.0) as usize)
-}
+pub mod gestures;
+pub use gestures::hotbar_slot;
+
 #[derive(Clone, Copy)]
 enum Role {
     Move([f32; 2]),
@@ -232,6 +229,8 @@ pub struct TouchControls {
     pub zoom_held: bool,
     pub sprint_locked: bool,
     pub sprint_lock_pulse: bool,
+    /// Only a new tap can stop locked running, never the lift that started it.
+    stop_tap: Option<(u64, [f32; 2], Instant)>,
     sneak_latched: bool,
     action_press_time: BTreeMap<u64, Instant>,
     pub dpi_density: f32,
@@ -293,6 +292,7 @@ impl Default for TouchControls {
             zoom_held: false,
             sprint_locked: false,
             sprint_lock_pulse: false,
+            stop_tap: None,
             sneak_latched: false,
             action_press_time: BTreeMap::new(),
             dpi_density: 0.0,
@@ -1010,8 +1010,9 @@ impl TouchControls {
                     _ => None,
                 }) {
                     let dy = (anchor[1] - point[1]) / radius.max(0.01);
-                    if dy > 0.78 {
-                        let engaged = dy > 1.32 || self.sprint_locked;
+                    let dx = (point[0] - anchor[0]) * self.aspect() / radius.max(0.01);
+                    if !self.sprint_locked && dy > 0.78 && dx.abs() <= dy * 0.60 {
+                        let engaged = gestures::lock_direction(dx, dy);
                         let lock_h = (0.068 * h).max(16.0);
                         let lock_w = lock_h * 1.9;
                         let lx = (anchor[0] * w - lock_w * 0.5).clamp(2.0, w - lock_w - 2.0);
@@ -1028,7 +1029,15 @@ impl TouchControls {
             }
             if let Some([rx, ry, rw, rh]) = self.sprint_lock_chip_rect() {
                 let col = rgba(170, 255, 170, hud_alpha.max(200));
-                text_button(b, a, [rx * w, ry * h, rw * w, rh * h], "RUN", true, col, false);
+                text_button(
+                    b,
+                    a,
+                    [rx * w, ry * h, rw * w, rh * h],
+                    "STOP",
+                    true,
+                    col,
+                    false,
+                );
             }
             if let Some([zx, zy, zw, zh]) = self.zoom_button_rect() {
                 let col = if self.zoom_held {
@@ -1105,6 +1114,18 @@ impl TouchControls {
     pub fn update(&mut self, id: u64, point: [f32; 2], started: bool, ended: bool) -> [f32; 2] {
         if self.custom_update(id, point, started, ended) {
             return [0.0; 2];
+        }
+        if let Some((finger, start, since)) = self.stop_tap
+            && id == finger
+        {
+            let tap = gestures::stop_tap(start, point, self.aspect(), since.elapsed());
+            if started || ended || !tap {
+                self.stop_tap = None;
+            }
+            if ended && tap && self.sprint_locked {
+                self.sprint_locked = false;
+                self.clicked = true;
+            }
         }
         if ended {
             self.passthrough_fingers.remove(&id);
@@ -1342,6 +1363,9 @@ impl TouchControls {
                     committed: false,
                 },
             };
+            if matches!(role, Role::Move(_)) {
+                self.stop_tap = self.sprint_locked.then(|| (id, point, Instant::now()));
+            }
             self.fingers.insert(id, (role, point));
             if let Role::Button(button) = role {
                 match button {
@@ -1385,7 +1409,8 @@ impl TouchControls {
                 && auto_sprint_lock
             {
                 let dy = (anchor[1] - point[1]) / move_radius;
-                if dy > 1.32 {
+                let dx = (point[0] - anchor[0]) * aspect / move_radius;
+                if gestures::lock_direction(dx, dy) {
                     lock_change = Some(true);
                 } else if dy < -0.20 {
                     lock_change = Some(false);
@@ -1484,6 +1509,7 @@ impl TouchControls {
         self.zoom_held = false;
         self.sprint_locked = false;
         self.sprint_lock_pulse = false;
+        self.stop_tap = None;
     }
     /// A short world tap never holds a mouse button into the next tick.
     /// Its item-use intent is resolved against the current entity target.

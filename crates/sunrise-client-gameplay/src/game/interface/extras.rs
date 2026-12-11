@@ -114,21 +114,59 @@ impl crate::game::ClientGame<'_> {
                 slot_x += cell + 2.0;
             }
         }
-        // Bedrock-style green progress bar inside a held hotbar slot before dropping the stack.
-        if let Some(hb) = self.client.mobile.hotbar_hold
+        // A three-slot preview above the thumb. No extra item draws on an ordinary tap.
+        if let Some(hb) = &self.client.mobile.hotbar_hold
             && !hb.dropped
-            && !hb.swiped
             && hb.slot < 9
-            && self.common.inventory.get(hb.slot).and_then(|s| s.as_ref()).is_some()
+            && hb.slot == self.common.selected
+            && !self.common.spectator()
         {
-            let elapsed_ms = hb.started.elapsed().as_secs_f32() * 1000.0;
-            if elapsed_ms >= 130.0 {
-                let frac = ((elapsed_ms - 130.0) / 420.0).clamp(0.0, 1.0);
-                let sx = (batch.width / 2.0 - 90.0 + hb.slot as f32 * 20.0).floor();
-                let sy = (batch.height - 20.0).floor();
-                let bar_w = (14.0 * frac).clamp(1.0, 14.0);
-                batch.fill(atlas, sx + 2.0, sy + 1.0, 14.0, 2.0, rgba(40, 40, 40, 230));
-                batch.fill(atlas, sx + 2.0, sy + 1.0, bar_w, 2.0, rgba(85, 255, 85, 255));
+            use sunrise_client::android_controls::gestures::{DROP_MS, PREVIEW_MS};
+            let elapsed = hb.started.elapsed().as_millis() as u64;
+            if hb.swiped || elapsed >= PREVIEW_MS {
+                let center = (batch.width / 2.0 - 80.0 + hb.slot as f32 * 20.0).floor();
+                let top = (batch.height - 89.0).max(3.0).floor();
+                let cx = center.clamp(34.0, (batch.width - 34.0).max(34.0));
+                for slot in hb.slot.saturating_sub(1)..=(hb.slot + 1).min(8) {
+                    let active = slot == hb.slot;
+                    let x = cx + (slot as f32 - hb.slot as f32) * 22.0;
+                    let y = if active { top } else { top + 3.0 };
+                    let edge = if active {
+                        rgba(255, 255, 255, 240)
+                    } else {
+                        rgba(0, 0, 0, 145)
+                    };
+                    batch.fill(atlas, x - 11.0, y, 22.0, 22.0, edge);
+                    batch.fill(atlas, x - 10.0, y + 1.0, 20.0, 20.0, rgba(28, 28, 30, 245));
+                    if let Some(stack) = self.common.inventory[slot].as_ref() {
+                        self.draw_item(batch, stack, x - 8.0, y + 3.0);
+                    }
+                }
+                // Follow the same cancellation and timing rules as remote_drop.
+                if !hb.swiped
+                    && self.common.inventory[hb.slot].is_some()
+                    && self.client.remote.is_some()
+                {
+                    let progress = (elapsed.saturating_sub(PREVIEW_MS) as f32
+                        / (DROP_MS - PREVIEW_MS) as f32)
+                        .min(1.0);
+                    batch.fill(
+                        atlas,
+                        cx - 11.0,
+                        top + 23.0,
+                        22.0,
+                        3.0,
+                        rgba(25, 20, 20, 225),
+                    );
+                    batch.fill(
+                        atlas,
+                        cx - 11.0,
+                        top + 23.0,
+                        22.0 * progress,
+                        3.0,
+                        rgba(255, 100, 75, 255),
+                    );
+                }
             }
         }
         // Kyorin built-in mod: Mini-Block Info (mini-WAILA) pill centered at the top of the HUD.

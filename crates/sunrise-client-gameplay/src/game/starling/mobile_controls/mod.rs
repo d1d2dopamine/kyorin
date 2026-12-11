@@ -4,6 +4,7 @@
 // See THIRD_PARTY_NOTICES.md and LICENSE.
 //! Extra desktop keys, a touch keyboard and menu scrolling on Android.
 use super::input_trace::InputOrigin;
+use sunrise_client::android_controls::gestures;
 use super::*;
 use sunrise_client::{
     android_control_keyboard::Output,
@@ -16,8 +17,9 @@ use sunrise_gameplay_common::game::pick_ray::PickRayGameExt1 as _;
 use winit::event::{Touch, TouchPhase};
 mod mobile_platform;
 
-#[derive(Clone, Copy)]
 pub(in crate::game) struct HotbarHold {
+    /// Never drop a replacement that arrived under a stationary finger.
+    initial: Option<sunrise_client::items::ItemStack>,
     pub(in crate::game) finger: u64,
     pub(in crate::game) slot: usize,
     pub(in crate::game) started: Instant,
@@ -55,7 +57,7 @@ pub(super) struct MobileControls {
     /// Last warned `(slot_key, remaining_uses)` to avoid repeating haptics every frame.
     last_durability_warn: Option<(usize, u32)>,
     /// Kyorin Auto-Refill: tracks active hotbar `(slot, item_id, count)` to refill on depletion.
-    refill_track: Option<(usize, String, u32)>,
+    refill_track: Option<(usize, std::sync::Arc<str>, u32)>,
 }
 
 /// Whether the touch controls draw: their menu state `drawn` is this frame's `now` (not one
@@ -531,16 +533,25 @@ impl crate::game::ClientGame<'_> {
             && !self.common.spectator()
             && self.client.remote.is_some()
         {
+            if let Some(hb) = self.client.mobile.hotbar_hold.as_mut()
+                && !hb.swiped
+                && (hb.slot != self.common.selected
+                    || hb.initial.as_ref() != self.common.stack_in(hb.slot))
+            {
+                hb.swiped = true;
+            }
             let should_drop = self.client.mobile.hotbar_hold.as_ref().is_some_and(|hb| {
                 !hb.dropped
                     && !hb.swiped
                     && hb.slot == self.common.selected
-                    && hb.started.elapsed() >= Duration::from_millis(550)
+                    && hb.started.elapsed() >= Duration::from_millis(gestures::DROP_MS)
             }) && self.common.held().is_some();
             if should_drop {
                 if let Some(hb) = self.client.mobile.hotbar_hold.as_mut() {
                     hb.dropped = true;
                 }
+                // An intentional drop is not a depleted stack.
+                self.client.mobile.refill_track = None;
                 self.remote_drop(true);
                 if combat_haptics {
                     mobile_platform::vibrate(sunrise_client::gamepad::Pulse {
@@ -550,7 +561,7 @@ impl crate::game::ClientGame<'_> {
                     });
                 }
             }
-        } else if in_menu || editing || !self.client.focused {
+        } else {
             self.client.mobile.hotbar_hold = None;
         }
         self.client.pad.set_touch_state(state);
@@ -607,56 +618,47 @@ impl crate::game::ClientGame<'_> {
         // 1) Durability Guard: warn once when held tool or worn armor drops to <= 10% uses.
         if self.client.settings.touch.durability_guard {
             let items = self.common.res.items();
-            let mut alert: Option<(usize, String, u32)> = None;
-            if let Some(stack) = self.common.held() {
-                let info = items.get(&stack.item);
-                let max = stack.max_damage(info);
-                let dmg = stack.effective_damage(info);
-                if max >= 20 && dmg > 0 && dmg < max {
-                    let rem = (max - dmg) as u32;
-                    if rem * 10 <= max as u32 {
-                        let name = stack
-                            .item
-                            .strip_prefix("minecraft:")
-                            .unwrap_or(&stack.item)
-                            .replace('_', " ");
-                        alert = Some((self.common.selected, name, rem));
-                    }
-                }
-            }
-            if alert.is_none() {
-                for (idx, piece) in self.common.armor.iter().enumerate() {
-                    let Some(stack) = piece.as_ref() else {
-                        continue;
-                    };
+            // Prioritize the least remaining uses, including armor even when
+            // the selected tool is also worn. Format a name only on a new alert.
+            let alert = self
+                .common
+                .held()
+                .map(|stack| (self.common.selected, stack))
+                .into_iter()
+                .chain(
+                    self.common
+                        .armor
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, slot)| slot.as_ref().map(|stack| (100 + i, stack))),
+                )
+                .filter_map(|(key, stack)| {
                     let info = items.get(&stack.item);
                     let max = stack.max_damage(info);
-                    let dmg = stack.effective_damage(info);
-                    if max >= 20 && dmg > 0 && dmg < max {
-                        let rem = (max - dmg) as u32;
-                        if rem * 10 <= max as u32 {
-                            let name = stack
-                                .item
-                                .strip_prefix("minecraft:")
-                                .unwrap_or(&stack.item)
-                                .replace('_', " ");
-                            alert = Some((100 + idx, name, rem));
-                            break;
-                        }
-                    }
-                }
-            }
-            if let Some((key, label, rem)) = alert {
-                let prev = self.client.mobile.last_durability_warn;
-                if prev != Some((key, rem)) && prev.is_none_or(|(pk, pr)| pk != key || rem < pr) {
-                    self.client.mobile.last_durability_warn = Some((key, rem));
+                    let rem = max.saturating_sub(stack.effective_damage(info));
+                    (max >= 20 && rem > 0 && rem <= max / 10).then_some((key, stack, rem as u32))
+                })
+                .min_by_key(|(_, _, rem)| *rem);
+            if let Some((key, stack, rem)) = alert {
+                let previous = self.client.mobile.last_durability_warn;
+                let notify = gestures::warn_durability(previous, key, rem);
+                self.client.mobile.last_durability_warn = Some((key, rem));
+                if notify {
+                    let label = stack
+                        .item
+                        .strip_prefix("minecraft:")
+                        .unwrap_or(&stack.item)
+                        .replace('_', " ");
                     self.client.mobile.durability_warn = Some((label, rem, Instant::now()));
                     if self.client.settings.touch.combat_haptics {
                         self.touch_vibrate(18);
                     }
+                } else if let Some((_, shown, _)) = &mut self.client.mobile.durability_warn {
+                    *shown = rem;
                 }
             } else {
                 self.client.mobile.last_durability_warn = None;
+                self.client.mobile.durability_warn = None;
             }
         }
         // 2) Auto-Refill: when the active hotbar stack empties in Survival, swap a matching
@@ -678,7 +680,7 @@ impl crate::game::ClientGame<'_> {
                         .inventory
                         .get(slot)
                         .and_then(|s| s.as_ref())
-                        .is_some_and(|s| s.item.as_ref() == prev_item.as_str())
+                        .is_some_and(|s| s.item == prev_item)
                 }) {
                     if self.remote_menu_ops(&[(
                         Some(src),
@@ -690,12 +692,14 @@ impl crate::game::ClientGame<'_> {
                 }
             }
             if let Some(cur) = self.common.stack_in(sel) {
-                let unchanged = self.client.mobile.refill_track.as_ref().is_some_and(
-                    |(s, id, c)| *s == sel && *c == cur.count && id.as_str() == cur.item.as_ref(),
-                );
+                let unchanged = self
+                    .client
+                    .mobile
+                    .refill_track
+                    .as_ref()
+                    .is_some_and(|(s, id, c)| *s == sel && *c == cur.count && id == &cur.item);
                 if !unchanged {
-                    self.client.mobile.refill_track =
-                        Some((sel, cur.item.as_ref().to_owned(), cur.count));
+                    self.client.mobile.refill_track = Some((sel, cur.item.clone(), cur.count));
                 }
             } else {
                 self.client.mobile.refill_track = None;
@@ -793,6 +797,32 @@ impl crate::game::ClientGame<'_> {
             t.location.x as f32 / w.max(1) as f32,
             t.location.y as f32 / h.max(1) as f32,
         ];
+        // A drag that began on the hotbar must finish there even across other controls.
+        if t.phase != TouchPhase::Started
+            && let Some(mut hb) = self
+                .client
+                .mobile
+                .hotbar_hold
+                .take_if(|hb| hb.finger == t.id)
+        {
+            if t.phase == TouchPhase::Moved {
+                let [left, top, right, bottom] = self.hud_safe_insets(&b);
+                let (slot, cancel) = gestures::scrub(
+                    b.width - left - right,
+                    b.height - top - bottom,
+                    [p[0] - left, p[1] - top],
+                    hb.slot,
+                );
+                hb.swiped |= cancel;
+                if slot != hb.slot {
+                    self.selected = slot;
+                    hb.slot = slot;
+                    self.android_touch_haptic(6);
+                }
+                self.client.mobile.hotbar_hold = Some(hb);
+            }
+            return;
+        }
         if self.client.mobile.controls.editor.is_some() {
             sunrise_client::android_control_ui::touch_hud_editor(
                 &mut self.client.mobile.controls,
@@ -910,33 +940,6 @@ impl crate::game::ClientGame<'_> {
             return;
         }
         let [left, top, right, bottom] = self.hud_safe_insets(&b);
-        if let Some(mut hb) = self.client.mobile.hotbar_hold
-            && hb.finger == t.id
-        {
-            match t.phase {
-                TouchPhase::Moved => {
-                    if let Some(slot) = sunrise_client::android_controls::hotbar_slot(
-                        b.width - left - right,
-                        b.height - top - bottom,
-                        [p[0] - left, p[1] - top],
-                    ) && slot != hb.slot
-                    {
-                        self.selected = slot;
-                        hb.slot = slot;
-                        hb.swiped = true;
-                        hb.dropped = false;
-                        hb.started = Instant::now();
-                        self.client.mobile.hotbar_hold = Some(hb);
-                        self.android_touch_haptic(6);
-                    }
-                }
-                TouchPhase::Ended | TouchPhase::Cancelled => {
-                    self.client.mobile.hotbar_hold = None;
-                }
-                _ => {}
-            }
-            return;
-        }
         if t.phase == TouchPhase::Started
             && !self.client.mobile.controls.control_at_point(n)
             && let Some(slot) = sunrise_client::android_controls::hotbar_slot(
@@ -947,6 +950,7 @@ impl crate::game::ClientGame<'_> {
         {
             self.selected = slot;
             self.client.mobile.hotbar_hold = Some(HotbarHold {
+                initial: self.common.stack_in(slot).cloned(),
                 finger: t.id,
                 slot,
                 started: Instant::now(),
@@ -2458,6 +2462,7 @@ impl crate::game::ClientGame<'_> {
         self.debug_key(key, KeyAction::Release);
     }
     pub(super) fn android_release_touch_keys(&mut self, cancelled: bool) {
+        self.client.mobile.hotbar_hold = None;
         self.client.mobile.ui.clear_modifiers();
         if cancelled && matches!(self.client.screen, Screen::Inventory | Screen::Creative) {
             self.client.inv_clicks = Default::default();
