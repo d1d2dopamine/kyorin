@@ -64,7 +64,7 @@ mod inventory_sort;
 struct Sorting {
     device: DeviceId,
     container: Option<(i32, i32, i32)>,
-    menu: i32,
+    menu_generation: Option<u64>,
     expected: Vec<Option<ItemStack>>,
     next: Instant,
     remaining: usize,
@@ -99,6 +99,12 @@ pub(super) struct SlotTouch {
     panel_hold: Option<PanelHold>,
     /// Briefly lights the panel button that was just tapped.
     panel_lit: Option<(PanelAction, Instant)>,
+}
+
+impl SlotTouch {
+    pub(super) fn cancel_sort(&mut self) {
+        self.sorting = None;
+    }
 }
 
 struct Slide {
@@ -458,7 +464,6 @@ impl crate::game::ClientGame<'_> {
             self.client.touch.slots = SlotTouch::default();
             return;
         }
-        self.sort_frame(event_loop, id);
         if let Some(action) = self.client.touch.slots.panel_hold.as_mut().and_then(|hold| {
             let now = Instant::now();
             if now.duration_since(hold.started) >= REPEAT_DELAY
@@ -1226,7 +1231,9 @@ impl crate::game::ClientGame<'_> {
                 Some(sunrise_level::containers::BlockEntity::Chest(_))
             )
             && self.machine_layout_selector().is_none()
-            && (self.client.remote.is_none() || self.remote_chest_menu().is_some())
+            && (self.client.remote.is_none()
+                || self.remote_menu_type() == Some("minecraft:shulker_box")
+                || self.remote_chest_menu().is_some())
             && (9..=54).contains(&self.common.open_container_size())
     }
 
@@ -1249,7 +1256,7 @@ impl crate::game::ClientGame<'_> {
             && self.container.is_none()
             && self.station.is_none()
             && self.shown_native_screen().is_none()
-            && self.remote_menu_type().is_none()
+            && matches!(self.remote_menu_type(), None | Some("inventory"))
             && !self.mount_active()
         {
             return Some(9..36);
@@ -1327,13 +1334,21 @@ impl crate::game::ClientGame<'_> {
 
     /// One complete move per frame at most, spaced on a server. Never begin a
     /// second move if the inventory diverged from the predicted result.
-    fn sort_frame(&mut self, event_loop: &dyn EventLoopCtl, id: WindowId) {
+    pub(super) fn sort_frame(&mut self, event_loop: &dyn EventLoopCtl) {
         let Some(mut job) = self.client.touch.slots.sorting.take() else {
             return;
         };
-        if job.container != self.common.container
-            || job.menu != self.remote_menu_id()
-            || self.common.carried.is_some()
+        let Some(id) = self.client.window.0.as_ref().map(|w| w.id()) else {
+            return;
+        };
+        #[cfg(target_os = "android")]
+        if self.client.mobile.ui.virtual_mouse {
+            return;
+        }
+        if !self.slot_touch_screen()
+            || self.has_shift_down()
+            || job.container != self.common.container
+            || job.menu_generation != self.client.remote.as_ref().map(|r| r.menu.generation)
             || self.client.touch.slots.picked.is_some()
             || job.remaining == 0
         {
@@ -1442,7 +1457,7 @@ impl crate::game::ClientGame<'_> {
                 self.client.touch.slots.sorting = Some(Sorting {
                     device,
                     container: self.common.container,
-                    menu: self.remote_menu_id(),
+                    menu_generation: self.client.remote.as_ref().map(|r| r.menu.generation),
                     remaining: slots.len() * 2,
                     expected: slots.map(|slot| self.slot_view(slot)).collect(),
                     next: Instant::now(),

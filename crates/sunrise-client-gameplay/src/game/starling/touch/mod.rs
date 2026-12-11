@@ -1055,6 +1055,8 @@ impl crate::game::ClientGame<'_> {
     /// Once per loop iteration, before the pads are read.
     pub(super) fn touch_frame(&mut self, event_loop: &dyn EventLoopCtl) {
         self.touch_keys_flush(event_loop);
+        // Both touch paths start sorting, but only the legacy path runs slot_touch_frame.
+        self.sort_frame(event_loop);
         #[cfg(target_os = "android")]
         if self.mobile_controls_enabled() {
             self.client.touch.live = self.touch_playing();
@@ -1888,6 +1890,7 @@ impl crate::game::ClientGame<'_> {
     /// Let go of everything the fingers held (the app went to the background, or the player took
     /// up a keyboard, a mouse or a controller).
     pub(super) fn touch_release_all(&mut self) {
+        self.client.touch.slots.cancel_sort();
         #[cfg(target_os = "android")]
         self.android_release_touch_keys(true);
         let actions = self.client.touch.controls.reset();

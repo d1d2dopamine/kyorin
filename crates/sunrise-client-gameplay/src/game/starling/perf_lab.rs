@@ -219,7 +219,7 @@ impl Setup {
                 return if i + 1 == BUCKETS {
                     self.worst_ms
                 } else {
-                    (i + 1) as f32 * BUCKET_MS
+                    ((i + 1) as f32 * BUCKET_MS).min(self.worst_ms)
                 };
             }
         }
@@ -1741,6 +1741,16 @@ mod calibration_tests {
     use super::*;
     use std::sync::mpsc;
     use sunrise_client::control::Request;
+
+    #[test]
+    fn slow_frame_summary_never_exceeds_the_observed_maximum() {
+        let mut setup = Setup::new(Value::Null);
+        setup.add(11.0, 5.0, None);
+        let summary = setup.summary();
+        assert_eq!(summary["frame_ms_p99"], 11.0);
+        assert_eq!(summary["worst_frame_ms"], 11.0);
+        assert!(summary["thermal_status_max"].is_null());
+    }
 
     /// A phone that draws flat by default and takes every other way, the sky early, occlusion
     /// culling and hidden faces skipped.
