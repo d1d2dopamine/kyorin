@@ -54,6 +54,26 @@ impl UploadPace {
             .saturating_mul(scale)
             .clamp(AUTO_UPLOAD_MIN, AUTO_UPLOAD_TIME)
     }
+    /// On phones even a low byte count can mean many individual GPU submissions.
+    /// Keep a time ceiling alongside the player's byte and section limits.
+    pub fn mobile_budget(&self, backlog: usize, arriving: bool, thermal: f32) -> Duration {
+        let frame = self.frame.unwrap_or(Duration::from_micros(16_667));
+        let target = if arriving {
+            (frame / 4).min(Duration::from_millis(4))
+        } else if backlog >= 64 {
+            (frame / 5).min(Duration::from_millis(3))
+        } else {
+            (frame / 8).min(AUTO_UPLOAD_TIME)
+        };
+        target
+            .mul_f32(thermal.clamp(0.35, 1.0))
+            .max(AUTO_UPLOAD_MIN)
+    }
+
+    /// The player may have selected a smaller limit than the default thermal floor.
+    pub fn mobile_bytes(bytes: u64, thermal: f32) -> u64 {
+        ((bytes as f32 * thermal) as u64).max(256 * 1024).min(bytes)
+    }
 }
 
 #[cfg(test)]
@@ -66,6 +86,34 @@ mod tests {
             pace.frame(Duration::from_micros(frame_us));
         }
         pace
+    }
+
+    #[test]
+    fn mobile_pace_accounts_for_refresh_heat_and_arrival() {
+        let pace = paced(8_000);
+        assert_eq!(pace.mobile_budget(2, false, 1.0), Duration::from_millis(1));
+        assert_eq!(
+            pace.mobile_budget(64, false, 1.0),
+            Duration::from_micros(1600)
+        );
+        assert_eq!(pace.mobile_budget(2, true, 1.0), Duration::from_millis(2));
+        assert_eq!(
+            pace.mobile_budget(2, false, 0.35),
+            Duration::from_micros(350)
+        );
+        assert_eq!(paced(1000).mobile_budget(2, false, 0.35), AUTO_UPLOAD_MIN);
+        assert_eq!(
+            paced(50_000).mobile_budget(2, true, 1.0),
+            Duration::from_millis(4)
+        );
+    }
+
+    #[test]
+    fn heat_never_raises_a_manual_limit_or_creates_one_from_zero() {
+        for bytes in [0, 64 * 1024, 256 * 1024] {
+            assert_eq!(UploadPace::mobile_bytes(bytes, 0.35), bytes);
+        }
+        assert_eq!(UploadPace::mobile_bytes(2 << 20, 0.5), 1 << 20);
     }
 
     #[test]

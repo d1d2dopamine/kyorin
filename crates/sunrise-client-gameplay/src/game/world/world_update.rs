@@ -68,7 +68,9 @@ impl crate::game::ClientGame<'_> {
         let areas = self.client.streaming.extra.len();
         // `Level.getChunk`'s tickets keep their columns until they expire.
         self.client.streaming.hold_unknown_tickets();
-        self.client.streaming.upload_backlog = self.client.pending_uploads.0.len();
+        self.client
+            .streaming
+            .note_pending_uploads(&self.client.pending_uploads.0);
         let mut plan = sunrise_level::spans::time("streaming_plan", || {
             let mut step = self
                 .client
@@ -143,9 +145,6 @@ impl crate::game::ClientGame<'_> {
                 }
             });
         }
-        for chunk in &unloaded {
-            self.common.world.modified.unloaded(&(chunk.x, chunk.z));
-        }
         if !unloaded.is_empty() {
             let gone: sunrise_level::fast_hash::FxHashSet<(i32, i32)> =
                 unloaded.iter().map(|c| (c.x, c.z)).collect();
@@ -185,9 +184,11 @@ impl crate::game::ClientGame<'_> {
             let budgeted = g.chunk_updates > 0 || g.upload_budget_kib > 0;
             let mut raw_flight = self.client.flight.0.as_mut().filter(|flight| flight.raw);
             // The meshes, once copied, are freed by a worker (`MeshStreamer::free`).
-            if !budgeted
-                && self.client.pending_uploads.0.is_empty()
-                && uploads.len() <= AUTO_UPLOADS_AT_ONCE
+            if self.client.pending_uploads.0.is_empty()
+                && (uploads.is_empty()
+                    || (!budgeted
+                        && !cfg!(target_os = "android")
+                        && uploads.len() <= AUTO_UPLOADS_AT_ONCE))
             {
                 sunrise_level::spans::time("upload", || {
                     for upload in &uploads {
@@ -196,9 +197,9 @@ impl crate::game::ClientGame<'_> {
                             .streaming
                             .can_publish_mesh(&self.common.world, upload)
                         {
-                            let bytes = renderer.mesh_upload_bytes(&upload.mesh);
                             renderer.upload(upload.key, &upload.mesh);
                             if let Some(flight) = raw_flight.as_deref_mut() {
+                                let bytes = renderer.mesh_upload_bytes(&upload.mesh);
                                 flight.note_mesh_uploads(1, bytes);
                             }
                         }
@@ -213,7 +214,11 @@ impl crate::game::ClientGame<'_> {
                 let pending = &mut self.client.pending_uploads.0;
                 let order_span = sunrise_level::spans::guard("order_uploads");
                 let fresh: sunrise_level::fast_hash::FxHashSet<(i32, i32, i32)> =
-                    uploads.iter().map(|upload| upload.key).collect();
+                    if pending.is_empty() {
+                        Default::default()
+                    } else {
+                        uploads.iter().map(|upload| upload.key).collect()
+                    };
                 let current = |upload: &sunrise_client_render::streaming::MeshUpload| {
                     self.common
                         .world
@@ -247,35 +252,42 @@ impl crate::game::ClientGame<'_> {
                 );
                 self.client.pending_uploads_order = order;
                 drop(order_span);
-                let (limit, budget) = if budgeted {
-                    let mut budget_bytes = u64::from(g.upload_budget_kib) * 1024;
-                    #[cfg(target_os = "android")]
-                    if budget_bytes > 0 {
-                        let scale = crate::android::thermal_upload_scale();
-                        budget_bytes = ((budget_bytes as f32 * scale) as u64).max(256 * 1024);
-                    }
-                    (g.chunk_updates as usize, budget_bytes)
-                } else {
-                    (0, 0)
+                let limit = g.chunk_updates as usize;
+                let budget = u64::from(g.upload_budget_kib) * 1024;
+                // Android's default byte budget alone cannot bound the cost of
+                // hundreds of tiny mesh submissions. Enforce both ceilings.
+                #[cfg(target_os = "android")]
+                let (budget, auto) = {
+                    let thermal = crate::android::thermal_upload_scale();
+                    let time =
+                        self.client
+                            .upload_pace
+                            .mobile_budget(pending.len(), arriving, thermal);
+                    (
+                        sunrise_client_gameplay::upload_pace::UploadPace::mobile_bytes(
+                            budget, thermal,
+                        ),
+                        Some(time),
+                    )
                 };
-                let (mut count, mut bytes) = (0, 0u64);
-                // Without the player's budgets, uploads stop once they took this
-                // frame's share (`UploadPace::budget`: a quarter of the recent frame
-                // time, more with a backlog, at most 2 ms; at least one goes): a burst
-                // of finished meshes spreads over frames, nearest first.
+                #[cfg(not(target_os = "android"))]
                 let auto =
                     (!budgeted).then(|| self.client.upload_pace.budget(pending.len(), arriving));
+                let (mut count, mut bytes) = (0, 0u64);
                 let started = Instant::now();
                 let upload_span = sunrise_level::spans::guard("upload_queue");
                 while let Some(upload) = pending.last() {
-                    let mesh = &upload.mesh;
-                    if auto.is_some_and(|time| count > 0 && started.elapsed() >= time) {
+                    if (limit > 0 && count >= limit)
+                        || auto.is_some_and(|time| count > 0 && started.elapsed() >= time)
+                    {
                         break;
                     }
-                    let size = renderer.mesh_upload_bytes(mesh);
-                    if (limit > 0 && count >= limit)
-                        || (budget > 0 && bytes > 0 && bytes + size > budget)
-                    {
+                    let size = if budget > 0 || raw_flight.is_some() {
+                        renderer.mesh_upload_bytes(&upload.mesh)
+                    } else {
+                        0
+                    };
+                    if budget > 0 && bytes > 0 && bytes + size > budget {
                         break;
                     }
                     let upload = pending.pop().expect("checked above");

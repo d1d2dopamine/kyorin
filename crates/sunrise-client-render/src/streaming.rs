@@ -339,8 +339,7 @@ pub struct MeshStreamer {
     /// The centre's height: a column admitted part-way spends its slots on the
     /// sections nearest the camera, not on the lowest.
     pub center_y: i32,
-    /// Finished meshes the renderer has not taken yet (the game's pending
-    /// uploads): they count against the meshing room as the jobs do.
+    /// Pending sections, weighted by retained geometry on memory-constrained phones.
     pub upload_backlog: usize,
     /// Sections waiting for the mods' `section_visibility` answers, and the answers kept.
     pub section_visibility: section_visibility::SectionPreparation,
@@ -399,6 +398,24 @@ pub use viewed_meshing::{
     MAX_VIEWED_SECTIONS, MeshSource, VIEWED_LINGER, VIEWED_MESH_WORKERS, VIEWED_UPLOADS_PER_FRAME,
     ViewedLevel, ViewedMeshing,
 };
+
+/// Keep the normal section cap for light meshes. From 8 to 24 MiB of
+/// queued buffers, gradually reserve the remaining slots for draining.
+#[cfg(any(target_os = "android", test))]
+fn mobile_queue_pressure(room: usize, queued: usize, reserved: usize) -> usize {
+    let excess = reserved.saturating_sub(8 << 20).min(16 << 20);
+    let remaining = room.saturating_sub(queued);
+    queued + (remaining as u64 * excess as u64 / (16 << 20)) as usize
+}
+
+#[cfg(test)]
+#[test]
+fn dense_mobile_queues_stop_new_work_without_discarding_pending_uploads() {
+    assert_eq!(mobile_queue_pressure(128, 16, 8 << 20), 16);
+    assert_eq!(mobile_queue_pressure(128, 16, 16 << 20), 72);
+    assert_eq!(mobile_queue_pressure(128, 16, 24 << 20), 128);
+    assert_eq!(mobile_queue_pressure(128, 144, 48 << 20), 144);
+}
 
 impl MeshStreamer {
     pub fn new<G: ChunkGenerator>(
@@ -500,6 +517,20 @@ impl MeshStreamer {
             dirty_visibility_columns(world, x, z);
         }
     }
+    /// Avoid scheduling another wave of mesh jobs when a few unusually dense
+    /// sections already fill the phone's upload queue. Existing work can drain.
+    pub fn note_pending_uploads(&mut self, pending: &[MeshUpload]) {
+        self.upload_backlog = pending.len();
+        #[cfg(target_os = "android")]
+        if !pending.is_empty() {
+            let room = self.chunks.workers() * 32;
+            let reserved = pending.iter().fold(0usize, |n, upload| {
+                n.saturating_add(upload.mesh.capacity_bytes())
+            });
+            self.upload_backlog = mobile_queue_pressure(room, pending.len(), reserved);
+        }
+    }
+
     /// Give back meshes the renderer has copied: a worker frees them, ahead of
     /// other jobs, as vanilla's compile task closes its mesh data on its own
     /// thread once copied (`SectionRenderDispatcher.RenderSection.CompileTask.doTask`).
