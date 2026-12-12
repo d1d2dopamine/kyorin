@@ -4,7 +4,11 @@ use std::sync::{
     Mutex, OnceLock,
     atomic::{AtomicBool, Ordering},
 };
-use sunrise_client::{lang, logging};
+use sunrise_client::{
+    gfx::Renderer,
+    lang, logging,
+    options_ui::{OptionsUi, Page},
+};
 
 static EXPORTING: AtomicBool = AtomicBool::new(false);
 static EXPORTED: Mutex<Option<Result<std::path::PathBuf, String>>> = Mutex::new(None);
@@ -63,25 +67,14 @@ impl crate::game::ClientGame<'_> {
     }
 
     pub(super) fn poll_diagnostics(&mut self) {
-        let options = &mut self.client.chat_ui.options;
-        options.diagnostics_status = status();
-        options.diagnostics_elapsed = crate::performance::elapsed_secs();
-        options.diagnostics_exporting = exporting();
-        #[cfg(target_os = "android")]
-        {
-            self.client.chat_ui.options.benchmark_details =
-                sunrise_client::benchmark::mobile::detail_enabled();
+        poll_export();
+        if self.client.chat_ui.options.page() != Page::Diagnostics {
+            return;
         }
-        if let Some(r) = &self.client.renderer.0 {
-            self.client
-                .chat_ui
-                .options
-                .diagnostics_status
-                .push(lang::tr(
-                    "starling.diagnostics.hardware",
-                    &[&r.info.name, &format!("{:?}", r.info.backend)],
-                ));
-        }
+        update_page(
+            &mut self.client.chat_ui.options,
+            self.client.renderer.0.as_deref(),
+        );
         let (buttons, notes) = self.perf_lab_page();
         self.client.chat_ui.options.perf_lab = buttons;
         self.client.chat_ui.options.perf_lab_notes = notes;
@@ -176,22 +169,9 @@ pub(super) fn open_diagnostics() {
     }
 }
 
-pub(super) fn status() -> Vec<String> {
-    static UNCLEAN: OnceLock<bool> = OnceLock::new();
-    let unclean =
-        *UNCLEAN.get_or_init(|| crate::diagnostics::previous_unclean(&logging::private_home()));
-    let mut lines = vec![
-        lang::get(if unclean {
-            "starling.diagnostics.unclean"
-        } else {
-            "starling.diagnostics.clean"
-        }),
-    ];
-    lines.push(lang::get(if crate::performance::gpu_profile() {
-        "starling.diagnostics.gpu_on"
-    } else {
-        "starling.diagnostics.gpu_off"
-    }));
+/// A completed export can open the Android share sheet even after leaving
+/// Diagnostics. Poll it independently of the page's labels and performance lab.
+pub(super) fn poll_export() {
     if let Some(result) = EXPORTED.lock().unwrap_or_else(|e| e.into_inner()).take() {
         match result {
             Ok(path) => {
@@ -212,6 +192,40 @@ pub(super) fn status() -> Vec<String> {
             }
         }
     }
+}
+
+pub(super) fn update_page(options: &mut OptionsUi, renderer: Option<&Renderer>) {
+    options.diagnostics_status = status();
+    options.diagnostics_elapsed = crate::performance::elapsed_secs();
+    options.diagnostics_exporting = exporting();
+    #[cfg(target_os = "android")]
+    {
+        options.benchmark_details = sunrise_client::benchmark::mobile::detail_enabled();
+    }
+    if let Some(r) = renderer {
+        options.diagnostics_status.push(lang::tr(
+            "starling.diagnostics.hardware",
+            &[&r.info.name, &format!("{:?}", r.info.backend)],
+        ));
+    }
+}
+
+fn status() -> Vec<String> {
+    static UNCLEAN: OnceLock<bool> = OnceLock::new();
+    let unclean =
+        *UNCLEAN.get_or_init(|| crate::diagnostics::previous_unclean(&logging::private_home()));
+    let mut lines = vec![
+        lang::get(if unclean {
+            "starling.diagnostics.unclean"
+        } else {
+            "starling.diagnostics.clean"
+        }),
+    ];
+    lines.push(lang::get(if crate::performance::gpu_profile() {
+        "starling.diagnostics.gpu_on"
+    } else {
+        "starling.diagnostics.gpu_off"
+    }));
     let notice = *NOTICE.lock().unwrap_or_else(|e| e.into_inner());
     let key = if let Some(reason) = crate::performance::failure() {
         if reason.contains("before any samples") {

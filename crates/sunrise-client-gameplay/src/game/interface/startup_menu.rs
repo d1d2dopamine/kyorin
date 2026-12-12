@@ -1548,31 +1548,18 @@ impl Loading {
     }
 
     pub fn draw_menu(&mut self, batch: &mut HudBatch) {
-        self.menu.options.diagnostics_status = super::diagnostics::status();
-        self.menu.options.diagnostics_elapsed = crate::performance::elapsed_secs();
-        self.menu.options.diagnostics_exporting = super::diagnostics::exporting();
-        #[cfg(target_os = "android")]
-        {
-            self.menu.options.benchmark_details =
-                sunrise_client::benchmark::mobile::detail_enabled();
-        }
-        if let Some(r) = &self.renderer {
-            self.menu
-                .options
-                .diagnostics_status
-                .push(sunrise_client::lang::tr(
-                    "starling.diagnostics.hardware",
-                    &[&r.info.name, &format!("{:?}", r.info.backend)],
-                ));
+        super::diagnostics::poll_export();
+        if self.menu.options_open && self.menu.options.page() == Page::Diagnostics {
+            super::diagnostics::update_page(&mut self.menu.options, self.renderer.as_ref());
         }
         self.menu_button_image();
         // The buttons crates add to the title screen show by what is installed now
         // (`sunrise_hooks::title`), as on the game's own title screen.
         self.sync_title_mods();
-        let logs = sunrise_level::logging::recent_lines();
         let Some(gui) = &self.gui else {
             // The pack's screens do not exist yet: the boot screen holds the
             // window, the wordmark and the console's lines while they load.
+            let logs = sunrise_level::logging::recent_lines();
             sunrise_client::ui_theme::draw_boot(&self.boot, batch, &logs);
             return;
         };
