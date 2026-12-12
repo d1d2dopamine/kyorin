@@ -690,7 +690,17 @@ impl MeshStreamer {
         // mesh: drop its entry so the result is stale, and leave the section
         // dirty for the next job. The alternative is drawing the pre-edit
         // border face the edit was meant to hide.
+        let before = self.meshing.len();
         invalidate_dirty_meshes(&mut self.meshing, &world.dirty_sections);
+        if self.meshing.len() < before {
+            // Repeated edits can supersede a queued mesh every update. Keep
+            // the dirty bits for resubmission and leave claimed jobs to MeshDrain.
+            let removed = self.chunks.cancel_queued_auxiliary(|job| match &job.0 {
+                MeshJobKind::Mesh(x, sy, z, ..) => world.dirty_sections.contains(&(*x, *sy, *z)),
+                MeshJobKind::Free(_) => false,
+            });
+            self.mesh_jobs = self.mesh_jobs.saturating_sub(removed);
+        }
         let mut uploads = Vec::new();
         let mut stale = Vec::new();
         let mut drain = MeshDrain {

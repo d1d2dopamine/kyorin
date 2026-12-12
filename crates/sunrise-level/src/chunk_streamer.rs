@@ -2708,6 +2708,15 @@ impl<A: AuxiliaryJobs> ChunkStreamer<A> {
     pub fn submit_auxiliary(&mut self, at: Option<(i32, i32)>, bias: i64, payload: A::Payload) {
         self.submit(at, bias, Job::Auxiliary(payload));
     }
+    /// Opportunistically retire obsolete companion jobs before workers claim
+    /// them. A busy heap is left alone: callers still validate completions.
+    /// The predicate runs under the queue lock and must not re-enter it.
+    pub fn cancel_queued_auxiliary(&self, stale: impl FnMut(&A::Payload) -> bool) -> usize {
+        let Ok(mut queue) = self.shared.queue.try_lock() else {
+            return 0;
+        };
+        cancel_auxiliary(&mut queue, stale)
+    }
     /// Rank the queued jobs again when what their priorities were computed
     /// from changed: the centre, the extra areas, the band, or the loading
     /// screen (ring order, `Ranges::rings`, whose values are far above the
@@ -4149,6 +4158,15 @@ impl<A: AuxiliaryJobs> Drop for ChunkStreamer<A> {
         // done; the jobs still queued go with the queue.
     }
 }
+fn cancel_auxiliary<P>(
+    queue: &mut BinaryHeap<Queued<P>>,
+    mut stale: impl FnMut(&P) -> bool,
+) -> usize {
+    let before = queue.len();
+    queue.retain(|entry| !matches!(&entry.job, Job::Auxiliary(payload) if stale(payload)));
+    before - queue.len()
+}
+
 /// The queued jobs' priorities computed again from each one's column
 /// `distance` (`ChunkStreamer::submit`). None retires that queued job.
 fn rank_again<P>(
@@ -5187,6 +5205,30 @@ mod tests {
         // Negative coordinates floor to their column.
         let (west, _) = whole_relight_columns(vec![(-1, 64, -17)], |_, _| true);
         assert!(west.contains(&(-2, -3)) && west.contains(&(0, -1)) && west.len() == 9);
+    }
+
+    #[test]
+    fn cancelling_queued_meshes_preserves_other_work_and_priority() {
+        let job = |order, job| Queued {
+            priority: 0,
+            order,
+            at: Some((0, 0)),
+            bias: 0,
+            job,
+        };
+        let mut queue = BinaryHeap::from(vec![
+            job(0, Job::Auxiliary(1)),
+            job(1, Job::Auxiliary(2)),
+            job(2, Job::Generate(0, 0)),
+            job(3, Job::Auxiliary(1)),
+            job(4, Job::Auxiliary(3)),
+        ]);
+        let claimed = queue.pop().unwrap();
+        assert_eq!(cancel_auxiliary(&mut queue, |&key| key == 1), 1);
+        assert!(matches!(claimed.job, Job::Auxiliary(1)));
+        assert_eq!(cancel_auxiliary(&mut queue, |&key| key == 1), 0);
+        let orders: Vec<_> = std::iter::from_fn(|| queue.pop().map(|q| q.order)).collect();
+        assert_eq!(orders, [1, 2, 4]);
     }
 
     #[test]
