@@ -2448,7 +2448,7 @@ impl Launcher {
             } else {
                 format!(
                     "{}  •  {}  •  {}",
-                    entry.kind_label,
+                    tr(&entry.kind_label),
                     crate::ha_launcher::catalog::format_file_size(entry.size_bytes),
                     crate::ha_launcher::document_store::format_timestamp_utc(entry.modified_secs)
                 )
@@ -2484,7 +2484,8 @@ impl Launcher {
     /// - Create New Folder with `Ui::text_field` (`FmModal::NewFolder`)
     /// - View File Details with metadata & read-only text preview (`FmModal::Details`)
     fn draw_fm_modal(&mut self, ui: &mut Ui, w: f32, h: f32, ime_top_dp: Option<f32>) {
-        let Some(modal) = self.catalog.fm_modal.clone() else {
+        use crate::ha_launcher::catalog::FmModal;
+        let Some(modal) = self.catalog.fm_modal.as_ref() else {
             return;
         };
         self.targets.clear();
@@ -2502,49 +2503,54 @@ impl Launcher {
         );
 
         match modal {
-            crate::ha_launcher::catalog::FmModal::ConfirmDelete { paths } => {
+            FmModal::ConfirmDelete { paths } => {
                 let mw = (w - 32.0).min(420.0);
-                let mh = 190.0;
+                let mh = 151.0 + paths.len().min(3) as f32 * 21.0;
                 let mx = (w - mw) * 0.5;
                 let my = (h - mh) * 0.5;
                 ui.rounded(mx, my, mw, mh, 20.0, my3_surface());
                 ui.border(mx, my, mw, mh, 20.0, my3_border());
                 ui.icon(Icon::Trash, mx + 20.0, my + 20.0, 22.0, my3_accent());
                 let title = if paths.len() == 1 {
-                    "Delete selected item?".to_owned()
+                    tr("Delete this item?").to_owned()
                 } else {
-                    format!("Delete {} selected items?", paths.len())
+                    format!("{} ({})?", tr("Delete"), paths.len())
                 };
-                ui.text(
+                ui.text_clipped(
                     Face::SemiBold,
                     18.0,
                     mx + 50.0,
                     my + 18.0,
+                    mw - 66.0,
                     my3_text(),
                     &title,
                 );
-                let preview_names = paths.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+                for (i, path) in paths.iter().take(3).enumerate() {
+                    let name = path.rsplit('/').next().unwrap_or(path);
+                    ui.text_clipped(
+                        Face::Medium,
+                        13.0,
+                        mx + 20.0,
+                        my + 51.0 + 21.0 * i as f32,
+                        mw - 40.0,
+                        my3_text(),
+                        name,
+                    );
+                }
                 ui.text_clipped(
-                    Face::Medium,
-                    12.5,
+                    Face::Regular,
+                    13.0,
                     mx + 20.0,
-                    my + 54.0,
+                    my + mh - 92.0,
                     mw - 40.0,
-                    my3_accent(),
-                    &preview_names,
-                );
-                ui.hint_line(
-                    mx + 20.0,
-                    my + 80.0,
-                    mw - 40.0,
-                    "This permanently deletes the selected file(s) from this profile and cannot be undone.",
                     my3_muted(),
+                    tr("This cannot be undone."),
                 );
                 let bw = (mw - 52.0) * 0.5;
                 button(
                     ui,
                     &mut self.targets,
-                    [mx + 20.0, my + mh - 54.0, bw, 38.0],
+                    [mx + 20.0, my + mh - 58.0, bw, 44.0],
                     "Cancel",
                     Action::FmCloseModal,
                     false,
@@ -2552,53 +2558,85 @@ impl Launcher {
                 button(
                     ui,
                     &mut self.targets,
-                    [mx + 32.0 + bw, my + mh - 54.0, bw, 38.0],
-                    "Confirm Delete",
+                    [mx + 32.0 + bw, my + mh - 58.0, bw, 44.0],
+                    "Delete",
                     Action::FmConfirmDelete,
                     true,
                 );
             }
-            crate::ha_launcher::catalog::FmModal::Rename { target_rel } => {
-                let mw = (w - 32.0).min(430.0);
-                let mh = 196.0;
+            FmModal::Rename { .. } | FmModal::NewFolder => {
+                let (key, title, path, label, hint, submit, action) =
+                    if let FmModal::Rename { target_rel } = modal {
+                        (
+                            "fm_rename",
+                            "Rename File or Folder",
+                            target_rel,
+                            "NEW NAME",
+                            "Enter new filename",
+                            "Save Name",
+                            Action::FmSubmitRename,
+                        )
+                    } else {
+                        (
+                            "fm_new_folder",
+                            "Create New Folder",
+                            &self.catalog.fm_current_dir,
+                            "FOLDER NAME",
+                            "Enter folder name",
+                            "Create Folder",
+                            Action::FmSubmitNewFolder,
+                        )
+                    };
+                // In landscape the keyboard can leave just 110 dp. Keep the field
+                // and both actions together; its floating label still names the edit.
+                let visible = ime_top_dp.unwrap_or(h).min(h);
+                let compact = visible < 194.0;
+                let mw = (w - 24.0).min(430.0);
+                let mh = if compact { 106.0 } else { 184.0 };
                 let mx = (w - mw) * 0.5;
-                let mut my = (h - mh) * 0.5;
-                if let Some(ime_y) = ime_top_dp {
-                    my = my.min((ime_y - mh - 8.0).max(6.0));
+                let my = (visible - mh) * 0.5;
+                let pad = if compact { 8.0 } else { 16.0 };
+                let field_y = my + if compact { 6.0 } else { 62.0 };
+                let field_h = if compact { 44.0 } else { 48.0 };
+                ui.rounded(mx, my, mw, mh, 16.0, my3_surface());
+                ui.border(mx, my, mw, mh, 16.0, my3_border());
+                if !compact {
+                    ui.text_clipped(
+                        Face::SemiBold,
+                        18.0,
+                        mx + pad,
+                        my + 10.0,
+                        mw - 2.0 * pad,
+                        my3_text(),
+                        tr(title),
+                    );
+                    ui.text_clipped(
+                        Face::Regular,
+                        12.0,
+                        mx + pad,
+                        my + 37.0,
+                        mw - 2.0 * pad,
+                        my3_muted(),
+                        &format!("/{path}"),
+                    );
                 }
-                ui.rounded(mx, my, mw, mh, 20.0, my3_surface());
-                ui.border(mx, my, mw, mh, 20.0, my3_border());
-                ui.text(
-                    Face::SemiBold,
-                    18.0,
-                    mx + 20.0,
-                    my + 16.0,
-                    my3_text(),
-                    tr("Rename File or Folder"),
-                );
-                ui.hint_line(
-                    mx + 20.0,
-                    my + 42.0,
-                    mw - 40.0,
-                    &format!("Target: /{target_rel} (Slashes and '..' are rejected)"),
-                    my3_muted(),
-                );
                 let field_r = ui.text_field(
-                    mx + 20.0,
-                    my + 68.0,
-                    mw - 40.0,
-                    48.0,
-                    tr("NEW NAME"),
+                    mx + pad,
+                    field_y,
+                    mw - 2.0 * pad,
+                    field_h,
+                    tr(label),
                     &self.catalog.fm_input_text,
-                    tr("Enter new filename"),
-                    self.catalog.editing == Some("fm_rename"),
+                    tr(hint),
+                    self.catalog.editing == Some(key),
                 );
-                self.targets.push((field_r, Action::Field("fm_rename")));
-                let bw = (mw - 52.0) * 0.5;
+                self.targets.push((field_r, Action::Field(key)));
+                let bw = (mw - 2.0 * pad - 8.0) * 0.5;
+                let by = my + mh - if compact { 50.0 } else { 60.0 };
                 button(
                     ui,
                     &mut self.targets,
-                    [mx + 20.0, my + mh - 52.0, bw, 38.0],
+                    [mx + pad, by, bw, 44.0],
                     "Cancel",
                     Action::FmCloseModal,
                     false,
@@ -2606,73 +2644,14 @@ impl Launcher {
                 button(
                     ui,
                     &mut self.targets,
-                    [mx + 32.0 + bw, my + mh - 52.0, bw, 38.0],
-                    "Save Name",
-                    Action::FmSubmitRename,
+                    [mx + pad + bw + 8.0, by, bw, 44.0],
+                    submit,
+                    action,
                     true,
                 );
             }
-            crate::ha_launcher::catalog::FmModal::NewFolder => {
-                let mw = (w - 32.0).min(430.0);
-                let mh = 196.0;
-                let mx = (w - mw) * 0.5;
-                let mut my = (h - mh) * 0.5;
-                if let Some(ime_y) = ime_top_dp {
-                    my = my.min((ime_y - mh - 8.0).max(6.0));
-                }
-                ui.rounded(mx, my, mw, mh, 20.0, my3_surface());
-                ui.border(mx, my, mw, mh, 20.0, my3_border());
-                ui.text(
-                    Face::SemiBold,
-                    18.0,
-                    mx + 20.0,
-                    my + 16.0,
-                    my3_text(),
-                    tr("Create New Folder"),
-                );
-                let loc = if self.catalog.fm_current_dir.is_empty() {
-                    "/".to_owned()
-                } else {
-                    format!("/{}", self.catalog.fm_current_dir)
-                };
-                ui.hint_line(
-                    mx + 20.0,
-                    my + 42.0,
-                    mw - 40.0,
-                    &format!("Location: {loc}"),
-                    my3_muted(),
-                );
-                let field_r = ui.text_field(
-                    mx + 20.0,
-                    my + 68.0,
-                    mw - 40.0,
-                    48.0,
-                    tr("FOLDER NAME"),
-                    &self.catalog.fm_input_text,
-                    tr("Enter folder name"),
-                    self.catalog.editing == Some("fm_new_folder"),
-                );
-                self.targets.push((field_r, Action::Field("fm_new_folder")));
-                let bw = (mw - 52.0) * 0.5;
-                button(
-                    ui,
-                    &mut self.targets,
-                    [mx + 20.0, my + mh - 52.0, bw, 38.0],
-                    "Cancel",
-                    Action::FmCloseModal,
-                    false,
-                );
-                button(
-                    ui,
-                    &mut self.targets,
-                    [mx + 32.0 + bw, my + mh - 52.0, bw, 38.0],
-                    "Create Folder",
-                    Action::FmSubmitNewFolder,
-                    true,
-                );
-            }
-            crate::ha_launcher::catalog::FmModal::Details(details) => {
-                let mw = (w - 36.0).min(560.0);
+            FmModal::Details(details) => {
+                let mw = (w - 24.0).min(560.0);
                 let mh = (h - 32.0).min(340.0);
                 let mx = (w - mw) * 0.5;
                 let my = (h - mh) * 0.5;
@@ -2687,7 +2666,7 @@ impl Launcher {
                     my3_text(),
                     &details.name,
                 );
-                let close_r = [mx + mw - 50.0, my + 12.0, 34.0, 34.0];
+                let close_r = [mx + mw - 54.0, my + 8.0, 44.0, 44.0];
                 icon_action_button(
                     ui,
                     &mut self.targets,
@@ -2697,22 +2676,50 @@ impl Launcher {
                     Action::FmCloseModal,
                 );
 
-                let meta_summary = format!(
-                    "Path: /{}  •  Kind: {}  •  Size: {} ({} bytes)  •  Modified: {}",
-                    details.rel_path,
-                    details.kind_label,
-                    crate::ha_launcher::catalog::format_file_size(details.size_bytes),
-                    details.size_bytes,
-                    details.modified_label
+                let size = crate::ha_launcher::catalog::format_file_size(details.size_bytes);
+                let kind = tr(&details.kind_label);
+                ui.text_clipped(
+                    Face::Regular,
+                    12.0,
+                    mx + 20.0,
+                    my + 38.0,
+                    mw - 80.0,
+                    my3_accent(),
+                    &format!("{size} · {kind}"),
                 );
-                ui.hint_line(mx + 20.0, my + 40.0, mw - 40.0, &meta_summary, my3_accent());
-                ui.rounded(mx + 18.0, my + 62.0, mw - 36.0, 1.0, 0.0, my3_border());
-
-                let box_y = my + 70.0;
-                let box_h = (mh - 126.0).max(60.0);
+                let modified = if details.size_bytes < 1024 {
+                    details.modified_label.clone()
+                } else {
+                    format!("{} · {} B", details.modified_label, details.size_bytes)
+                };
+                ui.text_clipped(
+                    Face::Regular,
+                    12.0,
+                    mx + 20.0,
+                    my + 58.0,
+                    mw - 40.0,
+                    my3_muted(),
+                    &modified,
+                );
+                ui.text_clipped(
+                    Face::Regular,
+                    12.0,
+                    mx + 20.0,
+                    my + 78.0,
+                    mw - 40.0,
+                    my3_muted(),
+                    &format!("/{}", details.rel_path),
+                );
+                let box_y = my + 102.0;
+                let box_h = (mh - 166.0).max(0.0);
                 ui.rounded(mx + 18.0, box_y, mw - 36.0, box_h, 12.0, my3_card_bg());
                 ui.border(mx + 18.0, box_y, mw - 36.0, box_h, 12.0, my3_card_border());
-                ui.set_clip(Some([mx + 22.0, box_y + 4.0, mw - 44.0, box_h - 8.0]));
+                ui.set_clip(Some([
+                    mx + 22.0,
+                    box_y + 4.0,
+                    mw - 44.0,
+                    (box_h - 8.0).max(0.0),
+                ]));
                 for (i, line) in details.preview_lines.iter().enumerate() {
                     let ly = box_y + 8.0 + i as f32 * 16.0;
                     if ly + 14.0 > box_y + box_h {
@@ -2722,55 +2729,49 @@ impl Launcher {
                 }
                 ui.set_clip(None);
 
-                let btn_y = my + mh - 46.0;
-                if let Some(entry_idx) = self
+                let Some(idx) = self
                     .catalog
                     .fm_entries
                     .iter()
                     .position(|e| e.rel_path == details.rel_path)
-                {
-                    let bw = (mw - 56.0) / 4.0;
+                else {
+                    return;
+                };
+                let btn_y = my + mh - 56.0;
+                if crate::ha_launcher::document_store::is_protected_root_folder(&details.rel_path) {
                     button(
                         ui,
                         &mut self.targets,
-                        [mx + 18.0, btn_y, bw, 34.0],
-                        "Rename",
-                        Action::FmOpenRename(entry_idx),
-                        false,
-                    );
-                    button(
-                        ui,
-                        &mut self.targets,
-                        [mx + 24.0 + bw, btn_y, bw, 34.0],
+                        [mx + 16.0, btn_y, mw - 32.0, 44.0],
                         "Export",
-                        Action::FmExportSingle(entry_idx),
+                        Action::FmExportSingle(idx),
                         false,
                     );
-                    button(
-                        ui,
-                        &mut self.targets,
-                        [mx + 30.0 + bw * 2.0, btn_y, bw, 34.0],
-                        "Delete",
-                        Action::FmRequestDeleteSingle(entry_idx),
-                        false,
-                    );
-                    button(
-                        ui,
-                        &mut self.targets,
-                        [mx + 36.0 + bw * 3.0, btn_y, bw, 34.0],
-                        "Done",
-                        Action::FmCloseModal,
-                        true,
-                    );
+                    return;
+                }
+                let bw = (mw - 36.0) / 3.0;
+                let rename = if ui.measure(Face::Medium, 15.0, tr("Rename")) > bw * 0.8 {
+                    "NEW NAME"
                 } else {
+                    "Rename"
+                };
+                let rename_w = bw.max(104.0);
+                let other_w = (mw - 36.0 - rename_w) * 0.5;
+                let mut x = mx + 12.0;
+                for (width, label, action) in [
+                    (rename_w, rename, Action::FmOpenRename(idx)),
+                    (other_w, "Export", Action::FmExportSingle(idx)),
+                    (other_w, "Delete", Action::FmRequestDeleteSingle(idx)),
+                ] {
                     button(
                         ui,
                         &mut self.targets,
-                        [mx + mw - 128.0, btn_y, 110.0, 34.0],
-                        "Close",
-                        Action::FmCloseModal,
-                        true,
+                        [x, btn_y, width, 44.0],
+                        label,
+                        action,
+                        false,
                     );
+                    x += width + 6.0;
                 }
             }
         }
@@ -6099,7 +6100,7 @@ impl Launcher {
             }
             Some(Action::FmOpenNewFolder) => {
                 self.chooser = None;
-                self.catalog.fm_input_text = "New Folder".into();
+                self.catalog.fm_input_text = tr("New Folder").into();
                 self.catalog.fm_modal = Some(crate::ha_launcher::catalog::FmModal::NewFolder);
                 self.catalog.editing = Some("fm_new_folder");
                 crate::ha_launcher::platform::show(&self.catalog.fm_input_text);
