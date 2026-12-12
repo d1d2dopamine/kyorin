@@ -33,6 +33,8 @@ pub fn set_probes(probes: Probes) {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SystemSample {
+    /// Completion of this sampler pass, not the time a frame read the cache.
+    pub sampled_at: Option<Instant>,
     pub rss_bytes: Option<u64>,
     /// Proportional set size: shared pages split among the processes sharing them.
     pub pss_bytes: Option<u64>,
@@ -85,11 +87,12 @@ impl Sampler {
                         if last.is_none_or(|t| t.elapsed() >= Duration::from_secs(1))
                             && wanted.swap(false, Ordering::Relaxed)
                         {
-                            let sample = sample(&zones, cpus.as_deref());
+                            let mut sample = sample(&zones, cpus.as_deref());
+                            last = Some(Instant::now());
+                            sample.sampled_at = last;
                             if let Ok(mut l) = latest.lock() {
                                 *l = sample;
                             }
-                            last = Some(Instant::now());
                         }
                         std::thread::sleep(Duration::from_millis(250));
                     }
@@ -108,6 +111,7 @@ fn sample(zones: &Zones, cpu: Option<&Path>) -> SystemSample {
             .and_then(|t| t.trim().parse::<u32>().ok())
     };
     SystemSample {
+        sampled_at: None,
         rss_bytes: kib_field(&status, "VmRSS:").map(|k| k * 1024),
         pss_bytes: kib_field(&rollup, "Pss:").map(|k| k * 1024),
         heap_bytes: probes.and_then(|p| (p.heap_bytes)()),

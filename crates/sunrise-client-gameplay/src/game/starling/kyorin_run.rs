@@ -513,6 +513,18 @@ impl crate::game::ClientGame<'_> {
             section_draw_calls: renderer.map_or(0, |r| r.section_draw_calls as u64),
             mobs: self.common.entities.mobs.len(),
         };
+        #[cfg(target_os = "android")]
+        if let Some(log) = run.capture.detailed_thermal() {
+            log.observe(
+                start,
+                t_ms,
+                sys.sampled_at,
+                sys.battery_celsius,
+                sys.cpu_celsius,
+                sys.thermal_status,
+                crate::android::thermal_guard_observation(),
+            );
+        }
         if !run.capture.record_redraw(
             frame,
             timing,

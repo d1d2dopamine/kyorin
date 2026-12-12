@@ -1516,6 +1516,24 @@ fn thermal_headroom() -> Option<f32> {
         })
 }
 
+struct GuardState {
+    last_poll: Option<std::time::Instant>,
+    status: Option<i32>,
+    cap: Option<i32>,
+}
+
+static THERMAL_GUARD: std::sync::Mutex<GuardState> = std::sync::Mutex::new(GuardState {
+    last_poll: None,
+    status: None,
+    cap: None,
+});
+
+/// Snapshot the actual guard's last decision, without probing or advancing it.
+pub fn thermal_guard_observation() -> Option<(std::time::Instant, Option<i32>, Option<i32>)> {
+    let state = THERMAL_GUARD.try_lock().ok()?;
+    Some((state.last_poll?, state.status, state.cap))
+}
+
 /// Poll Android's thermal status at most once every four seconds. The cap only
 /// lowers the player's limit. Disable via `KYORIN_THERMAL_GUARD=off`.
 pub fn thermal_fps_cap() -> Option<i32> {
@@ -1523,15 +1541,7 @@ pub fn thermal_fps_cap() -> Option<i32> {
     if !*ENABLED.get_or_init(|| std::env::var("KYORIN_THERMAL_GUARD").as_deref() != Ok("off")) {
         return None;
     }
-    struct GuardState {
-        last_poll: Option<std::time::Instant>,
-        cap: Option<i32>,
-    }
-    static STATE: std::sync::Mutex<GuardState> = std::sync::Mutex::new(GuardState {
-        last_poll: None,
-        cap: None,
-    });
-    let Ok(mut state) = STATE.lock() else {
+    let Ok(mut state) = THERMAL_GUARD.lock() else {
         return None;
     };
     let now = std::time::Instant::now();
@@ -1542,7 +1552,8 @@ pub fn thermal_fps_cap() -> Option<i32> {
         return state.cap;
     }
     state.last_poll = Some(now);
-    let Some(status) = thermal_status() else {
+    state.status = thermal_status();
+    let Some(status) = state.status else {
         return state.cap;
     };
     let next = crate::mobile_performance::thermal_cap(status, state.cap);

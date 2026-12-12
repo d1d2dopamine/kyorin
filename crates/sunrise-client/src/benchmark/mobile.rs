@@ -12,6 +12,10 @@ use zip::{ZipWriter, write::SimpleFileOptions};
 mod details;
 pub use details::{detail_enabled, reload_detail_setting, set_detail_enabled};
 
+#[path = "thermal.rs"]
+mod thermal;
+pub use thermal::ThermalTimeline;
+
 static REQUESTED: AtomicBool = AtomicBool::new(false);
 pub fn request() {
     REQUESTED.store(true, Ordering::Release);
@@ -69,6 +73,7 @@ struct SlowInterval {
 
 #[derive(Default)]
 pub struct Capture {
+    thermal: ThermalTimeline,
     scenes: Option<details::Scenes>,
     frames: Vec<Frame>,
     last_redraw: Option<(RedrawTiming, Option<f32>, Option<WaitPhases>)>,
@@ -76,6 +81,10 @@ pub struct Capture {
 }
 
 impl Capture {
+    pub fn detailed_thermal(&mut self) -> Option<&mut ThermalTimeline> {
+        self.details_enabled().then_some(&mut self.thermal)
+    }
+
     /// game_client measures elapsed at redraw entry, then CPU after rendering.
     /// Pair only consecutive starts, using the same conversion as lab_sample.
     pub fn record_redraw(
@@ -206,6 +215,9 @@ impl Capture {
             "thermal_comparison":comparison,"note":"GPU timestamps can lag; null means unavailable. Temperatures are sampled, not measured per frame. Delta also reflects terrain cache and other changes. latest.log records only benchmark stage timings and frame counts."});
         if let Some(scenes) = &self.scenes {
             scenes.append(&mut summary);
+        }
+        if let Some(timeline) = self.thermal.report() {
+            summary["thermal_timeline"] = timeline;
         }
         Ok(summary)
     }
@@ -536,6 +548,43 @@ mod tests {
         assert_eq!(comparison["cold_first_45s"]["battery_max_c"], 32.);
         assert_eq!(comparison["warm_minus_cold_battery_c"], 3.);
         assert_eq!(comparison["warm_minus_cold_fps"], -12.5);
+    }
+
+    #[test]
+    fn detailed_thermal_report_scales_with_sampler_polls_not_frames() {
+        let start = Instant::now();
+        let mut plain = Capture::default();
+        assert!(plain.detailed_thermal().is_none());
+        let mut detailed = Capture::with_details(true);
+        for ms in (0..DURATION_MS).step_by(16) {
+            let at =
+                |interval: u32| start + Duration::from_millis(u64::from(ms / interval * interval));
+            detailed.detailed_thermal().unwrap().observe(
+                start,
+                ms,
+                Some(at(1000)),
+                Some(32.1),
+                Some(55.2),
+                Some(0),
+                Some((at(4000), Some(0), None)),
+            );
+            assert!(detailed.record(frame(ms, 16.)));
+            assert!(plain.record(frame(ms, 16.)));
+        }
+        let summary = |c: &Capture| c.summary("v", &Value::Null, &Value::Null, 285_001).unwrap();
+        let mut report = summary(&detailed);
+        let timeline = report
+            .as_object_mut()
+            .unwrap()
+            .remove("thermal_timeline")
+            .unwrap();
+        assert_eq!(timeline["samples"].as_array().unwrap().len(), 285);
+        assert_eq!(timeline["guard_polls"].as_array().unwrap().len(), 72);
+        assert_eq!(timeline["truncated"], false);
+        assert!(serde_json::to_vec_pretty(&timeline).unwrap().len() < 96 * 1024);
+        let basic = summary(&plain);
+        assert!(basic.get("thermal_timeline").is_none());
+        assert_eq!(basic["thermal_comparison"], report["thermal_comparison"]);
     }
 
     #[test]
