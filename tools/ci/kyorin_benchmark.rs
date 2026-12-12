@@ -125,6 +125,13 @@ fn benchmark_zip_exposes_only_requested_details_and_preserves_frame_data() {
         let mut run = mobile::Capture::with_details(detailed);
         for t in (0..mobile::DURATION_MS).step_by(500) {
             run.record_camera(t, || (7, true));
+            if t == 185_500 {
+                run.scene_dispatched(185_000, 185_017, 8);
+                run.scene_replies_seen(185_049);
+            } else if t == 187_000 {
+                run.scene_dispatched(186_000, 186_006, 2);
+                run.scene_replies_seen(186_025);
+            }
             if let Some(thermal) = run.detailed_thermal() {
                 let at = start + Duration::from_millis(t as u64);
                 thermal.observe(
@@ -155,6 +162,8 @@ fn benchmark_zip_exposes_only_requested_details_and_preserves_frame_data() {
             .unwrap();
         let mut zip = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
         assert_eq!(zip.len(), 3);
+        // BenchmarkFiles.java refuses larger summaries.
+        assert!(zip.by_name("benchmark-summary.json").unwrap().size() <= 131_072);
         let report: Value =
             serde_json::from_reader(zip.by_name("benchmark-summary.json").unwrap()).unwrap();
         let frames = std::io::read_to_string(zip.by_name("frames.jsonl").unwrap()).unwrap();
@@ -163,6 +172,13 @@ fn benchmark_zip_exposes_only_requested_details_and_preserves_frame_data() {
         assert_eq!(report["overall"]["battery_frames"], 0);
         if detailed {
             assert_eq!(baseline.as_ref(), Some(&frames));
+            assert_eq!(
+                report["scene_batches"],
+                serde_json::json!([
+                    {"scheduled_ms":185_000,"dispatch_tick_ms":185_017,"pending_uploads":8,"replies_tick_ms":185_049},
+                    {"scheduled_ms":186_000,"dispatch_tick_ms":186_006,"pending_uploads":2,"replies_tick_ms":186_025}
+                ])
+            );
             let cuts = report["scene_transitions"].as_array().unwrap();
             assert_eq!(cuts.len(), 10);
             assert!(
@@ -179,6 +195,8 @@ fn benchmark_zip_exposes_only_requested_details_and_preserves_frame_data() {
             );
             assert_eq!(thermal["guard_polls"].as_array().unwrap().len(), 72);
         } else {
+            assert!(report.get("scene_batches").is_none());
+            assert!(report.get("scene_batch_note").is_none());
             assert!(report.get("scene_transitions").is_none());
             assert!(report.get("thermal_timeline").is_none());
             baseline = Some(frames);

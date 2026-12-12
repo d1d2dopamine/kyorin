@@ -43,6 +43,11 @@ Review the device details and graphics settings before sharing.
 - `benchmark-summary.json` contains settings, stage results and the comparison
   between flights. `duration_ms` is elapsed time at the finish;
   `planned_duration_ms` is 285000.
+  With **Detailed benchmark** on, `scene_batches` also shows when the test
+  planned each change, which game tick sent it and which tick saw all replies.
+  For example, the forest and water changes are scheduled at 185 and
+  186 seconds. A late reply doesn't tell you when the change appeared on
+  screen or what caused a stutter.
 - `frames.jsonl` contains one row per recorded frame. A missing GPU time means
   the measurement was unavailable, not that the GPU did no work.
 - `latest.log` in this ZIP contains only benchmark stage times and frame counts.

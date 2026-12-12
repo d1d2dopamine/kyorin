@@ -396,6 +396,7 @@ impl crate::game::ClientGame<'_> {
                 run.cancelled |= self.pause || self.client.screen != Screen::Playing;
                 let elapsed = start.elapsed().as_millis() as u64;
                 let ms = u32::try_from(elapsed).unwrap_or(u32::MAX);
+                let waiting = !run.replies.is_empty();
                 let mut failed = false;
                 run.replies.retain(|rx| match rx.try_recv() {
                     Ok((_, Some((true, _)))) => false,
@@ -408,10 +409,13 @@ impl crate::game::ClientGame<'_> {
                 if failed {
                     log::warn!("Benchmark scene command failed (event {})", run.event);
                     run.cancelled = true;
+                } else if waiting && run.replies.is_empty() {
+                    run.capture.scene_replies_seen(ms);
                 }
                 if !run.cancelled
                     && run.replies.is_empty()
-                    && route::EVENTS.get(run.event).is_some_and(|&due| ms >= due)
+                    && let Some(&due) = route::EVENTS.get(run.event)
+                    && ms >= due
                 {
                     let server = self.client.integrated.as_ref().unwrap();
                     for command in route::commands(run.event) {
@@ -424,6 +428,10 @@ impl crate::game::ClientGame<'_> {
                             break;
                         }
                         run.replies.push(rx);
+                    }
+                    if !run.cancelled {
+                        run.capture
+                            .scene_dispatched(due, ms, self.client.pending_uploads.0.len());
                     }
                     run.event += 1;
                 }

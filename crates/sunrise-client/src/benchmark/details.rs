@@ -64,7 +64,18 @@ struct Cut {
     first: Snapshot,
     after_500ms: Option<Snapshot>,
 }
+// The route sends at most one batch at a time and advances only after every
+// command has replied. Never retain command text, coordinates or reply bodies.
+#[derive(Serialize)]
+struct Batch {
+    scheduled_ms: u32,
+    dispatch_tick_ms: u32,
+    pending_uploads: usize,
+    replies_tick_ms: Option<u32>,
+}
+
 pub(super) struct Scenes {
+    batches: Vec<Batch>,
     cuts: Vec<Cut>,
     next: u32,
 }
@@ -73,6 +84,7 @@ impl Capture {
     pub fn with_details(enabled: bool) -> Self {
         Self {
             scenes: enabled.then(|| Scenes {
+                batches: Vec::with_capacity(20), // One per scripted batch in route 1.
                 cuts: Vec::with_capacity(CUTS.len()),
                 next: 0,
             }),
@@ -82,6 +94,27 @@ impl Capture {
 
     pub fn details_enabled(&self) -> bool {
         self.scenes.is_some()
+    }
+
+    /// Called once per scripted event, after the local server accepted the batch.
+    /// Use the tick's existing clock, not a new timer in the frame path.
+    pub fn scene_dispatched(&mut self, scheduled_ms: u32, tick_ms: u32, pending_uploads: usize) {
+        if let Some(s) = &mut self.scenes {
+            s.batches.push(Batch {
+                scheduled_ms,
+                dispatch_tick_ms: tick_ms,
+                pending_uploads,
+                replies_tick_ms: None,
+            });
+        }
+    }
+
+    /// The client noticed the final successful reply on this tick. This is
+    /// neither a server completion timestamp nor proof that a frame drew it.
+    pub fn scene_replies_seen(&mut self, tick_ms: u32) {
+        if let Some(batch) = self.scenes.as_mut().and_then(|s| s.batches.last_mut()) {
+            batch.replies_tick_ms.get_or_insert(tick_ms);
+        }
     }
 
     /// Camera application comes after this frame's streaming update. Only sample
@@ -129,6 +162,10 @@ impl Scenes {
         }
     }
     pub(super) fn append(&self, summary: &mut Value) {
+        summary["scene_batches"] = json!(self.batches);
+        summary["scene_batch_note"] = json!(
+            "scheduled_ms is the route target. dispatch_tick_ms and replies_tick_ms are the clock readings on the ticks that send the batch and observe the last successful reply. pending_uploads counts waiting meshes at dispatch. These are not exact server timings or proof that any change was visible."
+        );
         summary["scene_transitions"] = json!(self.cuts);
         summary["scene_note"] = json!(
             "scheduled_ms is the route boundary. camera_ms is the first camera application, after that redraw's world update; pending_uploads counts waiting meshes and terrain_loading describes near terrain at that point. after_500ms samples again on the first camera update at least 500 ms later in that leg. frame_index is zero-based in frames.jsonl; t_ms is its post-render sample. Null means no matching sample. frame_ms ends before camera application, so inspect subsequent intervals too."
