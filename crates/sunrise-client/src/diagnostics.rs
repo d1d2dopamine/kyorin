@@ -343,12 +343,11 @@ pub fn export_from(home: &Path, player: &Path) -> Result<PathBuf, String> {
                         && !entry.file_type()?.is_symlink()
                         && (name.ends_with(".log")
                             || name.ends_with(".trace")
-                            || (folder == &dir && recording(&name))
+                            || (folder == &dir && (recording(&name) || name == "perf-sessions.json"))
                             || name.starts_with("crash-")
                             || matches!(
                                 name.as_str(),
                                 "android-exits.json"
-                                    | "perf-sessions.json"
                                     | "current-session.json"
                                     | "previous-session.json"
                                     | "last-rust-panic.txt"
@@ -432,11 +431,19 @@ pub fn export_from(home: &Path, player: &Path) -> Result<PathBuf, String> {
             if name.ends_with(".jsonl") && data.last() != Some(&b'\n') {
                 data.truncate(data.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1));
             }
+            let mut scope = if file.parent() == Some(dir.as_path()) {
+                if name == "perf-sessions.json" { "app_setup_history" } else { "app_private" }
+            } else if file.parent() == Some(launcher_logs.as_path()) {
+                "launcher"
+            } else {
+                "selected_profile"
+            };
             if recording(&name) {
                 let header = data.split(|b| *b == b'\n').next().unwrap_or_default();
                 let source = serde_json::from_slice::<Value>(header).ok()
                     .filter(|v| v["type"] == "header")
                     .and_then(|v| v["metadata"]["instance"].as_u64());
+                scope = if source.is_some() { "selected_profile" } else { "legacy_unscoped" };
                 if !source.map_or(allow_unscoped, |id| id == u64::from(slot)) {
                     omitted.push(json!({"reason":"Recording belongs to another profile or has no verifiable profile. Original retained privately."}));
                     continue;
@@ -462,7 +469,7 @@ pub fn export_from(home: &Path, player: &Path) -> Result<PathBuf, String> {
             if included.contains(&name) {
                 continue;
             }
-            let mut detail = json!({"file":name,"source_bytes":source_size,"input_truncated_by_export":source_size>if name.ends_with("summary.txt") { 1024*1024 } else { FILE_LIMIT },"source_modified_ms":modified_ms});
+            let mut detail = json!({"file":name,"scope":scope,"source_bytes":source_size,"input_truncated_by_export":source_size>if name.ends_with("summary.txt") { 1024*1024 } else { FILE_LIMIT },"source_modified_ms":modified_ms});
             let text = if recording(&name) {
                 let (clean, count, mut coverage) = recording_export::prepare(&text);
                 let matches = attempt.path.as_ref() == Some(&file);
@@ -490,8 +497,14 @@ pub fn export_from(home: &Path, player: &Path) -> Result<PathBuf, String> {
             "file_included": attempt_rows.is_some(),
             "sample_rows": attempt_rows,
         });
+        let data_scope = json!({
+            "app_setup_history": "perf-sessions.json aggregates play by graphics setup across launches and may include other profiles. It is not a recording of the selected profile.",
+            "legacy_unscoped": "Older recordings with no profile marker are not attributed to a profile.",
+            "benchmark": "separate_archive",
+            "benchmark_note": "Each Benchmark run has its own ZIP. No Benchmark files are included here."
+        });
         archive.start_file("manifest.json", options)?;
-        archive.write_all(&serde_json::to_vec_pretty(&json!({"schema":1,"version":crate::crash::version(),"source_commit":option_env!("SUNRISE_ANDROID_BUILD_COMMIT"),"included":included,"files":details,"omitted":omitted,"performance_recording":recording,"note":"Logs are bounded tails with best-effort redaction. Review before sharing. Binary Android tombstones contribute a bounded crashed-thread summary; original memory/register dumps are excluded and remain private on device. No account files, worlds or configuration are included."}))?)?;
+        archive.write_all(&serde_json::to_vec_pretty(&json!({"schema":1,"version":crate::crash::version(),"source_commit":option_env!("SUNRISE_ANDROID_BUILD_COMMIT"),"included":included,"files":details,"omitted":omitted,"performance_recording":recording,"data_scope":data_scope,"note":"Logs are bounded tails with best-effort redaction. Review before sharing. Binary Android tombstones contribute a bounded crashed-thread summary; original memory/register dumps are excluded and remain private on device. No account files, worlds or configuration are included."}))?)?;
         archive.finish()?;
         fs::rename(&stage, &path)?;
         Ok(())
@@ -615,6 +628,42 @@ mod tests {
         assert!(log.contains("Vulkan initialized"));
         assert!(!log.contains("secret"));
         drop(zip);
+        fs::remove_dir_all(home).unwrap();
+    }
+    #[test]
+    fn setup_history_is_shared_and_never_sourced_from_profile_logs() {
+        let home = home();
+        let dir = home.join("performance");
+        let archive = dir.join("benchmarks/benchmark.zip");
+        fs::create_dir_all(archive.parent().unwrap()).unwrap();
+        fs::write(&archive, b"separate").unwrap();
+        let shared = dir.join("perf-sessions.json");
+        let history = r#"{"schema":1,"setups":[{"frames":17}]}"#;
+        for slot in 1..=2 {
+            let player = home.join(format!("profiles/profile-{slot}"));
+            fs::create_dir_all(player.join("logs")).unwrap();
+            fs::write(player.join("logs/perf-sessions.json"), "{}").unwrap();
+            fs::write(player.join("logs/latest.log"), format!("slot {slot}")).unwrap();
+            if slot == 2 {
+                fs::write(&shared, history).unwrap();
+            }
+            let file = export_from(&home, &player).unwrap();
+            let mut zip = zip::ZipArchive::new(File::open(file).unwrap()).unwrap();
+            let report: Value = serde_json::from_reader(zip.by_name("manifest.json").unwrap()).unwrap();
+            assert_eq!(report["data_scope"]["benchmark"], "separate_archive");
+            assert!(zip.by_name("benchmark.zip").is_err());
+            let files = report["files"].as_array().unwrap();
+            let scope = |name| files.iter().find(|f| f["file"] == name).unwrap()["scope"].clone();
+            assert_eq!(scope("latest.log"), "selected_profile");
+            if slot == 1 {
+                assert!(zip.by_name("perf-sessions.json").is_err());
+            } else {
+                assert_eq!(scope("perf-sessions.json"), "app_setup_history");
+                assert_eq!(std::io::read_to_string(zip.by_name("perf-sessions.json").unwrap()).unwrap(), history);
+            }
+        }
+        assert_eq!(fs::read_to_string(shared).unwrap(), history);
+        assert_eq!(fs::read(archive).unwrap(), b"separate");
         fs::remove_dir_all(home).unwrap();
     }
     #[test]
