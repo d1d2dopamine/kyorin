@@ -1111,13 +1111,29 @@ impl TouchControls {
                 .values()
                 .any(|(role, _)| matches!(role, Role::Shield))
     }
+    // Android reuses finger IDs. Keep the oldest world contact, not the
+    // lowest ID; a camera drag is only a fallback when no action owns the aim.
+    fn primary_look(&self) -> Option<u64> {
+        self.fingers
+            .iter()
+            .filter_map(|(&id, (role, _))| match role {
+                Role::Look {
+                    since,
+                    dragged,
+                    committed,
+                    ..
+                } => Some((*dragged && !*committed, *since, id)),
+                _ => None,
+            })
+            .min()
+            .map(|(_, _, id)| id)
+    }
     pub fn pointer(&self) -> Option<[f32; 2]> {
         if self.crosshair() {
             return None;
         }
-        self.fingers
-            .values()
-            .find_map(|(r, point)| matches!(r, Role::Look { .. }).then_some(*point))
+        self.primary_look()
+            .and_then(|id| self.fingers.get(&id).map(|(_, point)| *point))
             .or_else(|| {
                 self.last_marker
                     .filter(|(_, t)| t.elapsed() < Duration::from_millis(180))
@@ -1553,33 +1569,32 @@ impl TouchControls {
         self.aim = self.tap_aim.take();
         self.holding_use = false;
         self.holding = false;
-        if !self.crosshair() || self.settings.crosshair_gestures {
-            for (role, point) in self.fingers.values_mut() {
-                if let Role::Look {
-                    start: _,
+        if (!self.crosshair() || self.settings.crosshair_gestures)
+            && let Some(id) = self.primary_look()
+            && let Some((
+                Role::Look {
                     since,
                     dragged,
                     held_use,
                     committed,
-                } = role
-                {
-                    if !*dragged && since.elapsed() >= HOLD_DELAY {
-                        *committed = true;
-                    }
-                    if !*dragged || *committed {
-                        self.aim =
-                            Some(if self.settings.crosshair() || self.projectile_crosshair {
-                                [0.5, 0.5]
-                            } else {
-                                *point
-                            });
-                        if *committed {
-                            self.holding = true;
-                            self.holding_use = *held_use;
-                            state.triggers[if *held_use { 0 } else { 1 }] = 1.0;
-                            break;
-                        }
-                    }
+                    ..
+                },
+                point,
+            )) = self.fingers.get_mut(&id)
+        {
+            if !*dragged && since.elapsed() >= HOLD_DELAY {
+                *committed = true;
+            }
+            if !*dragged || *committed {
+                self.aim = Some(if self.settings.crosshair() || self.projectile_crosshair {
+                    [0.5, 0.5]
+                } else {
+                    *point
+                });
+                if *committed {
+                    self.holding = true;
+                    self.holding_use = *held_use;
+                    state.triggers[if *held_use { 0 } else { 1 }] = 1.0;
                 }
             }
         }
@@ -1587,16 +1602,17 @@ impl TouchControls {
     }
     /// Keep a contextual hold as use even after feeding consumed its last item.
     pub fn latch_use(&mut self) {
-        for (role, _) in self.fingers.values_mut() {
-            if let Role::Look {
-                held_use,
-                committed: true,
-                ..
-            } = role
-            {
-                *held_use = true;
-                break;
-            }
+        if let Some(id) = self.primary_look()
+            && let Some((
+                Role::Look {
+                    held_use,
+                    committed: true,
+                    ..
+                },
+                _,
+            )) = self.fingers.get_mut(&id)
+        {
+            *held_use = true;
         }
         self.holding_use = true;
     }
@@ -3213,6 +3229,35 @@ mod tests {
         assert_eq!(t.poll_state().triggers[1], 0.0);
     }
     #[test]
+    fn two_fingers_keep_the_original_hold_until_release() {
+        for (first, second) in [(7, 1), (1, 7)] {
+            let mut t = TouchControls::default();
+            t.settings.mode = Mode::Tap;
+            let block = [0.6, 0.4];
+            let other = [0.44, 0.35];
+            let now = Instant::now();
+            let hold = |t: &mut TouchControls, id, point, age| {
+                t.update(id, point, true, false);
+                let Some((Role::Look { since, .. }, _)) = t.fingers.get_mut(&id) else {
+                    panic!("expected world contact");
+                };
+                *since = now - Duration::from_millis(age);
+            };
+            hold(&mut t, first, block, 900);
+            assert_eq!(t.poll_state().triggers, [0., 1.]);
+            t.hold_uses_item = true;
+            hold(&mut t, second, other, 300);
+            assert_eq!(t.poll_state().triggers, [0., 1.]);
+            assert_eq!(t.aim, Some(block));
+            assert_eq!(t.pointer(), Some(block));
+            t.update(first, block, false, true);
+            assert_eq!(t.poll_state().triggers, [1., 0.]);
+            assert_eq!(t.aim, Some(other));
+            t.update(second, other, false, true);
+            assert_eq!(t.poll_state().triggers, [0., 0.]);
+        }
+    }
+    #[test]
     fn held_food_survives_drift_and_releases_with_its_owner() {
         let mut t = TouchControls::default();
         t.settings.mode = Mode::Tap;
@@ -3296,6 +3341,7 @@ mod tests {
         for mode in [Mode::Crosshair, Mode::Dpad] {
             let mut t = TouchControls::default();
             t.settings.mode = mode;
+            t.settings.tap_toggle_sneak = false;
             t.toggle_crouch = false;
             let point = t.settings.placement(Control::Sneak).center;
             t.update(1, point, true, false);
