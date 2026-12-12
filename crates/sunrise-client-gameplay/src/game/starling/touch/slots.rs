@@ -192,6 +192,36 @@ struct Down {
     held: bool,
 }
 
+// A display cell is a list item, not an inventory stack. Once a swipe
+// leaves tap slop, even a sideways first movement must never press it.
+#[cfg(any(test, target_os = "android"))]
+fn catalog_swipe(
+    pointer: &mut sunrise_client::touch::TouchPointer,
+    start: &Touch,
+    t: &Touch,
+    slop: f32,
+) -> Option<Vec<WindowEvent>> {
+    let dx = t.location.x as f32 - start.location.x as f32;
+    let dy = t.location.y as f32 - start.location.y as f32;
+    if (dx * dx + dy * dy).sqrt() <= slop {
+        return None;
+    }
+    pointer.prefer_scroll();
+    let now = Instant::now();
+    let mut events = pointer.event(start, slop, now);
+    // Android may coalesce the entire swipe into the lift. Feed its final
+    // displacement before releasing the pointer so it cannot become a tap.
+    let moved = Touch {
+        phase: TouchPhase::Moved,
+        ..*t
+    };
+    events.extend(pointer.event(&moved, slop, now));
+    if t.phase == TouchPhase::Ended {
+        events.extend(pointer.event(t, slop, now));
+    }
+    Some(events)
+}
+
 #[derive(Clone, Copy)]
 struct Picked {
     slot: usize,
@@ -505,6 +535,35 @@ impl crate::game::ClientGame<'_> {
                 }
             }
         }
+        #[cfg(target_os = "android")]
+        if matches!(t.phase, TouchPhase::Moved | TouchPhase::Ended)
+            && let Some(down) = &self.client.touch.slots.down
+            && down.touch.id == t.id
+            && let Some(slot) = down.slot
+            && self.touch_display_slot(slot)
+        {
+            let start = down.touch;
+            let [w, h] = self.touch_size();
+            let slop = sunrise_client::touch::slop(w as f32, h as f32);
+            let scale = self.interface_batch([w, h]).scale;
+            self.client
+                .touch
+                .pointer
+                .set_gui_scale(scale, self.client.settings.mouse_wheel_sensitivity as f32);
+            if let Some(events) = catalog_swipe(&mut self.client.touch.pointer, &start, t, slop) {
+                self.client.touch.slots.down = None;
+                self.client.touch.slots.picked = None;
+                for event in events {
+                    self.handle_window_event(event_loop, id, event, InputOrigin::User);
+                }
+                self.touch_unhover(event_loop, id, t.device_id);
+            } else if t.phase == TouchPhase::Ended {
+                // A tiny drift at a cell border still belongs to the original item.
+                self.client.touch.slots.down = None;
+                self.touch_slot_tap(event_loop, id, t.device_id, Some(slot), start.location);
+            }
+            return true;
+        }
         if let Some(hold) = &self.client.touch.slots.panel_hold
             && hold.finger == t.id
         {
@@ -557,6 +616,13 @@ impl crate::game::ClientGame<'_> {
                     return true;
                 }
                 let (slot, _outside) = self.slot_touch_at(t.location);
+                #[cfg(target_os = "android")]
+                if self.client.touch.pointer.down()
+                    && slot.is_some_and(|s| self.touch_display_slot(s))
+                {
+                    // Another finger is scrolling the catalog.
+                    return true;
+                }
                 let picked = self.client.touch.slots.picked.is_some();
                 let far_outside = slot.is_none() && self.touch_far_outside(&batch, gui);
                 // With a stack picked, only the Creative Destroy Item slot / tab grid or an
@@ -2615,4 +2681,66 @@ fn draw_vanilla_btn(
     let tx = (r[0] + (r[2] - tw) / 2.0).floor();
     let ty = (r[1] + (r[3] - 8.0) / 2.0).floor();
     batch.text(atlas, label, tx, ty, color, true);
+}
+
+#[cfg(test)]
+mod catalog_tests {
+    use super::*;
+    use sunrise_client::touch::TouchPointer;
+    use winit::event::MouseScrollDelta;
+
+    fn finger(phase: TouchPhase, x: f64, y: f64) -> Touch {
+        Touch {
+            device_id: DeviceId::dummy(),
+            id: 1,
+            location: PhysicalPosition::new(x, y),
+            force: None,
+            phase,
+        }
+    }
+
+    fn scroll_pixels(events: &[WindowEvent]) -> f64 {
+        let mut pixels = 0.0;
+        for event in events {
+            match event {
+                WindowEvent::MouseWheel {
+                    delta: MouseScrollDelta::PixelDelta(delta),
+                    ..
+                } => pixels += delta.y,
+                WindowEvent::CursorMoved { .. } => {}
+                _ => panic!("a catalog swipe must never click a display slot"),
+            }
+        }
+        pixels
+    }
+
+    #[test]
+    fn creative_catalog_scroll_can_start_sideways_or_only_arrive_at_lift() {
+        use TouchPhase::*;
+        for (height, scale) in [(720., 2.), (1080., 4.), (1440., 5.)] {
+            let slop = sunrise_client::touch::slop(height * 2., height);
+            let start = finger(Started, 600., 590.);
+            let mut pointer = TouchPointer::default();
+            pointer.set_gui_scale(scale, 1.);
+            let first = finger(Moved, 630., 580.);
+            let end = finger(Ended, 632., 470.);
+            let events = catalog_swipe(&mut pointer, &start, &first, slop).unwrap();
+            let mut pixels = scroll_pixels(&events);
+            assert!(pointer.owns(1));
+            let next = finger(Moved, 632., 470.);
+            pixels += scroll_pixels(&pointer.event(&next, slop, Instant::now()));
+            pixels += scroll_pixels(&pointer.event(&end, slop, Instant::now()));
+            assert!(!pointer.down());
+            assert!((pixels * f64::from(scale) * 18. / 30. + 120.).abs() < 0.01);
+
+            let swipe = catalog_swipe(&mut pointer, &start, &end, slop).unwrap();
+            assert!((scroll_pixels(&swipe) - pixels).abs() < 0.01);
+            assert!(!pointer.down());
+            for dx in [0., 2., f64::from(slop)] {
+                let tap = finger(Ended, 600. + dx, 590.);
+                assert!(catalog_swipe(&mut pointer, &start, &tap, slop).is_none());
+                assert!(!pointer.down());
+            }
+        }
+    }
 }
