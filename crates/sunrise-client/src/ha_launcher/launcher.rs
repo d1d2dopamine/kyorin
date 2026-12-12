@@ -936,7 +936,7 @@ impl ApplicationHandler for Launcher {
         // A paused transfer still needs its terminal message (including
         // cancellation), but its progress panel isn't an animation.
         let was_busy = self.catalog.busy();
-        self.catalog.poll(&self.home);
+        self.dirty |= self.catalog.poll(&self.home);
         self.dirty |= was_busy && !self.catalog.busy();
         self.wardrobe.poll();
         if let Some(notice) = crate::ha_launcher::documents::poll() {

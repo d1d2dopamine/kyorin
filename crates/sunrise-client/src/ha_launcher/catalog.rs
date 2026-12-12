@@ -1,6 +1,8 @@
 //! Mobile launcher state. Browser operations reuse the desktop backend unchanged.
 use crate::ha_launcher::browser::{self, Kind, Project, Query, Source, installed::Installed};
 use serde::{Deserialize, Serialize};
+#[path = "icon_queue.rs"]
+mod icon_queue;
 #[path = "install_gate.rs"]
 mod install_gate;
 use install_gate::InstallGate;
@@ -746,7 +748,7 @@ pub struct Catalog {
     pub render_scale_text: String,
     worker: Option<mpsc::Receiver<Result<Reply, String>>>,
     search_worker: Option<mpsc::Receiver<Result<Vec<Project>, String>>>,
-    icon_worker: Option<mpsc::Receiver<IconData>>,
+    icon_worker: icon_queue::Queue,
     searches: crate::ha_launcher::search_queue::Queue<
         (Page, browser::SourceId, String, usize),
         Vec<Project>,
@@ -839,7 +841,7 @@ impl Catalog {
             render_scale_text: String::new(),
             worker: None,
             search_worker: None,
-            icon_worker: None,
+            icon_worker: Default::default(),
             searches: crate::ha_launcher::search_queue::Queue::new(),
         };
         result.refresh(home);
@@ -850,6 +852,7 @@ impl Catalog {
         kind: Option<crate::ha_launcher::client::content_files::Kind>,
     ) {
         self.searches.cancel_interest();
+        self.icon_worker.clear_pending();
         self.page = Page::Installed;
         self.scroll = 0.0;
         self.editing = None;
@@ -1388,13 +1391,14 @@ impl Catalog {
             let _ = tx.send(job());
         });
     }
-    pub fn poll(&mut self, home: &Path) {
-        if let Some(rx) = &self.icon_worker {
-            while let Ok((key, w, h, rgba, summary)) = rx.try_recv() {
-                self.icons.insert(key.clone(), (w, h, rgba));
-                if let Some(s) = summary.filter(|s| !s.trim().is_empty()) {
-                    self.enriched_summaries.insert(key, s);
-                }
+    /// Return whether a static Library screen has new content to paint.
+    pub fn poll(&mut self, home: &Path) -> bool {
+        let mut changed = false;
+        for (key, w, h, rgba, summary) in self.icon_worker.drain() {
+            changed |= self.page.is_catalog();
+            self.icons.insert(key.clone(), (w, h, rgba));
+            if let Some(s) = summary.filter(|s| !s.trim().is_empty()) {
+                self.enriched_summaries.insert(key, s);
             }
         }
         if let Some(rx) = &self.modal_worker {
@@ -1497,6 +1501,7 @@ impl Catalog {
             self.search_worker = None;
             let visible = self.searches.finish(result.as_ref().ok().cloned());
             if visible && self.page.is_catalog() && !self.busy() {
+                changed = true;
                 match result {
                     Ok(items) => {
                         self.show_results(items);
@@ -1507,6 +1512,7 @@ impl Catalog {
             }
         }
         self.start_search();
+        changed
     }
     fn fetch_icons(&mut self, home: &Path) {
         // Collect both direct icon URLs and Sunrise/bundled items that need a Modrinth name search
@@ -1530,32 +1536,23 @@ impl Catalog {
                 .filter(|u| !u.is_empty());
             tasks.push((p.id.clone(), p.title.clone(), direct, p.kind));
         }
-        if tasks.is_empty() {
-            return;
-        }
         let home = home.to_path_buf();
-        let (tx, rx) = mpsc::channel();
-        self.icon_worker = Some(rx);
-        std::thread::spawn(move || {
-            for (id, title, direct_url, kind) in tasks {
+        self.icon_worker
+            .replace(tasks, move |(id, title, direct_url, kind)| {
                 let mut icon_url = direct_url;
                 let mut found_summary = None;
-                if icon_url.is_none() {
-                    if let Some(hit) = lookup_modrinth_by_name(&title, kind) {
-                        icon_url = hit.icon;
-                        if !hit.summary.trim().is_empty() {
-                            found_summary = Some(hit.summary);
-                        }
+                if icon_url.is_none()
+                    && let Some(hit) = lookup_modrinth_by_name(&title, kind)
+                {
+                    icon_url = hit.icon;
+                    if !hit.summary.trim().is_empty() {
+                        found_summary = Some(hit.summary);
                     }
                 }
-                if let Some(url) = icon_url
-                    && let Ok(path) = browser::images::fetch(&home, &url, browser::images::ROW)
-                    && let Ok((w, h, rgba)) = crate::ha_launcher::client::hud::decode(&path)
-                {
-                    let _ = tx.send((id, w, h, rgba, found_summary));
-                }
-            }
-        });
+                let path = browser::images::fetch(&home, &icon_url?, browser::images::ROW).ok()?;
+                let (w, h, rgba) = crate::ha_launcher::client::hud::decode(&path).ok()?;
+                Some((id, w, h, rgba, found_summary))
+            });
     }
 
     pub fn open_project_modal(
@@ -1741,6 +1738,8 @@ impl Catalog {
         self.searches.cancel_interest();
         if self.page.is_catalog() {
             self.request_search(home, false);
+        } else {
+            self.icon_worker.clear_pending();
         }
     }
     fn request_search(&mut self, home: &Path, refresh: bool) {
@@ -1749,6 +1748,7 @@ impl Catalog {
         }
         if self.page == Page::Mods && self.query.trim().starts_with("https://") {
             self.searches.cancel_interest();
+            self.icon_worker.clear_pending();
             if refresh {
                 self.import_native(home);
             } else {
@@ -1771,6 +1771,7 @@ impl Catalog {
             self.show_results(items);
             self.fetch_icons(home);
         } else {
+            self.icon_worker.clear_pending();
             self.results.clear();
             self.status = "Searching... You can switch tabs while results load.".into();
         }
