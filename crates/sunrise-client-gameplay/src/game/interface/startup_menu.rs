@@ -1257,6 +1257,19 @@ impl Loading {
         self.menu.key_synthetic = was;
     }
 
+    /// Android may take focus without sending the last touch event. Drop the
+    /// finger without clicking, and end any drag that already reached a widget.
+    pub(in crate::game) fn release_menu_pointer(&mut self) {
+        let _ = self.touch_pointer.cancel();
+        self.menu.dragging = false;
+        if let Some(title) = &mut self.menu.title {
+            title.release();
+            title.release_field();
+        }
+        let events = self.menu.options.release();
+        self.menu_option_events(events);
+    }
+
     pub fn menu_event(&mut self, event_loop: &dyn EventLoopCtl, event: WindowEvent) -> Result<()> {
         // The buttons crates add to the title screen show by what is installed now
         // (`sunrise_hooks::title`), as on the game's own title screen.
@@ -1347,13 +1360,7 @@ impl Loading {
             WindowEvent::Focused(false) => {
                 self.menu.modifiers = ModifiersState::empty();
                 self.menu.physical_keys.clear();
-                self.menu.dragging = false;
-                if let Some(title) = &mut self.menu.title {
-                    title.release();
-                    title.release_field();
-                }
-                let events = self.menu.options.release();
-                self.menu_option_events(events);
+                self.release_menu_pointer();
             }
             WindowEvent::KeyboardInput { event, .. }
                 if event.state == ElementState::Pressed && self.menu.pending.is_some() =>

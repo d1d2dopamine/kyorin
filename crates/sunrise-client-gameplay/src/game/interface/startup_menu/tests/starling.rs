@@ -57,6 +57,35 @@ fn loading(receiver: std::sync::mpsc::Receiver<LoaderMsg>) -> Loading {
 }
 
 #[test]
+fn an_interrupted_menu_tap_cannot_click_the_old_row_or_block_the_next_finger() {
+    use sunrise_client::touch::Pointer;
+    use winit::event::TouchPhase;
+
+    let (_, receiver) = std::sync::mpsc::channel();
+    let mut loading = loading(receiver);
+    let now = std::time::Instant::now();
+    for finger in [4, 7] {
+        let old = [40.0, 50.0];
+        let new = [200.0, 300.0];
+        loading.touch_pointer.prefer_scroll();
+        loading
+            .touch_pointer
+            .step(4, TouchPhase::Started, old, 20.0, now);
+        loading.release_menu_pointer();
+        assert!(!loading.touch_pointer.down());
+        let pointer = &mut loading.touch_pointer;
+        assert_eq!(
+            pointer.step(finger, TouchPhase::Started, new, 20.0, now),
+            [Pointer::Move(new)]
+        );
+        assert_eq!(
+            pointer.step(finger, TouchPhase::Ended, new, 20.0, now),
+            [Pointer::Press, Pointer::Release]
+        );
+    }
+}
+
+#[test]
 fn retry_after_a_delivered_failure_reads_the_new_loader_result() {
     let (sender, receiver) = std::sync::mpsc::channel();
     sender

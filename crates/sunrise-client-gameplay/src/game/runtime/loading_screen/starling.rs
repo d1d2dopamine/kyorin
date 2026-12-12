@@ -72,6 +72,10 @@ impl Loading {
     /// The window is going away (Android): its surface goes with it, and the log is flushed
     /// before the system may end the process.
     pub(super) fn suspended(&mut self) {
+        // Suspension can arrive without a preceding Focused(false).
+        if self.touch_pointer.down() {
+            self.release_menu_pointer();
+        }
         #[cfg(target_os = "android")]
         {
             crate::diagnostics::heartbeat("suspended", || serde_json::json!({}));

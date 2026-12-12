@@ -7,6 +7,13 @@ Each checkpoint includes the earlier ones. The links go to test runs, not a
 release. Check the APK job and artifact before installing. A green build
 alone doesn't tell us whether a phone runs faster or stays cooler.
 
+### Since the last test build
+
+- After you return to the title screen or settings, your first tap goes to
+  the row you touch, not the one you were holding when Android interrupted
+  you. A chat shortcut no longer takes the first tap on the next screen.
+  [How to check interrupted touches](docs/android-controls.md#check-interrupted-touches).
+
 ### [`c905d15b`](https://github.com/d1d2dopamine/kyorin/actions/runs/48953632431)
 
 - If Android interrupts a touch in the inventory, the next tap works without

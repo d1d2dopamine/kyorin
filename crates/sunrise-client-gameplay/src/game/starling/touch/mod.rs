@@ -222,6 +222,13 @@ impl Touch {
         true
     }
 
+    fn release_screen_touch(&mut self) {
+        self.chat_finger = None;
+        self.tap_from = None;
+        self.tap_screen = None;
+        let _ = self.pointer.cancel();
+    }
+
     pub(super) fn toggle_quick_move(&mut self) {
         self.slots.toggle_quick_move();
     }
@@ -881,6 +888,11 @@ impl crate::game::ClientGame<'_> {
         }
         let p = [t.location.x as f32, t.location.y as f32];
         if t.phase == TouchPhase::Started {
+            // A chat shortcut can close the screen before its finger lifts.
+            // Android may reuse that ID for the first touch on the new screen.
+            if self.client.touch.chat_finger == Some(t.id) {
+                self.client.touch.chat_finger = None;
+            }
             self.client.touch.tap_from = Some(p);
             self.client.touch.tap_screen = Some(self.screen_mark());
         }
@@ -1952,7 +1964,7 @@ impl crate::game::ClientGame<'_> {
         let actions = self.client.touch.controls.reset();
         self.touch_apply(actions);
         // No window events here: the screen gets them back when the app returns.
-        let _ = self.client.touch.pointer.cancel();
+        self.client.touch.release_screen_touch();
         // The gyroscope rests in the background; the next frame that aims listens again.
         #[cfg(target_os = "android")]
         if std::mem::take(&mut self.client.touch.gyro_on) {
@@ -2572,6 +2584,20 @@ mod keyboard_tap_tests {
 #[cfg(test)]
 mod tap_screen_tests {
     use super::{Screen, ScreenMark, tap_opened_screen};
+
+    #[test]
+    fn interrupting_a_chat_shortcut_discards_its_finger_and_landing() {
+        let mut touch = super::Touch {
+            chat_finger: Some(4),
+            tap_from: Some([10.0, 20.0]),
+            tap_screen: Some(ScreenMark::new(&Screen::Chat, None)),
+            ..Default::default()
+        };
+        touch.release_screen_touch();
+        assert_eq!(touch.chat_finger, None);
+        assert_eq!(touch.tap_from, None);
+        assert_eq!(touch.tap_screen, None);
+    }
 
     #[test]
     fn a_tap_that_opens_create_world_is_not_a_tap_on_its_name_box() {

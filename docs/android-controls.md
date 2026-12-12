@@ -47,6 +47,25 @@ shifts slightly. To turn while jumping, use crosshair mode and enable
 setting lets you drag to look while attacking, placing blocks or using
 an item.
 
+## Check interrupted touches
+
+These checks use the controls in the game. Keep the app open in the
+background so Android resumes it instead of starting it again.
+
+- **Title screen or settings:** Rest a finger on a button without lifting
+  it. Pull down the notification shade with another finger, lift both and
+  dismiss the shade. Tap a different button once. Only that button should
+  respond. Try it once more by switching apps instead of opening the shade.
+- **Chat:** In a local world, touch a shortcut such as **/**. Switch apps
+  before lifting your finger. Return, close chat without sending anything
+  and tap a slot in the inventory. It should respond on the first tap.
+- **Inventory:** Start holding a stack, then interrupt the touch with the
+  notification shade. Returning should not split the stack. Tap a different
+  slot once to check that it responds.
+- **Floating menu:** Hold the floating menu button, switch apps, then come
+  back and swipe across the world. The camera should turn. The menu should
+  stay closed and its button should stay put.
+
 ## Other control options
 
 The control hub includes movement and joystick configuration, aiming and axis
