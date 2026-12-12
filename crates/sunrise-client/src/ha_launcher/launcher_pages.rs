@@ -6603,6 +6603,19 @@ impl Launcher {
             }
             return Ok(());
         }
+        // The skin preview and HUD editor own their multi-touch gestures.
+        // Ordinary buttons and sliders belong to the finger that pressed them.
+        if self.control_editor.is_none() {
+            match (self.primary_touch, t.phase) {
+                (None, TouchPhase::Started) => self.primary_touch = Some(t.id),
+                (Some(id), TouchPhase::Started) if id == t.id => {}
+                (Some(id), TouchPhase::Ended | TouchPhase::Cancelled) if id == t.id => {
+                    self.primary_touch = None;
+                }
+                (Some(id), TouchPhase::Moved) if id == t.id => {}
+                _ => return Ok(()),
+            }
+        }
         self.focus = None;
         self.pending_focus = None;
         if let Some(window) = &self.window {
@@ -6716,7 +6729,11 @@ impl Launcher {
             TouchPhase::Ended => {
                 if ACTIVE_SLIDER_DRAG.with(|c| c.take()).is_some() {
                     self.drag = None;
-                } else if self.drag.take().is_some_and(|drag| !drag.moved) {
+                } else if self.drag.take().is_some_and(|mut drag| {
+                    // Android may coalesce the last move into the release.
+                    drag.update(t.location.x, t.location.y, density as f64);
+                    !drag.moved
+                }) {
                     self.activate(events)?;
                 }
             }

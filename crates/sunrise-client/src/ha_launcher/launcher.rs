@@ -65,6 +65,7 @@ pub(super) struct Launcher {
     list_view: Option<[f32; 3]>,
     pending_focus: Option<pages::Action>,
     drag: Option<gesture::Drag>,
+    primary_touch: Option<u64>,
     chooser: Option<chooser::Chooser>,
     exit_confirmation: bool,
     setup_destination_open: bool,
@@ -261,6 +262,7 @@ impl Launcher {
             list_view: None,
             pending_focus: None,
             drag: None,
+            primary_touch: None,
             chooser: None,
             exit_confirmation: false,
             setup_destination_open: false,
@@ -476,6 +478,7 @@ impl Launcher {
     // A release from the old layout must never activate a new target or move
     // a slider using the old pixel coordinates. Redraw rebuilds the hit map.
     fn cancel_launcher_pointer(&mut self) {
+        self.primary_touch = None;
         self.mouse_down = false;
         self.drag = None;
         pages::clear_slider_input();
@@ -816,6 +819,9 @@ impl ApplicationHandler for Launcher {
     }
     fn device_event(&mut self, events: &ActiveEventLoop, id: DeviceId, event: DeviceEvent) {
         if matches!(event, DeviceEvent::Removed) {
+            self.primary_touch = None;
+            pages::clear_slider_input();
+            self.dirty = true;
             self.mouse_down = false;
             self.drag = None;
         }
