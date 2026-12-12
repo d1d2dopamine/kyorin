@@ -38,6 +38,13 @@ fn shared() -> MutexGuard<'static, Stage> {
 /// with no way back. Their manifest goes aside here, before the load: the load then stops as on a
 /// first start, where Android's setup prepares the resources again. True when it went aside.
 pub fn set_aside_stale(resources: &Path) -> bool {
+    // Limit recovery to the app-owned directory. A custom --resources path
+    // may sit beside unrelated folders, including a player's own backup.
+    if resources == crate::logging::private_home().join("resources")
+        && let Err(error) = install::restore_interrupted(resources)
+    {
+        log::warn!("Kyorin: {error}");
+    }
     let manifest = resources.join("sunrise-resources.json");
     if !manifest.is_file() {
         return false;

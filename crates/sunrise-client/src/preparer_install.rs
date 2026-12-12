@@ -22,6 +22,34 @@ pub(super) fn reset_kit_sources(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Cold start, before workers can publish a replacement. A stop between
+/// renames leaves no live folder. Never promote staging or follow a link.
+pub(super) fn restore_interrupted(resources: &Path) -> Result<bool, String> {
+    match fs::symlink_metadata(resources) {
+        Ok(_) => return Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("Cannot inspect the game files: {e}")),
+    }
+    let mut previous = None;
+    for name in [".resources.starling-previous", "resources.old"] {
+        let path = resources.with_file_name(name);
+        if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir())
+            || !fs::symlink_metadata(path.join("sunrise-resources.json")).is_ok_and(|m| m.is_file())
+        {
+            continue;
+        }
+        if previous.replace(path).is_some() {
+            return Err("Two resource backups found. Neither was moved.".into());
+        }
+    }
+    let Some(backup) = previous else {
+        return Ok(false);
+    };
+    fs::rename(backup, resources)
+        .map_err(|e| format!("Cannot restore game files; the previous copy is intact: {e}"))?;
+    Ok(true)
+}
+
 pub(super) fn activate(made: &Path, destination: &Path) -> Result<(), String> {
     if made == destination {
         return Ok(());
@@ -96,6 +124,40 @@ mod tests {
         reset_kit_sources(&dir).unwrap();
         fs::remove_dir_all(dir).unwrap();
     }
+    #[test]
+    fn cold_start_recovers_a_single_backup_without_replacing_live_files() {
+        for name in [".resources.starling-previous", "resources.old"] {
+            let dir = root();
+            let target = dir.join("resources");
+            let backup = dir.join(name);
+            fs::create_dir(&backup).unwrap();
+            assert!(!restore_interrupted(&target).unwrap());
+            fs::write(backup.join("sunrise-resources.json"), b"previous").unwrap();
+            assert!(restore_interrupted(&target).unwrap());
+            assert!(!restore_interrupted(&target).unwrap());
+            assert_eq!(
+                fs::read(target.join("sunrise-resources.json")).unwrap(),
+                b"previous"
+            );
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn ambiguous_backups_remain_untouched() {
+        let dir = root();
+        for name in [".resources.starling-previous", "resources.old"] {
+            fs::create_dir(dir.join(name)).unwrap();
+            fs::write(dir.join(name).join("sunrise-resources.json"), b"saved").unwrap();
+        }
+        assert!(restore_interrupted(&dir.join("resources")).is_err());
+        assert!(!dir.join("resources").exists());
+        for name in [".resources.starling-previous", "resources.old"] {
+            assert!(dir.join(name).join("sunrise-resources.json").is_file());
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn failed_publish_restores_old_resources_and_a_retry_replaces_them() {
         let dir = root();
