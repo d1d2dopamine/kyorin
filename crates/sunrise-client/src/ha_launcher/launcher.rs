@@ -473,6 +473,17 @@ impl Launcher {
         }
     }
 
+    // A release from the old layout must never activate a new target or move
+    // a slider using the old pixel coordinates. Redraw rebuilds the hit map.
+    fn cancel_launcher_pointer(&mut self) {
+        self.mouse_down = false;
+        self.drag = None;
+        pages::clear_slider_input();
+        self.wardrobe.cancel_gesture();
+        self.targets.clear();
+        self.list_targets.clear();
+    }
+
     fn request_back(&mut self) {
         if crate::ha_launcher::documents::busy() {
             crate::ha_launcher::documents::cancel();
@@ -545,12 +556,7 @@ impl Launcher {
         }
         self.focus = None;
         self.pending_focus = self.exit_confirmation.then_some(pages::Action::Dismiss);
-        self.mouse_down = false;
-        pages::clear_slider_input();
-        self.wardrobe.cancel_gesture();
-        self.targets.clear();
-        self.list_targets.clear();
-        self.drag = None;
+        self.cancel_launcher_pointer();
         if let Err(error) = self.catalog.config.save(&self.home) {
             self.fail(error);
         }
@@ -687,8 +693,7 @@ impl ApplicationHandler for Launcher {
     }
     fn suspended(&mut self, _events: &ActiveEventLoop) {
         crate::ha_launcher::diagnostics::heartbeat("suspended", || serde_json::json!({}));
-        self.drag = None;
-        self.mouse_down = false;
+        self.cancel_launcher_pointer();
         self.quiet_launcher();
         if let Some(renderer) = &mut self.renderer {
             renderer.suspend_surface();
@@ -716,6 +721,7 @@ impl ApplicationHandler for Launcher {
                 Ok(())
             }
             WindowEvent::Resized(size) => {
+                self.cancel_launcher_pointer();
                 if let Some(r) = &mut self.renderer {
                     r.resize(size.width, size.height);
                 }
@@ -735,8 +741,7 @@ impl ApplicationHandler for Launcher {
                 });
                 crate::ha_launcher::client::android_runtime::clear_gamepads();
                 self.controller_repeat = None;
-                self.mouse_down = false;
-                self.drag = None;
+                self.cancel_launcher_pointer();
                 Ok(())
             }
             WindowEvent::MouseInput {
