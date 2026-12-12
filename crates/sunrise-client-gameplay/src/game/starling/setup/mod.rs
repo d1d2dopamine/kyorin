@@ -448,7 +448,7 @@ fn texts(step: &Step) -> (&'static str, String, Option<String>) {
             None,
         ),
         Step::Start if !accounts::OFFLINE => ("Set up Minecraft", "Sign in with the Microsoft account that owns Minecraft: Java Edition, or import prepared files.".into(), None),
-        Step::Start => ("Set up Kyorin", tr("setup.intro").replace("Starling", "Kyorin"), None),
+        Step::Start => ("Set up Kyorin", tr("setup.intro"), None),
         Step::Offline => (
             "Are you sure?",
             "You will not be able to play on most servers! We highly recommend signing in with \
@@ -643,7 +643,7 @@ fn buttons(step: &Step) -> Vec<(String, Action)> {
     }
 }
 fn tr(key: &str) -> String {
-    sunrise_client::lang::get(&format!("starling.account.{key}"))
+    sunrise_client::lang::get(&format!("starling.account.{key}")).replace("Starling", "Kyorin")
 }
 
 fn fit_label(ui: &Ui<'_>, size: f32, text: &str, max: f32) -> String {
