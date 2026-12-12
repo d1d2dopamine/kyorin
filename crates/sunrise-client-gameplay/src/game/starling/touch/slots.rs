@@ -595,9 +595,15 @@ impl crate::game::ClientGame<'_> {
                     let over_drop = self.touch_drop_at(t.location).is_some()
                         || (hover.is_none() && self.touch_far_outside(&batch, gui));
                     if let Some(drag) = &mut self.client.touch.slots.drag {
+                        #[cfg(target_os = "android")]
+                        let entered = hover.is_some() && hover != drag.hover && !over_drop;
                         drag.gui = gui;
                         drag.hover = hover;
                         drag.over_drop = over_drop;
+                        #[cfg(target_os = "android")]
+                        if entered && self.client.mobile.controls.settings.ui_vibrate {
+                            crate::android::ui_pulse(false);
+                        }
                     }
                     return true;
                 }
@@ -1996,6 +2002,11 @@ impl crate::game::ClientGame<'_> {
             |a, b| a.item < b.item || (a.item == b.item && a.count > b.count),
             |stack| &mut stack.count,
         ) else {
+            #[cfg(target_os = "android")]
+            if self.client.mobile.controls.settings.vibrate && self.has_touch() {
+                crate::android::ui_pulse(true);
+            }
+            #[cfg(not(target_os = "android"))]
             self.touch_vibrate(14);
             return;
         };

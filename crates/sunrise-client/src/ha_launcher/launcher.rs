@@ -4,6 +4,8 @@ use crate::ha_launcher::game::{self, Renderer};
 use crate::ha_launcher::skin_head::AvatarHead as _;
 #[path = "chooser.rs"]
 mod chooser;
+#[path = "feedback.rs"]
+mod feedback;
 #[path = "launcher_gesture.rs"]
 mod gesture;
 #[path = "login.rs"]
@@ -39,6 +41,7 @@ pub(super) struct Launcher {
     gui: Option<game::UiResources>,
     gui_loader: Option<std::thread::JoinHandle<std::result::Result<game::UiResources, String>>>,
     pub(super) audio: Option<crate::ha_launcher::client::audio::Audio>,
+    last_cue: Option<Instant>,
     cursor: (f64, f64),
     mouse_down: bool,
     feedback: Option<(pages::Action, Instant)>,
@@ -224,6 +227,7 @@ impl Launcher {
             gui: None,
             gui_loader: None,
             audio: None,
+            last_cue: None,
             cursor: (0.0, 0.0),
             mouse_down: false,
             feedback: None,
@@ -393,7 +397,38 @@ impl Launcher {
         }
     }
 
+    fn play_cue(&mut self, cue: feedback::Cue) {
+        if self.catalog.config.mute_launcher_sounds
+            || self
+                .renderer
+                .as_ref()
+                .is_none_or(|renderer| renderer.suspended)
+        {
+            return;
+        }
+        let audio = self.audio.get_or_insert_with(|| {
+            let settings = crate::ha_launcher::client::settings::Settings::load(
+                &self
+                    .catalog
+                    .config
+                    .game_home(&self.home)
+                    .join("options.txt"),
+            );
+            let mut audio = crate::ha_launcher::client::audio::Audio::for_launcher();
+            audio.master = settings.volumes[0] as f32;
+            audio
+        });
+        if audio.master > 0.0 {
+            audio.resume_output();
+            audio.play_samples(cue.samples(), feedback::RATE, 1.0);
+            self.last_cue = Some(Instant::now());
+        } else {
+            audio.suspend_output();
+        }
+    }
+
     fn request_back(&mut self) {
+        self.play_cue(feedback::Cue::Cancel);
         if crate::ha_launcher::platform::active() && self.control_editor.is_some() {
             crate::ha_launcher::platform::hide();
             return;
@@ -568,6 +603,10 @@ impl ApplicationHandler for Launcher {
     fn suspended(&mut self, _events: &ActiveEventLoop) {
         crate::ha_launcher::diagnostics::heartbeat("suspended", || serde_json::json!({}));
         self.drag = None;
+        self.mouse_down = false;
+        if let Some(audio) = &mut self.audio {
+            audio.suspend_output();
+        }
         if let Some(renderer) = &mut self.renderer {
             renderer.suspend_surface();
         }
@@ -710,6 +749,9 @@ impl ApplicationHandler for Launcher {
             self.dirty = true;
             self.catalog.status = match result {
                 Ok((name, label)) => {
+                    if self.catalog.config.launcher_haptics {
+                        crate::android::ui_pulse(true);
+                    }
                     let _ = crate::android::share_export(&name);
                     format!("Exported {label} ({name}). Choose where to save or share it.")
                 }
@@ -796,8 +838,16 @@ impl ApplicationHandler for Launcher {
             self.edit_text(out);
             self.dirty = true;
         }
-        if let Some(audio) = &mut self.audio {
-            audio.tick(false, &Default::default());
+        if let Some(audio) = &mut self.audio
+            && let Some(since) = self.last_cue
+        {
+            // Stop mixing silence on an idle launcher. Reuse the same stream on the next tap.
+            if since.elapsed() >= Duration::from_secs(1) {
+                audio.suspend_output();
+                self.last_cue = None;
+            } else {
+                audio.tick(false, &Default::default());
+            }
         }
         self.catalog.poll(&self.home);
         self.wardrobe.poll();

@@ -764,6 +764,8 @@ pub struct Ui<'a> {
     pub h: f32,
     /// The cursor in dp.
     pub cursor: (f32, f32),
+    /// Original hit rectangle of the pressed launcher control, in dp.
+    pub pressed: Option<[f32; 4]>,
     /// Physical pixels per dp.
     pub density: f32,
     scale: f32,
@@ -783,6 +785,7 @@ impl<'a> Ui<'a> {
             density,
             scale,
             clip: None,
+            pressed: None,
             batch,
         }
     }

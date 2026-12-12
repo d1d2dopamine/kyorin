@@ -332,6 +332,8 @@ pub(super) enum Action {
     FovDelta(f32),
     // Animation & Diagnostics Modal actions
     ToggleLauncherAnimations,
+    ToggleLauncherSounds,
+    ToggleLauncherHaptics,
     ToggleOpenDirectly,
     ToggleGameAnimations,
     CloseDiagnosticsSummary,
@@ -425,6 +427,30 @@ pub(super) enum Action {
     DownloadKyorinUpdate,
 }
 
+/// One physical pixel at any launcher density; the tap area stays unchanged.
+fn slate_corners(ui: &mut Ui, [x, y, w, h]: [f32; 4]) {
+    if w < 16.0 || h < 16.0 {
+        return;
+    }
+    let line = 1.0 / ui.density;
+    let arm = 6.0;
+    let accent = my3_accent();
+    for left in [true, false] {
+        for top in [true, false] {
+            let edge_x = if left { x } else { x + w - line };
+            let edge_y = if top { y } else { y + h - line };
+            ui.fill(
+                if left { x } else { x + w - arm },
+                edge_y,
+                arm,
+                line,
+                accent,
+            );
+            ui.fill(edge_x, if top { y } else { y + h - arm }, line, arm, accent);
+        }
+    }
+}
+
 pub(super) fn button(
     ui: &mut Ui,
     targets: &mut Vec<([f32; 4], Action)>,
@@ -448,6 +474,8 @@ pub(super) fn button_rounded(
     radius: f32,
 ) {
     let [x, y, w, h] = rect;
+    let depressed = ui.pressed.is_some() && ui.pressed == ui.clip_rect(rect);
+    let y = if depressed { y + 1.5 } else { y };
     ui.rounded(
         x,
         y,
@@ -1106,13 +1134,13 @@ impl Launcher {
         if r.suspended {
             return Ok(());
         }
-        self.targets.clear();
         SLIDER_TRACK_TARGETS.with(|t| t.borrow_mut().clear());
         self.list_targets.clear();
         self.list_view = None;
 
         // Fullscreen MCPE + GoyControl Editor with Draggable Floating Menu Pod
         if let Some(tc) = &mut self.control_editor {
+            self.targets.clear();
             let game_home = self.catalog.config.game_home(&self.home);
             let prev_cwd = std::env::current_dir().ok();
             let _ = std::env::set_current_dir(&game_home);
@@ -1137,6 +1165,20 @@ impl Launcher {
 
         let mut b = HudBatch::scratch([r.config.width, r.config.height]);
         let mut ui = Ui::mobile(&gui.atlas, &mut b, (0.0, 0.0));
+        let held = self.mouse_down || self.drag.as_ref().is_some_and(|drag| !drag.moved);
+        ui.pressed = if held && !crate::ha_launcher::client::ui_theme::motion::reduced_motion() {
+            let density = ui.density;
+            let x = self.cursor.0 as f32 / density;
+            let y = self.cursor.1 as f32 / density;
+            self.targets
+                .iter()
+                .rev()
+                .find(|([l, t, w, h], _)| (*l..*l + *w).contains(&x) && (*t..*t + *h).contains(&y))
+                .map(|(r, _)| *r)
+        } else {
+            None
+        };
+        self.targets.clear();
         // Keep ui.w and ui.h synchronized with Launcher::ui_density(). When the soft keyboard is
         // active, compute ime_top_dp and bias scroll offsets / modal Y positions instead of shrinking ui.h.
         let ime_top_dp = if self.catalog.editing.is_some() {
@@ -1281,6 +1323,9 @@ impl Launcher {
             let ny = nav_start_y + i as f32 * nav_step;
             let nw = sidebar_w - 20.0;
             let selected = *page == self.catalog.page;
+            if selected && !has_any_modal {
+                slate_corners(&mut ui, [nx, ny, nw, nav_h]);
+            }
             let fg = if selected { my3_text() } else { my3_muted() };
             ui.icon(
                 page_icon(*page),
@@ -2341,7 +2386,7 @@ impl Launcher {
         if let Some(index) = self.focus
             && let Some(([x, y, w, h], _)) = self.targets.get(index)
         {
-            ui.border(*x - 2.0, *y - 2.0, *w + 4.0, *h + 4.0, 12.0, my3_accent());
+            slate_corners(&mut ui, [*x - 2.0, *y - 2.0, *w + 4.0, *h + 4.0]);
             self.cursor = (
                 f64::from((x + w / 2.0) * ui.density),
                 f64::from((y + h / 2.0) * ui.density),
@@ -4335,7 +4380,8 @@ impl Launcher {
             }
             SettingsCategory::Launcher => {
                 let c = &self.catalog.config;
-                let count = 11;
+                const COUNT: usize = 13;
+                let count = COUNT;
                 let extra_ime = if ime_top_dp.is_some() { 180.0 } else { 0.0 };
                 let max_scroll =
                     (count as f32 * step_y + extra_ime - (list_bottom - list_top)).max(0.0);
@@ -4353,7 +4399,8 @@ impl Launcher {
                 };
                 let game_anim_off = c.disable_game_animations || touch_cfg.disable_game_animations;
 
-                let rows: [(&str, &str, SettingControl<'_>); 11] = [
+                let ru = opts.language.starts_with("ru");
+                let rows: [(&str, &str, SettingControl<'_>); COUNT] = [
                     (
                         "APPEARANCE, DPI SCALING & MOTION",
                         "Material 3 Expressive theme studio, adaptive phone DPI scaling & animation toggles",
@@ -4372,6 +4419,35 @@ impl Launcher {
                         "Launcher UI scale (Phone DPI)",
                         "Adapts launcher cards, text and buttons to your screen DPI",
                         SettingControl::Button(&ui_scale_str, Action::UiScale, false),
+                    ),
+                    (
+                        if ru {
+                            "Звуки лаунчера"
+                        } else {
+                            "Launcher sounds"
+                        },
+                        if ru {
+                            "Короткие звуки кнопок, вкладок, запуска и отмены"
+                        } else {
+                            "Short sounds for taps, tabs, Play and Back"
+                        },
+                        SettingControl::Toggle(
+                            !c.mute_launcher_sounds,
+                            Action::ToggleLauncherSounds,
+                        ),
+                    ),
+                    (
+                        if ru {
+                            "Вибрация лаунчера"
+                        } else {
+                            "Launcher haptics"
+                        },
+                        if ru {
+                            "Отклик при смене вкладки и завершении резервного копирования"
+                        } else {
+                            "Feel tab changes and completed backups"
+                        },
+                        SettingControl::Toggle(c.launcher_haptics, Action::ToggleLauncherHaptics),
                     ),
                     (
                         "Disable Launcher Animations",
@@ -5620,27 +5696,29 @@ impl Launcher {
         }
         self.feedback = action.map(|action| (action, std::time::Instant::now()));
         self.focus = None;
-        if action.is_some() && crate::ha_launcher::client::official_install::ready(&self.home) {
-            let audio = self.audio.get_or_insert_with(|| {
-                let mut audio = crate::ha_launcher::client::audio::Audio::new(
-                    &crate::ha_launcher::client::resource_source::ResourceSource::directory(
-                        crate::ha_launcher::client::logging::private_home().join("resources"),
-                    ),
-                );
-                let settings = crate::ha_launcher::client::settings::Settings::load(
-                    &self
-                        .catalog
-                        .config
-                        .game_home(&self.home)
-                        .join("options.txt"),
-                );
-                audio.master = settings.volumes[0] as f32;
-                let mut volumes = settings.volumes.map(|gain| gain as f32);
-                volumes[0] = 1.0;
-                crate::ha_launcher::client::settings::set_source_volumes(volumes);
-                audio
-            });
-            audio.play_button_click();
+        if let Some(a) = action {
+            use super::feedback::Cue;
+            let cue = match a {
+                Action::Play => Cue::Play,
+                Action::Page(page) if page != self.catalog.page => Cue::Tab,
+                Action::SettingsCat(cat) if cat != self.catalog.settings_category => Cue::Tab,
+                Action::SetInstalledSubTab(tab) if tab != self.catalog.installed_sub_tab => {
+                    Cue::Tab
+                }
+                Action::Dismiss
+                | Action::CancelInstall
+                | Action::CancelCatalogDownload
+                | Action::CancelLogin
+                | Action::CloseLogin
+                | Action::CloseProjectModal
+                | Action::FmCloseModal
+                | Action::CloseDiagnosticsSummary => Cue::Cancel,
+                _ => Cue::Tap,
+            };
+            if cue == Cue::Tab && self.catalog.config.launcher_haptics {
+                crate::android::ui_pulse(false);
+            }
+            self.play_cue(cue);
         }
         match action {
             Some(Action::PauseInstall) => {
@@ -6464,6 +6542,7 @@ impl Launcher {
                         .join(format!("profile-{profile}"))
                 })?;
                 self.catalog.config.profile = profile;
+                self.audio = None; // Read the new profile’s master volume on the next cue.
                 self.catalog.config.save(&self.home)?;
                 self.catalog.refresh(&self.home);
                 crate::ha_launcher::display::migrate_preferences(&self.catalog.config, &self.home);
@@ -6488,6 +6567,7 @@ impl Launcher {
                     }
                     if self.catalog.config.profile == profile {
                         self.catalog.config.profile = 0;
+                        self.audio = None;
                         self.catalog.config.save(&self.home)?;
                         self.catalog.refresh(&self.home);
                         self.configure_screen();
@@ -6541,6 +6621,23 @@ impl Launcher {
                 } else {
                     "Kyorin opens in the launcher.".into()
                 };
+            }
+            Some(Action::ToggleLauncherSounds) => {
+                self.catalog.config.mute_launcher_sounds =
+                    !self.catalog.config.mute_launcher_sounds;
+                if self.catalog.config.mute_launcher_sounds {
+                    self.audio = None;
+                } else {
+                    self.play_cue(super::feedback::Cue::Tap);
+                }
+                self.catalog.config.save(&self.home)?;
+            }
+            Some(Action::ToggleLauncherHaptics) => {
+                self.catalog.config.launcher_haptics = !self.catalog.config.launcher_haptics;
+                if self.catalog.config.launcher_haptics {
+                    crate::android::ui_pulse(false);
+                }
+                self.catalog.config.save(&self.home)?;
             }
             Some(Action::ToggleLauncherAnimations) => {
                 self.catalog.config.disable_launcher_animations =

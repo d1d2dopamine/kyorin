@@ -1767,25 +1767,24 @@ impl Audio {
         Self::with_device(root, "")
     }
     pub fn with_device(root: &ResourceSource, device_name: &str) -> Self {
-        Self::with_output(root, SoundRegistry::load(root), true, device_name)
+        Self::with_output(root, Some(SoundRegistry::load(root)), true, device_name)
     }
     /// With the sound events already read (`SoundRegistry::load`, on another thread), on the
     /// system's default output (`set_device` moves it).
     pub fn with_registry(root: &ResourceSource, registry: SoundRegistry) -> Self {
-        Self::with_output(root, registry, true, "")
+        Self::with_output(root, Some(registry), true, "")
+    }
+    /// The launcher synthesizes its own short cues, including before resources are installed.
+    pub fn for_launcher() -> Self {
+        Self::with_output(&ResourceSource::default(), None, true, "")
     }
     /// Keep the client's sound registry but open no output device.
     pub fn silent(root: &ResourceSource) -> Self {
-        Self::with_output(root, SoundRegistry::load(root), false, "")
+        Self::with_output(root, Some(SoundRegistry::load(root)), false, "")
     }
     /// Dedicated servers send sound events to clients without opening their sound files.
     pub fn for_server() -> Self {
-        Self::with_output(
-            &ResourceSource::default(),
-            SoundRegistry::default(),
-            false,
-            "",
-        )
+        Self::with_output(&ResourceSource::default(), None, false, "")
     }
     /// The output device asked for (`soundDevice`), empty for the system's default; the
     /// default plays when that one can't be opened, as in vanilla.
@@ -1834,11 +1833,11 @@ impl Audio {
     }
     fn with_output(
         root: &ResourceSource,
-        registry: SoundRegistry,
+        registry: Option<SoundRegistry>,
         output: bool,
         target_device: &str,
     ) -> Self {
-        if output && registry.is_empty() {
+        if output && registry.as_ref().is_some_and(|sounds| sounds.is_empty()) {
             // The game then plays nothing on a working output (#1035, #1076).
             log::warn!(
                 "Sunrise: no sounds in the active resources; prepare the game again in the \
@@ -1871,7 +1870,7 @@ impl Audio {
                 (None, false)
             }
         };
-        let mut engine = SoundEngine::new(registry);
+        let mut engine = SoundEngine::new(registry.unwrap_or_default());
         engine.loaded = live;
         #[cfg(feature = "audio")]
         let cards = if live { card_fingerprint() } else { None };

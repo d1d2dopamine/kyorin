@@ -916,6 +916,15 @@ pub fn take_gyro() -> Option<[f32; 3]> {
     })
 }
 
+/// A single slot/tab tick or two soft pulses on successful completion.
+pub fn ui_pulse(completed: bool) {
+    with_activity(|env, activity| {
+        let completed = jni::objects::JValue::Bool(u8::from(completed));
+        env.call_method(activity, "uiPulse", "(Z)V", &[completed])
+            .map(drop)
+    });
+}
+
 /// A short buzz of the phone (StarlingActivity.vibrate): the touch controls' feedback.
 pub fn vibrate(millis: u32) {
     let millis = jni::objects::JValue::Int(millis.min(1000) as i32);

@@ -124,6 +124,10 @@ pub struct Config {
     #[serde(default)]
     pub disable_launcher_animations: bool,
     #[serde(default)]
+    pub mute_launcher_sounds: bool,
+    #[serde(default)]
+    pub launcher_haptics: bool,
+    #[serde(default)]
     pub disable_game_animations: bool,
     #[serde(default)]
     pub last_name_changed: String,

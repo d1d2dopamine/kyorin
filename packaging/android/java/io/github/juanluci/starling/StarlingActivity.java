@@ -468,6 +468,42 @@ public class StarlingActivity extends NativeActivity {
         }
     }
 
+    @SuppressWarnings("deprecation")
+    private Vibrator phoneMotor() {
+        if (Build.VERSION.SDK_INT >= 31) {
+            VibratorManager motors =
+                (VibratorManager) getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+            return motors == null ? null : motors.getDefaultVibrator();
+        }
+        return (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+    }
+
+    /** Called only for UI events whose app-level feedback setting is enabled. */
+    @SuppressWarnings("deprecation")
+    public void uiPulse(boolean completed) {
+        try {
+            if (android.provider.Settings.System.getInt(getContentResolver(),
+                    android.provider.Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) == 0) {
+                return;
+            }
+            Vibrator motor = phoneMotor();
+            if (motor == null || !motor.hasVibrator()) {
+                return;
+            }
+            boolean adjustable = motor.hasAmplitudeControl();
+            int soft = adjustable ? 64 : VibrationEffect.DEFAULT_AMPLITUDE;
+            VibrationEffect effect = completed
+                    ? VibrationEffect.createWaveform(new long[] {8, 42, 10},
+                            new int[] {soft, 0, adjustable ? 88 : soft}, -1)
+                    : VibrationEffect.createOneShot(6, soft);
+            motor.vibrate(effect, new android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                    .build());
+        } catch (SecurityException | IllegalArgumentException ignored) {
+            // An unavailable or restricted vibration service must not interrupt a tap.
+        }
+    }
+
     /**
      * Buzz the phone itself for `millis` ms at its default strength: the touch controls'
      * feedback (a block broken, a stack split), as Bedrock's. A phone without a motor stays still;
@@ -475,14 +511,7 @@ public class StarlingActivity extends NativeActivity {
      */
     @SuppressWarnings("deprecation")
     public void vibrate(int millis) {
-        Vibrator motor;
-        if (Build.VERSION.SDK_INT >= 31) {
-            VibratorManager motors =
-                (VibratorManager) getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
-            motor = motors == null ? null : motors.getDefaultVibrator();
-        } else {
-            motor = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
-        }
+        Vibrator motor = phoneMotor();
         if (motor == null || !motor.hasVibrator()) {
             return;
         }
