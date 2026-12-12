@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use zip::{ZipWriter, write::SimpleFileOptions};
 
 static REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -35,8 +35,20 @@ pub struct Frame {
     pub mobs: usize,
 }
 
+/// Existing redraw checkpoints. Absolute clocks never enter the report.
+#[derive(Clone, Copy)]
+pub struct RedrawTiming {
+    pub start: Instant,
+    pub cpu_at_redraw: Option<Duration>,
+    pub updated: Instant,
+    pub ticked: Instant,
+}
+
 #[derive(Serialize)]
 struct PreviousRedraw {
+    interval_thread_cpu_ms: Option<f32>,
+    update_wall_ms: f32,
+    tick_wall_ms: f32,
     cpu_ms: f32,
     renderer_wait_ms: Option<f32>,
 }
@@ -51,19 +63,24 @@ struct SlowInterval {
 #[derive(Default)]
 pub struct Capture {
     frames: Vec<Frame>,
-    last_redraw: Option<(Instant, Option<f32>)>,
+    last_redraw: Option<(RedrawTiming, Option<f32>)>,
     slow_intervals: Vec<SlowInterval>,
 }
 
 impl Capture {
     /// game_client measures elapsed at redraw entry, then CPU after rendering.
     /// Pair only consecutive starts, using the same conversion as lab_sample.
-    pub fn record_redraw(&mut self, frame: Frame, start: Instant, wait_ms: Option<f32>) -> bool {
+    pub fn record_redraw(
+        &mut self,
+        frame: Frame,
+        timing: RedrawTiming,
+        wait_ms: Option<f32>,
+    ) -> bool {
         let last = self.last_redraw;
         if !self.record(frame) {
             return false;
         }
-        self.last_redraw = Some((start, wait_ms));
+        self.last_redraw = Some((timing, wait_ms));
         if frame.frame_ms <= 1000. / 30. {
             return true;
         }
@@ -82,10 +99,17 @@ impl Capture {
         }
         let frame_index = self.frames.len() - 1;
         let previous = last.and_then(|(prior, renderer_wait_ms)| {
-            let elapsed = start.checked_duration_since(prior)?;
+            let elapsed = timing.start.checked_duration_since(prior.start)?;
             let prev = self.frames[frame_index - 1];
             (prev.stage == frame.stage && elapsed.as_secs_f32() * 1000. == frame.frame_ms)
                 .then_some(PreviousRedraw {
+                    interval_thread_cpu_ms: timing
+                        .cpu_at_redraw
+                        .zip(prior.cpu_at_redraw)
+                        .and_then(|(end, start)| end.checked_sub(start))
+                        .map(|d| d.as_secs_f32() * 1000.),
+                    update_wall_ms: (prior.updated - prior.start).as_secs_f32() * 1000.,
+                    tick_wall_ms: (prior.ticked - prior.updated).as_secs_f32() * 1000.,
                     cpu_ms: prev.cpu_ms,
                     renderer_wait_ms,
                 })
@@ -164,7 +188,7 @@ impl Capture {
             "source_dirty":option_env!("SUNRISE_ANDROID_BUILD_DIRTY"),"device":device,"graphics":graphics,
             "seed":super::SEED,"duration_ms":elapsed_ms,"planned_duration_ms":DURATION_MS,"stages":stages,"overall":metrics(&self.frames),
             "slow_intervals":self.slow_intervals,
-            "interval_note":"Up to 16 longest intervals above 33.33 ms. frame_index is zero-based in frames.jsonl. frame_ms ends at redraw entry; t_ms and cpu_ms are sampled after rendering. previous is the preceding same-stage redraw if matched, otherwise null. Its cpu_ms excludes measured renderer waits. Neither identifies the cause of a stall.",
+            "interval_note":"Up to 16 longest intervals above 33.33 ms. frame_index is zero-based in frames.jsonl. frame_ms ends at redraw entry; t_ms and cpu_ms are sampled after rendering. previous is the preceding same-stage redraw if matched, otherwise null. cpu_ms is wall time minus renderer_wait_ms. update_wall_ms and tick_wall_ms are wall phases within that redraw. interval_thread_cpu_ms measures redraw-thread CPU between redraw starts, including work outside those phases. It can overlap renderer waits; do not sum these fields or infer the cause of a stall.",
             "thermal_comparison":comparison,"note":"GPU timestamps can lag; null means unavailable. Temperatures are sampled, not measured per frame. Delta also reflects terrain cache and other changes. latest.log records only benchmark stage timings and frame counts."}),
         )
     }
@@ -330,7 +354,6 @@ fn metrics(frames: &[Frame]) -> Value {
 mod tests {
     use super::*;
     use std::io::Read;
-    use std::time::Duration;
     fn frame(t_ms: u32, ms: f32) -> Frame {
         Frame {
             t_ms,
@@ -551,6 +574,46 @@ mod tests {
     }
 
     #[test]
+    fn slow_pair_separates_thread_cpu_from_wall_and_uses_prior_phases() {
+        let mut cap = Capture::default();
+        let base = Instant::now();
+        for (i, cpu) in [Some(0), Some(4), Some(42), None, Some(99), Some(1)]
+            .into_iter()
+            .enumerate()
+        {
+            let start = base + Duration::from_millis(40 * i as u64);
+            let mut f = frame(i as u32 * 40, 40.);
+            f.cpu_ms = 39.;
+            let timing = RedrawTiming {
+                start,
+                cpu_at_redraw: cpu.map(Duration::from_millis),
+                updated: start + Duration::from_millis(1 + i as u64),
+                ticked: start + Duration::from_millis(4 + i as u64),
+            };
+            assert!(cap.record_redraw(f, timing, Some(1.)));
+        }
+        let rows = serde_json::to_value(&cap.slow_intervals).unwrap();
+        assert_eq!(rows[1]["previous"]["cpu_ms"], 39.);
+        assert_eq!(rows[1]["previous"]["interval_thread_cpu_ms"], 4.);
+        assert_eq!(rows[2]["previous"]["interval_thread_cpu_ms"], 38.);
+        assert_eq!(rows[1]["previous"]["update_wall_ms"], 1.);
+        assert_eq!(rows[2]["previous"]["update_wall_ms"], 2.);
+        assert_eq!(rows[2]["previous"]["tick_wall_ms"], 3.);
+        for i in 3..=5 {
+            assert!(rows[i]["previous"]["interval_thread_cpu_ms"].is_null());
+        }
+    }
+
+    fn timing(start: Instant) -> RedrawTiming {
+        RedrawTiming {
+            start,
+            cpu_at_redraw: None,
+            updated: start,
+            ticked: start,
+        }
+    }
+
+    #[test]
     fn slow_intervals_match_redraw_starts_not_sample_timestamps() {
         let mut cap = Capture::default();
         let base = Instant::now();
@@ -563,7 +626,7 @@ mod tests {
         ] {
             let mut f = frame(end, ms);
             f.cpu_ms = cpu;
-            assert!(cap.record_redraw(f, base + Duration::from_millis(start), Some(wait)));
+            assert!(cap.record_redraw(f, timing(base + Duration::from_millis(start)), Some(wait)));
         }
         let rows = serde_json::to_value(&cap.slow_intervals).unwrap();
         assert!(rows[0]["previous"].is_null());
@@ -582,7 +645,7 @@ mod tests {
             let ms = if i == 99 { 200. } else { 40. };
             assert!(cap.record_redraw(
                 frame(i * 40, ms),
-                base + Duration::from_millis(u64::from(i * 40)),
+                timing(base + Duration::from_millis(u64::from(i * 40))),
                 None
             ));
         }

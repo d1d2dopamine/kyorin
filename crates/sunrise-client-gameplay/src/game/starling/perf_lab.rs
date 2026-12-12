@@ -620,12 +620,16 @@ impl crate::game::ClientGame<'_> {
     }
 
     /// Each frame, after it was drawn (`sample`: its time, CPU and GPU ms) or not.
-    pub(super) fn perf_lab_frame(&mut self, sample: Option<(f32, f32, Option<f32>)>) {
+    pub(super) fn perf_lab_frame(
+        &mut self,
+        sample: Option<(f32, f32, Option<f32>)>,
+        timing: benchmark::mobile::RedrawTiming,
+    ) {
         if !self.client.perf_lab.loaded {
             self.client.perf_lab.load();
         }
         if self.kyorin_benchmark_active() {
-            self.kyorin_bench_sample(sample);
+            self.kyorin_bench_sample(sample, timing);
             return;
         }
         self.perf_calibrate_frame();

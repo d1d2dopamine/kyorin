@@ -475,7 +475,11 @@ impl crate::game::ClientGame<'_> {
         }
     }
 
-    pub(super) fn kyorin_bench_sample(&mut self, sample: Option<(f32, f32, Option<f32>)>) {
+    pub(super) fn kyorin_bench_sample(
+        &mut self,
+        sample: Option<(f32, f32, Option<f32>)>,
+        timing: mobile::RedrawTiming,
+    ) {
         let Some((frame_ms, cpu_ms, gpu_ms)) = sample else {
             return;
         };
@@ -503,7 +507,7 @@ impl crate::game::ClientGame<'_> {
         };
         if !run.capture.record_redraw(
             frame,
-            self.client.previous,
+            timing,
             renderer.map(|r| r.last_wait.as_secs_f32() * 1000.),
         ) {
             run.cancelled = true;

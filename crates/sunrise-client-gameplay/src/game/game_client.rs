@@ -2222,7 +2222,15 @@ impl crate::game::ClientGame<'_> {
                     if let Some((frame, cpu, gpu)) = lab_sample {
                         self.stats_frame(frame, cpu, gpu);
                     }
-                    self.perf_lab_frame(lab_sample);
+                    self.perf_lab_frame(
+                        lab_sample,
+                        sunrise_client::benchmark::mobile::RedrawTiming {
+                            start: now,
+                            cpu_at_redraw,
+                            updated,
+                            ticked,
+                        },
+                    );
                     self.limit_frame(limit);
                     let paused = self.pauses_game();
                     if paused != self.common.pause {
