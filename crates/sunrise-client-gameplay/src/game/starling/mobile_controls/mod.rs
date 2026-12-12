@@ -1891,6 +1891,7 @@ impl crate::game::ClientGame<'_> {
             return Ok(true);
         }
         if t.phase == TouchPhase::Cancelled {
+            self.client.touch.cancel_slot_finger(t.id);
             self.android_release_touch_keys(true);
             return Ok(true);
         }

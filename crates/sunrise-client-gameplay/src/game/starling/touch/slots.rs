@@ -147,10 +147,26 @@ pub(super) struct SlotTouch {
     panel_lit: Option<(PanelAction, Instant)>,
 }
 
+#[cfg(any(test, target_os = "android"))]
+impl super::Touch {
+    /// Android consumes Cancelled before slot_touch_event. Forget just this
+    /// finger without clicking, dropping the stack or undoing an earlier pick.
+    pub(in crate::game) fn cancel_slot_finger(&mut self, finger: u64) {
+        let slots = &mut self.slots;
+        slots.down.take_if(|d| d.touch.id == finger);
+        slots.drag.take_if(|d| d.finger == finger);
+        slots.carried_touch.take_if(|c| c.finger == finger);
+        slots.spread.take_if(|s| s.finger == finger);
+        slots.turning.take_if(|(id, _)| *id == finger);
+        slots.panel_hold.take_if(|h| h.finger == finger);
+    }
+}
+
 impl SlotTouch {
     pub(super) fn cancel_sort(&mut self) {
         self.sorting = None;
         self.take_all = None;
+        self.turning = None;
         self.drag = None;
         self.carried_touch = None;
         self.down = None;
@@ -2712,6 +2728,30 @@ mod catalog_tests {
             }
         }
         pixels
+    }
+
+    #[test]
+    fn cancelled_slot_finger_stops_its_hold_but_not_another_fingers_button() {
+        let mut touch = super::super::Touch::default();
+        let start = finger(TouchPhase::Started, 600., 590.);
+        let now = Instant::now();
+        touch.slots.down = Some(Down {
+            touch: start,
+            slot: Some(3),
+            at: now,
+            held: false,
+        });
+        touch.slots.panel_hold = Some(PanelHold {
+            finger: 2,
+            action: PanelAction::Inc,
+            started: now,
+            last_step: now,
+        });
+        touch.cancel_slot_finger(start.id);
+        assert!(touch.slots.down.is_none());
+        assert!(touch.slots.panel_hold.is_some());
+        touch.cancel_slot_finger(2);
+        assert!(touch.slots.panel_hold.is_none());
     }
 
     #[test]
