@@ -323,7 +323,55 @@ pub fn install_resources_zip(path: &Path, resources: &Path) -> Option<Result<Str
 /// manifest takes Sunrise's name, and the next start, finding no stamp of this preparer, sets them
 /// aside and prepares again taking their assets (`preparer::set_aside_stale`).
 fn install_resources(path: &Path, prefix: &str, resources: &Path) -> Result<bool, String> {
+    // The launcher can import again before the game's cold-start recovery runs.
+    // Restore the last published copy even if the new zip turns out to be invalid.
+    let old = sibling(resources, ".old");
+    let existing_dir = |path: &Path| match fs::symlink_metadata(path) {
+        Ok(info) if info.is_dir() => {
+            for marker in [
+                "level.dat",
+                "level.dat_old",
+                "saves",
+                "profiles",
+                "android-launcher.json",
+            ] {
+                if path
+                    .join(marker)
+                    .try_exists()
+                    .map_err(|e| format!("Cannot check for player data: {e}"))?
+                {
+                    return Err(
+                        "This folder contains a world or profile. Import stopped to protect it."
+                            .into(),
+                    );
+                }
+            }
+            Ok(true)
+        }
+        Ok(_) => Err("A file or link blocks the game folder. Nothing was replaced.".to_owned()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("Cannot inspect the game folder: {e}")),
+    };
+    let has_manifest = |path: &Path| {
+        fs::symlink_metadata(path.join("sunrise-resources.json")).is_ok_and(|m| m.is_file())
+    };
     let staged = sibling(resources, ".new");
+    existing_dir(&staged)?;
+    existing_dir(&sibling(&staged, ".part"))?;
+    let live = existing_dir(resources)?;
+    let backup = existing_dir(&old)?;
+    if backup {
+        if !has_manifest(&old) || (live && !has_manifest(resources)) {
+            return Err(
+                "Cannot identify the previous game files. Both folders were left intact.".into(),
+            );
+        }
+        if !live {
+            fs::rename(&old, resources).map_err(|e| {
+                format!("Cannot restore the previous game files. The backup is intact: {e}")
+            })?;
+        }
+    }
     let _ = fs::remove_dir_all(&staged);
     extract_into(path, prefix, &staged, &[])
         .map_err(|e| format!("could not unpack the resources: {e}"))?;
@@ -350,17 +398,27 @@ fn install_resources(path: &Path, prefix: &str, resources: &Path) -> Result<bool
             manifest["data_version"]
         ));
     }
-    let old = sibling(resources, ".old");
-    let _ = fs::remove_dir_all(&old);
-    if resources.exists() {
+    if live && backup {
+        fs::remove_dir_all(&old).map_err(|e| {
+            format!("Cannot retire the old backup. The active files are intact: {e}")
+        })?;
+    }
+    let previous = live || backup;
+    if previous {
         fs::rename(resources, &old).map_err(|e| format!("could not replace the resources: {e}"))?;
     }
-    if let Err(e) = fs::rename(&staged, resources) {
-        // Put the old ones back.
-        let _ = fs::rename(&old, resources);
-        return Err(format!("could not replace the resources: {e}"));
+    if let Err(error) = fs::rename(&staged, resources) {
+        if previous && let Err(restore) = fs::rename(&old, resources) {
+            return Err(format!(
+                "Import failed: {error}. Previous files remain in {}. Restore failed: {restore}",
+                old.display()
+            ));
+        }
+        return Err(format!("Could not install the new resources: {error}"));
     }
-    let _ = fs::remove_dir_all(&old);
+    if previous {
+        let _ = fs::remove_dir_all(&old);
+    }
     Ok(older)
 }
 
@@ -793,6 +851,53 @@ mod tests {
         assert_eq!(done.kind, Kind::Resources);
         assert!(places.resources.join("facts.json").is_file());
         assert!(!places.resources.join("old.txt").exists());
+    }
+
+    #[test]
+    fn failed_retry_recovers_the_previous_import_and_spares_unrelated_folders() {
+        let dir = scratch("retry-resources");
+        let resources = dir.join("resources");
+        let old = dir.join("resources.old");
+        fs::create_dir(&old).unwrap();
+        fs::write(old.join("sunrise-resources.json"), b"previous").unwrap();
+        let zip = dir.join("wrong.zip");
+        zip_of(
+            &zip,
+            &[("sunrise-resources.json", br#"{"data_version":1}"#)],
+        );
+        assert!(install_resources(&zip, "", &resources).is_err());
+        assert_eq!(
+            fs::read(resources.join("sunrise-resources.json")).unwrap(),
+            b"previous"
+        );
+
+        fs::create_dir(&old).unwrap();
+        fs::write(old.join("level.dat"), b"unrelated").unwrap();
+        let manifest = format!(r#"{{"data_version": {}}}"#, sunrise_world::DATA_VERSION);
+        zip_of(&zip, &[("sunrise-resources.json", manifest.as_bytes())]);
+        assert!(install_resources(&zip, "", &resources).is_err());
+        assert_eq!(fs::read(old.join("level.dat")).unwrap(), b"unrelated");
+        assert_eq!(
+            fs::read(resources.join("sunrise-resources.json")).unwrap(),
+            b"previous"
+        );
+    }
+
+    #[test]
+    fn import_never_treats_a_world_as_resource_staging() {
+        for suffix in ["", ".new", ".new.part", ".old"] {
+            let dir = scratch(&format!("protect-world{suffix}"));
+            let resources = dir.join("resources");
+            let other = sibling(&resources, suffix);
+            fs::create_dir(&other).unwrap();
+            fs::write(other.join("level.dat"), b"world").unwrap();
+            fs::write(other.join("sunrise-resources.json"), b"previous").unwrap();
+            let zip = dir.join("game.zip");
+            let manifest = format!(r#"{{"data_version": {}}}"#, sunrise_world::DATA_VERSION);
+            zip_of(&zip, &[("sunrise-resources.json", manifest.as_bytes())]);
+            assert!(install_resources(&zip, "", &resources).is_err());
+            assert_eq!(fs::read(other.join("level.dat")).unwrap(), b"world");
+        }
     }
 
     /// #1065: Starling 0.8.0's prepared resources, with their pack.mcmeta, are the game's files, not a
