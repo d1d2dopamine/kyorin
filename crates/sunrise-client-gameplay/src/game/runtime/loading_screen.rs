@@ -1074,6 +1074,9 @@ impl ApplicationHandler for App {
                 if let App::Loading(loading) = self {
                     if cfg!(target_os = "android") {
                         log::error!("Sunrise: {e}");
+                        // A retry can fail before set_ui clears the Starting screen.
+                        // Let the setup choose its recovery actions on the very next draw.
+                        loading.setup.starting = false;
                         loading.failure = Some(e.to_string());
                         return;
                     }

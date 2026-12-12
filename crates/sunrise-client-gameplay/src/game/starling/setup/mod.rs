@@ -790,7 +790,13 @@ impl Loading {
     pub(super) fn draw_setup(&self, batch: &mut HudBatch, failure: &str) {
         let atlas = match &self.gui {
             Some(gui) => &gui.atlas,
-            None if self.setup.onboarding_pending() => &self.boot,
+            // The skin worker is attempted only once. If it failed to spawn,
+            // unpack or load, the built-in atlas can still draw the recovery UI.
+            None if self.setup.onboarding_pending()
+                || (self.setup.skinned && self.setup.skin.is_none()) =>
+            {
+                &self.boot
+            }
             None => {
                 // The boot screen holds the window while the setup skin loads.
                 let logs = sunrise_client::logging::recent_lines();
