@@ -15,3 +15,6 @@ pub use sunrise_sim::benchmark::{
 pub fn start(requests: Sender<Request>, setup: Setup) {
     sunrise_sim::benchmark::start(requests, setup, crate::telemetry::keep_benchmark);
 }
+
+/// Local benchmark capture and report writer.
+pub mod mobile;

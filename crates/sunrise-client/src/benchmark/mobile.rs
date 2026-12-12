@@ -1,0 +1,270 @@
+//! Local, fixed-route Kyorin benchmark. Never enters the telemetry outbox.
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use zip::{ZipWriter, write::SimpleFileOptions};
+
+static REQUESTED: AtomicBool = AtomicBool::new(false);
+pub fn request() {
+    REQUESTED.store(true, Ordering::Release);
+}
+pub fn take_request() -> bool {
+    REQUESTED.swap(false, Ordering::AcqRel)
+}
+
+pub const DURATION_MS: u32 = 285_000;
+pub const STAGES: [&str; 5] = ["flight", "tnt", "crowd", "forest", "warm_flight"];
+pub fn stage(ms: u32) -> Option<u8> {
+    (ms < DURATION_MS).then_some((ms / 60_000) as u8)
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Frame {
+    pub t_ms: u32,
+    pub stage: u8,
+    pub frame_ms: f32,
+    pub cpu_ms: f32,
+    pub gpu_ms: Option<f32>,
+    pub battery_c: Option<f32>,
+    pub thermal_status: Option<i32>,
+    pub rss_mib: Option<u64>,
+    pub section_draw_calls: u64,
+    pub mobs: usize,
+}
+
+#[derive(Default)]
+pub struct Capture {
+    frames: Vec<Frame>,
+}
+
+impl Capture {
+    pub fn record(&mut self, frame: Frame) -> bool {
+        // More than 340 fps sustained. A runaway producer must not consume unbounded RAM.
+        if self.frames.len() >= 100_000
+            || stage(frame.t_ms).map(|s| s + 1) != Some(frame.stage)
+            || !frame.frame_ms.is_finite()
+            || frame.frame_ms <= 0.0
+            || self
+                .frames
+                .last()
+                .is_some_and(|last| last.t_ms > frame.t_ms)
+        {
+            return false;
+        }
+        self.frames.push(frame);
+        true
+    }
+    pub fn recent(&self) -> &[Frame] {
+        &self.frames[self.frames.len().saturating_sub(120)..]
+    }
+
+    fn summary(&self, version: &str, device: &Value, graphics: &Value) -> io::Result<Value> {
+        let mut stages = Vec::new();
+        for (i, name) in STAGES.iter().enumerate() {
+            let from = self.frames.partition_point(|f| f.stage < i as u8 + 1);
+            let end = self.frames.partition_point(|f| f.stage <= i as u8 + 1);
+            if from == end {
+                return Err(io::Error::other("missing benchmark stage"));
+            }
+            let mut stats = metrics(&self.frames[from..end]);
+            stats["stage"] = json!(i + 1);
+            stats["name"] = json!(name);
+            stages.push(stats);
+        }
+        let cold = metrics(&self.frames[..self.frames.partition_point(|f| f.t_ms < 45_000)]);
+        let warm = &stages[4];
+        let delta = |key: &str| -> Option<f64> { Some(warm[key].as_f64()? - cold[key].as_f64()?) };
+        let comparison = json!({"cold_first_45s":cold,"warm_minus_cold_fps":delta("avg_fps"),
+            "warm_minus_cold_gpu_ms":delta("gpu_ms"),"warm_minus_cold_battery_c":delta("battery_max_c")});
+        Ok(
+            json!({"schema":1,"route":1,"version":version,"source_commit":option_env!("SUNRISE_ANDROID_BUILD_COMMIT"),
+            "source_dirty":option_env!("SUNRISE_ANDROID_BUILD_DIRTY"),"device":device,"graphics":graphics,
+            "seed":super::SEED,"duration_ms":DURATION_MS,"stages":stages,"overall":metrics(&self.frames),
+            "thermal_comparison":comparison,"note":"GPU timestamps can lag; null means unavailable. Temperatures are sampled, not measured per frame. Delta also reflects terrain cache and other changes. Logs are bounded and redacted on a best-effort basis."}),
+        )
+    }
+
+    /// Finalization runs on a worker, with no writes to the selected world's directory.
+    pub fn save(self, version: &str, device: &Value, graphics: &Value) -> Result<PathBuf, String> {
+        let home = crate::logging::private_home().join("performance/benchmarks");
+        crate::logging::flush();
+        let log = crate::logging::player_dir().join("logs/latest.log");
+        let text = if log.symlink_metadata().is_ok_and(|m| m.is_file()) {
+            crate::diagnostics::tail(&log, 512 * 1024)
+                .map(|bytes| crate::diagnostics::redact(&String::from_utf8_lossy(&bytes)))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        self.write(&home, version, device, graphics, &text)
+            .map_err(|e| e.to_string())
+    }
+
+    fn write(
+        &self,
+        dir: &Path,
+        version: &str,
+        device: &Value,
+        graphics: &Value,
+        log: &str,
+    ) -> io::Result<PathBuf> {
+        let summary = self.summary(version, device, graphics)?;
+        std::fs::create_dir_all(dir)?;
+        let version: String = version
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || ".-_".contains(*c))
+            .take(80)
+            .collect();
+        let stamp = chrono::Utc::now().format("%Y%m%d-%H%M");
+        let path = dir.join(format!("benchmark_{version}_{stamp}.zip"));
+        let stage = path.with_extension("partial");
+        if path.try_exists()? {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "benchmark already exists",
+            ));
+        }
+        let file = std::fs::File::create_new(&stage)?;
+        let result = (|| -> io::Result<()> {
+            let mut zip = ZipWriter::new(io::BufWriter::new(file));
+            let opts =
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+            zip.start_file("benchmark-summary.json", opts)?;
+            serde_json::to_writer_pretty(&mut zip, &summary)?;
+            zip.start_file("frames.jsonl", opts)?;
+            for frame in &self.frames {
+                serde_json::to_writer(&mut zip, frame)?;
+                zip.write_all(b"\n")?;
+            }
+            zip.start_file("latest.log", opts)?;
+            zip.write_all(log.as_bytes())?;
+            let mut out = zip.finish()?;
+            out.flush()?;
+            out.get_ref().sync_all()?;
+            std::fs::rename(&stage, &path)
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_file(&stage);
+        }
+        result.map(|_| path)
+    }
+}
+
+fn metrics(frames: &[Frame]) -> Value {
+    if frames.is_empty() {
+        return Value::Null;
+    }
+    let mut times: Vec<f32> = frames.iter().map(|f| f.frame_ms).collect();
+    times.sort_unstable_by(f32::total_cmp);
+    let n = times.len();
+    let rate = |slice: &[f32]| {
+        1000.0 * slice.len() as f64 / slice.iter().map(|&v| f64::from(v)).sum::<f64>()
+    };
+    let avg = |get: fn(&Frame) -> Option<f32>| {
+        let (count, total) = frames
+            .iter()
+            .filter_map(get)
+            .filter(|v| v.is_finite())
+            .fold((0usize, 0.0f64), |(n, v), x| (n + 1, v + f64::from(x)));
+        (count > 0).then(|| total / count as f64)
+    };
+    json!({"frames":n,"avg_fps":rate(&times),"low_1pct_fps":rate(&times[n-n.div_ceil(100)..]),
+        "p95_ms":times[(95*n).div_ceil(100)-1],"p99_ms":times[(99*n).div_ceil(100)-1],"worst_ms":times[n-1],
+        "cpu_ms":avg(|f|Some(f.cpu_ms)),"gpu_ms":avg(|f|f.gpu_ms),
+        "gpu_frames":frames.iter().filter(|f|f.gpu_ms.is_some()).count(),
+        "battery_max_c":frames.iter().filter_map(|f|f.battery_c).filter(|v|v.is_finite()).max_by(f32::total_cmp),
+        "thermal_max":frames.iter().filter_map(|f|f.thermal_status).max(),
+        "rss_max_mib":frames.iter().filter_map(|f|f.rss_mib).max(),
+        "section_draw_calls_avg":avg(|f|Some(f.section_draw_calls as f32)),
+        "mobs_max":frames.iter().map(|f|f.mobs).max()})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+    fn frame(t_ms: u32, ms: f32) -> Frame {
+        Frame {
+            t_ms,
+            stage: stage(t_ms).unwrap() + 1,
+            frame_ms: ms,
+            cpu_ms: 3.,
+            gpu_ms: None,
+            battery_c: None,
+            thermal_status: None,
+            rss_mib: None,
+            section_draw_calls: 0,
+            mobs: 0,
+        }
+    }
+    #[test]
+    fn exact_boundaries_and_tail() {
+        assert_eq!(
+            [0, 59999, 60000, 120000, 180000, 240000, 284999, 285000].map(stage),
+            [
+                Some(0),
+                Some(0),
+                Some(1),
+                Some(2),
+                Some(3),
+                Some(4),
+                Some(4),
+                None
+            ]
+        );
+        let mut frames = vec![frame(0, 10.); 99];
+        frames.push(frame(1000, 100.));
+        let m = metrics(&frames);
+        assert_eq!(m["low_1pct_fps"], 10.);
+        assert_eq!(m["p99_ms"], 10.);
+        assert_eq!(m["worst_ms"], 100.);
+        assert!(m["gpu_ms"].is_null());
+        let mut cap = Capture::default();
+        assert!(!cap.record(frame(0, f32::NAN)));
+        assert!(cap.summary("v", &Value::Null, &Value::Null).is_err());
+    }
+    #[test]
+    fn completed_zip_has_five_stages_and_only_its_own_files() {
+        let mut cap = Capture::default();
+        for (t, ms) in [
+            (0, 10.),
+            (50000, 40.),
+            (60000, 10.),
+            (120000, 10.),
+            (180000, 10.),
+            (240000, 20.),
+        ] {
+            assert!(cap.record(frame(t, ms)));
+        }
+        let dir = std::env::temp_dir().join(format!(
+            "kyorin-bench-test-{}-{}",
+            std::process::id(),
+            crate::diagnostics::timestamp()
+        ));
+        let path = cap
+            .write(&dir, "0.9.1-dev.18", &Value::Null, &Value::Null, "test log")
+            .unwrap();
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+        assert_eq!(zip.len(), 3);
+        let summary: Value =
+            serde_json::from_reader(zip.by_name("benchmark-summary.json").unwrap()).unwrap();
+        assert_eq!(summary["stages"].as_array().unwrap().len(), 5);
+        assert_eq!(summary["thermal_comparison"]["warm_minus_cold_fps"], -50.);
+        assert!(summary["thermal_comparison"]["warm_minus_cold_gpu_ms"].is_null());
+        let mut lines = String::new();
+        zip.by_name("frames.jsonl")
+            .unwrap()
+            .read_to_string(&mut lines)
+            .unwrap();
+        assert_eq!(lines.lines().count(), 6);
+        for line in lines.lines() {
+            serde_json::from_str::<Value>(line).unwrap();
+        }
+        assert_eq!(zip.by_name("latest.log").unwrap().size(), 8);
+        drop(zip);
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+}
