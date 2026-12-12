@@ -488,7 +488,8 @@ impl crate::game::ClientGame<'_> {
         let Some(stage) = mobile::stage(t_ms) else {
             return;
         };
-        if !run.capture.record(Frame {
+        let renderer = self.client.renderer.0.as_ref();
+        let frame = Frame {
             t_ms,
             stage: stage + 1,
             frame_ms,
@@ -497,14 +498,14 @@ impl crate::game::ClientGame<'_> {
             battery_c: sys.battery_celsius,
             thermal_status: sys.thermal_status,
             rss_mib: sys.rss_bytes.map(|n| n >> 20),
-            section_draw_calls: self
-                .client
-                .renderer
-                .0
-                .as_ref()
-                .map_or(0, |r| r.section_draw_calls as u64),
+            section_draw_calls: renderer.map_or(0, |r| r.section_draw_calls as u64),
             mobs: self.common.entities.mobs.len(),
-        }) {
+        };
+        if !run.capture.record_redraw(
+            frame,
+            self.client.previous,
+            renderer.map(|r| r.last_wait.as_secs_f32() * 1000.),
+        ) {
             run.cancelled = true;
         }
     }
@@ -527,8 +528,7 @@ impl crate::game::ClientGame<'_> {
             if let Some(f) = frames.last() {
                 let mut sorted = frames.iter().map(|f| f.frame_ms).collect::<Vec<_>>();
                 sorted.sort_unstable_by(f32::total_cmp);
-                let fps = 1000. * sorted.len() as f32 / sorted.iter().sum::<f32>();
-                let low = 1000. / sorted[(sorted.len() * 99 / 100).min(sorted.len() - 1)];
+                let (fps, low) = mobile::sorted_frame_rates(&sorted);
                 let num = |n: Option<f32>| n.map_or_else(|| "-".into(), |v| format!("{v:.1}"));
                 let t = f.t_ms / 1000;
                 let name = lang::get(&format!(

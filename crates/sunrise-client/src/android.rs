@@ -1500,7 +1500,9 @@ fn thermal() -> Option<&'static Thermal> {
 pub(crate) fn thermal_status() -> Option<i32> {
     let t = thermal()?;
     // SAFETY: the function and the manager came from the NDK (`thermal`).
-    t.status.map(|f| unsafe { f(t.manager) })
+    t.status
+        .map(|f| unsafe { f(t.manager) })
+        .filter(|&status| status >= 0) // ATHERMAL_STATUS_ERROR is -1; zero means no throttling.
 }
 
 fn thermal_headroom() -> Option<f32> {

@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 use zip::{ZipWriter, write::SimpleFileOptions};
 
 static REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -34,13 +35,70 @@ pub struct Frame {
     pub mobs: usize,
 }
 
+#[derive(Serialize)]
+struct PreviousRedraw {
+    cpu_ms: f32,
+    renderer_wait_ms: Option<f32>,
+}
+
+#[derive(Serialize)]
+struct SlowInterval {
+    frame_index: usize,
+    frame_ms: f32,
+    previous: Option<PreviousRedraw>,
+}
+
 #[derive(Default)]
 pub struct Capture {
     frames: Vec<Frame>,
+    last_redraw: Option<(Instant, Option<f32>)>,
+    slow_intervals: Vec<SlowInterval>,
 }
 
 impl Capture {
-    pub fn record(&mut self, frame: Frame) -> bool {
+    /// game_client measures elapsed at redraw entry, then CPU after rendering.
+    /// Pair only consecutive starts, using the same conversion as lab_sample.
+    pub fn record_redraw(&mut self, frame: Frame, start: Instant, wait_ms: Option<f32>) -> bool {
+        let last = self.last_redraw;
+        if !self.record(frame) {
+            return false;
+        }
+        self.last_redraw = Some((start, wait_ms));
+        if frame.frame_ms <= 1000. / 30. {
+            return true;
+        }
+        // Keep only the worst intervals, in capture order, outside the per-frame trace.
+        if self.slow_intervals.len() == 16 {
+            let (index, shortest) = self
+                .slow_intervals
+                .iter()
+                .enumerate()
+                .min_by(|(_, a), (_, b)| a.frame_ms.total_cmp(&b.frame_ms))
+                .unwrap();
+            if frame.frame_ms <= shortest.frame_ms {
+                return true;
+            }
+            self.slow_intervals.remove(index);
+        }
+        let frame_index = self.frames.len() - 1;
+        let previous = last.and_then(|(prior, renderer_wait_ms)| {
+            let elapsed = start.checked_duration_since(prior)?;
+            let prev = self.frames[frame_index - 1];
+            (prev.stage == frame.stage && elapsed.as_secs_f32() * 1000. == frame.frame_ms)
+                .then_some(PreviousRedraw {
+                    cpu_ms: prev.cpu_ms,
+                    renderer_wait_ms,
+                })
+        });
+        self.slow_intervals.push(SlowInterval {
+            frame_index,
+            frame_ms: frame.frame_ms,
+            previous,
+        });
+        true
+    }
+
+    pub fn record(&mut self, mut frame: Frame) -> bool {
         // More than 340 fps sustained. A runaway producer must not consume unbounded RAM.
         if self.frames.len() >= 100_000
             || stage(frame.t_ms).map(|s| s + 1) != Some(frame.stage)
@@ -53,6 +111,8 @@ impl Capture {
         {
             return false;
         }
+        self.last_redraw = None;
+        frame.thermal_status = frame.thermal_status.filter(|&status| status >= 0);
         self.frames.push(frame);
         true
     }
@@ -96,11 +156,15 @@ impl Capture {
         let warm = &stages[4];
         let delta = |key: &str| -> Option<f64> { Some(warm[key].as_f64()? - cold[key].as_f64()?) };
         let comparison = json!({"cold_first_45s":cold,"warm_minus_cold_fps":delta("avg_fps"),
+            "battery_delta_basis":"battery_max_c",
+            "coverage_note":"Battery and thermal status frame counts include cached readings, not independent samples. Battery delta compares the two 45-second peaks, not the first and last readings of the run.",
             "warm_minus_cold_gpu_ms":delta("gpu_ms"),"warm_minus_cold_battery_c":delta("battery_max_c")});
         Ok(
             json!({"schema":1,"route":1,"version":version,"source_commit":option_env!("SUNRISE_ANDROID_BUILD_COMMIT"),
             "source_dirty":option_env!("SUNRISE_ANDROID_BUILD_DIRTY"),"device":device,"graphics":graphics,
             "seed":super::SEED,"duration_ms":elapsed_ms,"planned_duration_ms":DURATION_MS,"stages":stages,"overall":metrics(&self.frames),
+            "slow_intervals":self.slow_intervals,
+            "interval_note":"Up to 16 longest intervals above 33.33 ms. frame_index is zero-based in frames.jsonl. frame_ms ends at redraw entry; t_ms and cpu_ms are sampled after rendering. previous is the preceding same-stage redraw if matched, otherwise null. Its cpu_ms excludes measured renderer waits. Neither identifies the cause of a stall.",
             "thermal_comparison":comparison,"note":"GPU timestamps can lag; null means unavailable. Temperatures are sampled, not measured per frame. Delta also reflects terrain cache and other changes. latest.log records only benchmark stage timings and frame counts."}),
         )
     }
@@ -210,6 +274,19 @@ fn reserve(
     ))
 }
 
+/// Average FPS and 1% low for validated frame times sorted fastest first.
+/// The slowest 1% is rounded up to a whole frame, even in a short HUD window.
+pub fn sorted_frame_rates(times: &[f32]) -> (f64, f64) {
+    if times.is_empty() {
+        return (0., 0.);
+    }
+    let rate = |slice: &[f32]| {
+        1000.0 * slice.len() as f64 / slice.iter().map(|&v| f64::from(v)).sum::<f64>()
+    };
+    let n = times.len();
+    (rate(times), rate(&times[n - n.div_ceil(100)..]))
+}
+
 fn metrics(frames: &[Frame]) -> Value {
     if frames.is_empty() {
         return Value::Null;
@@ -217,9 +294,7 @@ fn metrics(frames: &[Frame]) -> Value {
     let mut times: Vec<f32> = frames.iter().map(|f| f.frame_ms).collect();
     times.sort_unstable_by(f32::total_cmp);
     let n = times.len();
-    let rate = |slice: &[f32]| {
-        1000.0 * slice.len() as f64 / slice.iter().map(|&v| f64::from(v)).sum::<f64>()
-    };
+    let (fps, low) = sorted_frame_rates(&times);
     let avg = |get: fn(&Frame) -> Option<f32>| {
         let (count, total) = frames
             .iter()
@@ -228,12 +303,24 @@ fn metrics(frames: &[Frame]) -> Value {
             .fold((0usize, 0.0f64), |(n, v), x| (n + 1, v + f64::from(x)));
         (count > 0).then(|| total / count as f64)
     };
-    json!({"frames":n,"avg_fps":rate(&times),"low_1pct_fps":rate(&times[n-n.div_ceil(100)..]),
+    let statuses = frames
+        .iter()
+        .filter_map(|f| f.thermal_status)
+        .filter(|&status| status >= 0);
+    let battery = frames
+        .iter()
+        .filter_map(|f| f.battery_c)
+        .filter(|v| v.is_finite());
+    json!({"frames":n,"avg_fps":fps,"low_1pct_fps":low,
         "p95_ms":times[(95*n).div_ceil(100)-1],"p99_ms":times[(99*n).div_ceil(100)-1],"worst_ms":times[n-1],
         "cpu_ms":avg(|f|Some(f.cpu_ms)),"gpu_ms":avg(|f|f.gpu_ms),
         "gpu_frames":frames.iter().filter(|f|f.gpu_ms.is_some()).count(),
-        "battery_max_c":frames.iter().filter_map(|f|f.battery_c).filter(|v|v.is_finite()).max_by(f32::total_cmp),
-        "thermal_max":frames.iter().filter_map(|f|f.thermal_status).max(),
+        "battery_frames":battery.clone().count(),
+        "battery_first_observed_c":battery.clone().next(),
+        "battery_last_observed_c":battery.clone().next_back(),
+        "battery_max_c":battery.max_by(f32::total_cmp),
+        "thermal_status_frames":statuses.clone().count(),
+        "thermal_max":statuses.max(),
         "rss_max_mib":frames.iter().filter_map(|f|f.rss_mib).max(),
         "section_draw_calls_avg":avg(|f|Some(f.section_draw_calls as f32)),
         "mobs_max":frames.iter().map(|f|f.mobs).max()})
@@ -243,6 +330,7 @@ fn metrics(frames: &[Frame]) -> Value {
 mod tests {
     use super::*;
     use std::io::Read;
+    use std::time::Duration;
     fn frame(t_ms: u32, ms: f32) -> Frame {
         Frame {
             t_ms,
@@ -257,6 +345,27 @@ mod tests {
             mobs: 0,
         }
     }
+    #[test]
+    fn hud_and_report_average_the_same_slowest_frames() {
+        let mut capture = Capture::default();
+        assert!(capture.record(frame(0, 500.)));
+        for i in 1..=118 {
+            assert!(capture.record(frame(i, 10.)));
+        }
+        assert!(capture.record(frame(119, 20.)));
+        assert!(capture.record(frame(120, 100.)));
+        let frames = capture.recent();
+        assert_eq!(frames.len(), 120);
+        let mut times = frames.iter().map(|f| f.frame_ms).collect::<Vec<_>>();
+        times.sort_unstable_by(f32::total_cmp);
+        let (fps, low) = sorted_frame_rates(&times);
+        assert_eq!(fps, 120_000. / 1300.);
+        assert_eq!(low, 1000. / 60.);
+        assert_eq!(metrics(frames)["low_1pct_fps"], low);
+        assert_eq!(sorted_frame_rates(&times[20..]).1, 10.);
+        assert_eq!(sorted_frame_rates(&times[19..]).1, low);
+    }
+
     #[test]
     fn exact_boundaries_and_tail() {
         assert_eq!(
@@ -304,6 +413,65 @@ mod tests {
         assert_eq!(report["duration_ms"], 285_700);
         assert_eq!(report["planned_duration_ms"], 285_000);
         assert_eq!(report["stages"][4]["worst_ms"], 1_200.);
+    }
+
+    #[test]
+    fn thermal_errors_are_missing_but_zero_is_a_reading() {
+        let reading = |thermal_status| Frame {
+            thermal_status,
+            ..frame(0, 16.)
+        };
+        let missing = metrics(&[reading(Some(-1)), reading(None)]);
+        assert_eq!(missing["thermal_status_frames"], 0);
+        assert!(missing["thermal_max"].is_null());
+        let mixed = metrics(&[reading(Some(-1)), reading(Some(0)), reading(Some(3))]);
+        assert_eq!(mixed["thermal_status_frames"], 2);
+        assert_eq!(mixed["thermal_max"], 3);
+        let mut cap = Capture::default();
+        for status in [-1, 0, 3] {
+            assert!(cap.record(reading(Some(status))));
+        }
+        assert_eq!(cap.recent()[0].thermal_status, None);
+        assert_eq!(cap.recent()[1].thermal_status, Some(0));
+        assert_eq!(cap.recent()[2].thermal_status, Some(3));
+    }
+
+    #[test]
+    fn battery_comparison_uses_peaks_not_endpoints_or_missing_readings() {
+        let mut cap = Capture::default();
+        for t in (0..285_000).step_by(15_000) {
+            let mut f = frame(t, 16.);
+            f.battery_c = match t {
+                0 => Some(31.),
+                15_000 => Some(34.),
+                30_000 => Some(32.),
+                240_000 => Some(f32::NAN),
+                255_000 => Some(36.),
+                270_000 => Some(35.),
+                _ => None,
+            };
+            f.thermal_status = (t == 0).then_some(0);
+            assert!(cap.record(f));
+        }
+        let report = cap
+            .summary("v", &Value::Null, &Value::Null, 285_000)
+            .unwrap();
+        let comparison = &report["thermal_comparison"];
+        assert_eq!(comparison["warm_minus_cold_battery_c"], 2.);
+        assert_eq!(comparison["battery_delta_basis"], "battery_max_c");
+        assert_eq!(report["overall"]["battery_first_observed_c"], 31.);
+        assert_eq!(report["overall"]["battery_last_observed_c"], 35.);
+        assert_eq!(report["overall"]["thermal_status_frames"], 1);
+        assert_eq!(report["overall"]["thermal_max"], 0);
+        let warm = &report["stages"][4];
+        assert_eq!(warm["battery_frames"], 2);
+        assert_eq!(warm["battery_first_observed_c"], 36.);
+        assert_eq!(warm["thermal_status_frames"], 0);
+        assert!(warm["thermal_max"].is_null());
+        let missing = &report["stages"][1];
+        assert_eq!(missing["battery_frames"], 0);
+        assert!(missing["battery_first_observed_c"].is_null());
+        assert!(missing["battery_last_observed_c"].is_null());
     }
 
     #[test]
@@ -380,5 +548,50 @@ mod tests {
         std::fs::remove_file(partial).unwrap();
         std::fs::remove_file(path).unwrap();
         std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn slow_intervals_match_redraw_starts_not_sample_timestamps() {
+        let mut cap = Capture::default();
+        let base = Instant::now();
+        for (start, end, ms, cpu, wait) in [
+            (0, 40, 35., 7., 33.),
+            (50, 119, 50., 19., 50.),
+            (124, 129, 74., 4., 1.),
+            (225, 228, 40., 2., 1.), // non-rendered redraw between samples
+            (60_000, 60_002, 59_775., 1., 1.), // stage transition
+        ] {
+            let mut f = frame(end, ms);
+            f.cpu_ms = cpu;
+            assert!(cap.record_redraw(f, base + Duration::from_millis(start), Some(wait)));
+        }
+        let rows = serde_json::to_value(&cap.slow_intervals).unwrap();
+        assert!(rows[0]["previous"].is_null());
+        assert_eq!(rows[2]["frame_index"], 2);
+        assert_eq!(rows[2]["previous"]["cpu_ms"], 19.);
+        assert_eq!(rows[2]["previous"]["renderer_wait_ms"], 50.);
+        assert!(rows[3]["previous"].is_null());
+        assert!(rows[4]["previous"].is_null());
+    }
+
+    #[test]
+    fn slow_interval_budget_keeps_late_stalls_in_capture_order() {
+        let mut cap = Capture::default();
+        let base = Instant::now();
+        for i in 0..100 {
+            let ms = if i == 99 { 200. } else { 40. };
+            assert!(cap.record_redraw(
+                frame(i * 40, ms),
+                base + Duration::from_millis(u64::from(i * 40)),
+                None
+            ));
+        }
+        assert_eq!(cap.slow_intervals.len(), 16);
+        assert_eq!(cap.slow_intervals.last().unwrap().frame_index, 99);
+        assert!(
+            cap.slow_intervals
+                .windows(2)
+                .all(|pair| pair[0].frame_index < pair[1].frame_index)
+        );
     }
 }
