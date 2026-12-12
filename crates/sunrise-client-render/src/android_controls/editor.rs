@@ -82,6 +82,8 @@ pub struct Editor {
     pub show_hidden: bool,
     /// Active canvas drag or corner/edge resize operation.
     pub active_drag: Option<(u64, EditorDragKind)>,
+    // A drag previews changes live but must not consume undo/redo until release.
+    drag_original: Option<Box<Settings>>,
     /// Undo history stack (up to 40 snapshots).
     pub undo_stack: Vec<Settings>,
     /// Redo history stack.
@@ -106,6 +108,20 @@ pub struct Editor {
     pub save_create_new_mode: bool,
     /// True when the Back confirmation dialog (`[ Save ]` / `[ Back ]`) is open.
     pub back_confirm_open: bool,
+}
+
+impl Editor {
+    pub fn begin_drag_change(&mut self, current: &Settings) {
+        self.drag_original
+            .get_or_insert_with(|| Box::new(current.clone()));
+    }
+
+    pub fn finish_drag_change(&mut self, current: &Settings) -> Option<Settings> {
+        self.drag_original
+            .take()
+            .filter(|s| **s != *current)
+            .map(|s| *s)
+    }
 }
 
 enum Drag {
@@ -142,6 +158,7 @@ impl TouchControls {
             pod_anim: 1.0,
             show_hidden: true,
             active_drag: None,
+            drag_original: None,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             status_msg: None,
@@ -164,10 +181,23 @@ impl TouchControls {
             back_confirm_open: false,
         });
     }
+    pub fn cancel_editor_finger(&mut self, id: u64) {
+        if self
+            .editor
+            .as_ref()
+            .and_then(|ed| ed.active_drag)
+            .is_some_and(|(owner, _)| owner == id)
+        {
+            self.cancel_editor_gesture();
+        }
+    }
     pub fn cancel_editor_gesture(&mut self) {
         if let Some(editor) = &mut self.editor {
             editor.drag = None;
             editor.active_drag = None;
+            if let Some(original) = editor.drag_original.take() {
+                self.settings = *original;
+            }
         }
     }
     pub fn cancel_editor(&mut self) {
@@ -186,6 +216,7 @@ impl TouchControls {
     /// changes exist, opens the `[ Save ]` `[ Back ]` confirmation dialog;
     /// otherwise closes the editor and returns `true`.
     pub fn request_editor_back(&mut self) -> bool {
+        self.cancel_editor_gesture();
         let Some(e) = self.editor.as_mut() else {
             return true;
         };

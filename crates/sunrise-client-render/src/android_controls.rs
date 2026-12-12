@@ -381,7 +381,11 @@ impl TouchControls {
     /// The surface size. The caller owns `settings`: the game and the launcher
     /// assign them from the player's saved layout, so this never touches disk.
     pub fn viewport(&mut self, width: u32, height: u32) {
-        self.aspect = width.max(1) as f32 / height.max(1) as f32;
+        let aspect = width.max(1) as f32 / height.max(1) as f32;
+        if self.editor.is_some() && (self.aspect != aspect || self.viewport_height_px != height) {
+            self.cancel_editor_gesture();
+        }
+        self.aspect = aspect;
         self.viewport_height_px = height;
     }
     /// Physical-DPI button size factor so touch targets stay ~10-12mm across phones and tablets.
@@ -403,7 +407,11 @@ impl TouchControls {
     /// pixels (left, top, right, bottom): the controls keep out of it (#166). All 0 leaves
     /// every control where it was.
     pub fn safe_insets(&mut self, width: u32, height: u32, insets: [u32; 4]) {
-        self.safe = layout::safe_area(width, height, insets);
+        let safe = layout::safe_area(width, height, insets);
+        if self.editor.is_some() && self.safe != safe {
+            self.cancel_editor_gesture();
+        }
+        self.safe = safe;
     }
     pub fn aspect(&self) -> f32 {
         if self.aspect > 0.0 {

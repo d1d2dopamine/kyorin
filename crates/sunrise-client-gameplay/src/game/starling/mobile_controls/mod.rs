@@ -841,7 +841,7 @@ impl crate::game::ClientGame<'_> {
         }
         if self.client.mobile.controls.editor.is_some() {
             if t.phase == TouchPhase::Cancelled {
-                self.client.mobile.controls.cancel_editor_gesture();
+                self.client.mobile.controls.cancel_editor_finger(t.id);
                 return;
             }
             if sunrise_client::android_control_ui::touch_hud_editor(

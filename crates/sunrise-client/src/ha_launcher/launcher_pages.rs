@@ -6532,7 +6532,7 @@ impl Launcher {
                     (t.location.y as f32 / rh as f32).clamp(0.0, 1.0),
                 ];
                 if t.phase == TouchPhase::Cancelled {
-                    tc.cancel_editor_gesture();
+                    tc.cancel_editor_finger(t.id);
                     return Ok(());
                 }
                 let closed = crate::ha_launcher::client::touch_ui::touch_hud_editor(

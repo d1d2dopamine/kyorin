@@ -4348,10 +4348,17 @@ fn push_undo_snapshot(
     ed: &mut crate::android_controls::Editor,
     current: &crate::android_controls::Settings,
 ) {
+    push_undo(ed, current.clone());
+}
+
+fn push_undo(
+    ed: &mut crate::android_controls::Editor,
+    snapshot: crate::android_controls::Settings,
+) {
     if ed.undo_stack.len() >= 40 {
         ed.undo_stack.remove(0);
     }
-    ed.undo_stack.push(current.clone());
+    ed.undo_stack.push(snapshot);
     ed.redo_stack.clear();
 }
 
@@ -6988,7 +6995,7 @@ fn touch_hud_editor_at(
                         return false;
                     }
                     *moved = true;
-                    push_undo_snapshot(&mut ed, &tc.settings);
+                    ed.begin_drag_change(&tc.settings);
                     ed.active_drag = Some((id, kind));
                 }
                 match kind {
@@ -7004,6 +7011,7 @@ fn touch_hud_editor_at(
                             moved = true;
                         }
                         if moved {
+                            ed.begin_drag_change(&tc.settings);
                             tc.settings.floating_menu_pos = [
                                 (nx / w.max(1.0)).clamp(0.04, 0.92),
                                 (ny / h.max(1.0)).clamp(0.02, 0.90),
@@ -7182,7 +7190,14 @@ fn touch_hud_editor_at(
                         }
                     }
                 }
+                if ended && let Some(original) = ed.finish_drag_change(&tc.settings) {
+                    push_undo(&mut ed, original);
+                }
             }
+            return false;
+        }
+        // A second finger must not take over a drag or save a half-edited layout.
+        if ed.active_drag.is_some() {
             return false;
         }
 
@@ -7512,7 +7527,7 @@ fn touch_hud_editor_at(
                             let rx = wx + 12.0 + i as f32 * (cw3 + 8.0);
                             let rect = [rx, cards_y, cw3, card_h];
                             if inside(rect) {
-                                push_undo_snapshot(&mut ed, &tc.settings);
+                                ed.begin_drag_change(&tc.settings);
                                 let t =
                                     ((p[0] - (rx + 12.0)) / (cw3 - 24.0).max(16.0)).clamp(0.0, 1.0);
                                 apply_props_slider(tc, &ed, 0, i, t);
@@ -7592,7 +7607,7 @@ fn touch_hud_editor_at(
                             let rx = wx + 12.0 + i as f32 * (cw3 + 8.0);
                             let rect = [rx, cards_y, cw3, card_h];
                             if inside(rect) {
-                                push_undo_snapshot(&mut ed, &tc.settings);
+                                ed.begin_drag_change(&tc.settings);
                                 let t =
                                     ((p[0] - (rx + 12.0)) / (cw3 - 24.0).max(16.0)).clamp(0.0, 1.0);
                                 apply_props_slider(tc, &ed, 1, i, t);
@@ -7654,7 +7669,7 @@ fn touch_hud_editor_at(
                         let sz_x = wx + 12.0 + hw + 8.0;
                         let sz_rect = [sz_x, area_y, hw, 38.0];
                         if inside(sz_rect) {
-                            push_undo_snapshot(&mut ed, &tc.settings);
+                            ed.begin_drag_change(&tc.settings);
                             let t =
                                 ((p[0] - (sz_x + 10.0)) / (hw - 20.0).max(16.0)).clamp(0.0, 1.0);
                             apply_props_slider(tc, &ed, 2, 0, t);
@@ -7728,7 +7743,11 @@ fn touch_hud_editor_at(
                         let rx = wx + 12.0 + i as f32 * (cw3 + 8.0);
                         let rect = [rx, cards_y, cw3, card_h];
                         if inside(rect) {
-                            push_undo_snapshot(&mut ed, &tc.settings);
+                            if i == 0 {
+                                ed.begin_drag_change(&tc.settings);
+                            } else {
+                                push_undo_snapshot(&mut ed, &tc.settings);
+                            }
                             let sign = if p[0] < rx + cw3 * 0.5 { -1.0 } else { 1.0 };
                             match i {
                                 0 => {
@@ -7838,7 +7857,7 @@ fn touch_hud_editor_at(
                         let rx = wx + 12.0 + i as f32 * (cw3 + 8.0);
                         let rect = [rx, cards_y, cw3, card_h];
                         if inside([rx, cards_y - 2.0, cw3, card_h + 4.0]) {
-                            push_undo_snapshot(&mut ed, &tc.settings);
+                            ed.begin_drag_change(&tc.settings);
                             let t = ((p[0] - (rx + 10.0)) / (cw3 - 20.0).max(16.0)).clamp(0.0, 1.0);
                             apply_props_slider(tc, &ed, 1, i, t);
                             ed.active_drag = Some((
@@ -7858,7 +7877,7 @@ fn touch_hud_editor_at(
                         let rx = wx + 12.0 + i as f32 * (cw3 + 8.0);
                         let rect = [rx, row2_y, cw3, card_h];
                         if inside([rx, row2_y - 2.0, cw3, card_h + 4.0]) {
-                            push_undo_snapshot(&mut ed, &tc.settings);
+                            ed.begin_drag_change(&tc.settings);
                             let t = ((p[0] - (rx + 10.0)) / (cw3 - 20.0).max(16.0)).clamp(0.0, 1.0);
                             apply_props_slider(tc, &ed, 1, 3 + i, t);
                             ed.active_drag = Some((
@@ -8342,6 +8361,44 @@ mod tests {
             assert!(ed.undo_stack.is_empty());
             assert_eq!(tc.settings, ed.original);
         }
+    }
+
+    #[test]
+    fn interrupted_hud_drag_restores_only_that_gesture_and_keeps_history() {
+        use crate::android_controls::{CustomButton, Placement, TouchControls};
+        let mut tc = TouchControls::default();
+        tc.viewport(640, 360);
+        let mut key = CustomButton::new("key.mouse.left".into(), 0);
+        key.layouts = [Placement::new(0.65, 0.50, 0.11); 3];
+        tc.settings.custom_buttons = vec![key];
+        tc.open_editor();
+        let touch = |tc: &mut TouchControls, id, point, started, ended| {
+            super::touch_hud_editor_at(tc, [640., 360.], id, point, started, ended)
+        };
+        touch(&mut tc, 7, [0.65, 0.50], true, false);
+        touch(&mut tc, 7, [0.55, 0.47], false, true);
+        let previous = tc.settings.clone();
+        let pos = tc.custom_placement(0).center;
+        let ed = tc.editor.as_mut().unwrap();
+        assert_eq!(ed.undo_stack.len(), 1);
+        ed.redo_stack.push(ed.original.clone());
+
+        touch(&mut tc, 7, pos, true, false);
+        touch(&mut tc, 7, [0.42, 0.60], false, false);
+        assert_ne!(tc.settings, previous);
+        touch(&mut tc, 9, [0.42, 0.60], true, false);
+        tc.cancel_editor_finger(9);
+        assert!(matches!(
+            tc.editor.as_ref().unwrap().active_drag,
+            Some((7, _))
+        ));
+        tc.viewport(360, 640);
+        touch(&mut tc, 7, [0.23, 0.82], false, true);
+        let ed = tc.editor.as_ref().unwrap();
+        assert_eq!(tc.settings, previous);
+        assert!(ed.active_drag.is_none());
+        assert_eq!(ed.undo_stack.len(), 1);
+        assert_eq!(ed.redo_stack.len(), 1);
     }
 
     #[test]

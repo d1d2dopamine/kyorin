@@ -485,6 +485,9 @@ impl Launcher {
     // A release from the old layout must never activate a new target or move
     // a slider using the old pixel coordinates. Redraw rebuilds the hit map.
     fn cancel_launcher_pointer(&mut self) {
+        if let Some(tc) = &mut self.control_editor {
+            tc.cancel_editor_gesture();
+        }
         self.primary_touch = None;
         self.mouse_down = false;
         self.drag = None;
