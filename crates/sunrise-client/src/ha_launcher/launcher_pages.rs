@@ -3339,68 +3339,86 @@ impl Launcher {
     ) {
         let cat = self.catalog.settings_category;
         if cat == SettingsCategory::Overview {
+            let wide = content_w >= 610.0;
+            let title_y = 63.0 + slide_y;
+            let lead = if wide {
+                (content_w * 0.30).min(260.0)
+            } else {
+                0.0
+            };
             ui.text(
                 Face::SemiBold,
-                20.0,
+                22.0,
                 content_x,
-                62.0 + slide_y,
+                title_y,
                 my3_text(),
                 "Settings",
             );
-
-            let cards: [(Icon, &str, &str, Action); 6] = [
+            let version = format!("Kyorin {}", self.app_version);
+            if wide {
+                ui.text_clipped(
+                    Face::Regular,
+                    13.0,
+                    content_x,
+                    title_y + 37.0,
+                    lead - 18.0,
+                    my3_muted(),
+                    &version,
+                );
+            } else {
+                let v = ui.fit_text(Face::Regular, 12.0, &version, content_w - 115.0);
+                let vx = content_x + content_w - ui.measure(Face::Regular, 12.0, &v);
+                ui.text(Face::Regular, 12.0, vx, title_y + 10.0, my3_muted(), &v);
+            }
+            let entries = [
                 (
-                    Icon::Monitor,
                     "Video",
-                    "Rendering, resolution and performance",
+                    "Renderer, resolution and frame rate",
                     Action::SettingsCat(SettingsCategory::Video),
                 ),
                 (
-                    Icon::Gear,
-                    "Launcher",
-                    "Themes, sound and scale",
-                    Action::SettingsCat(SettingsCategory::Launcher),
-                ),
-                (
-                    Icon::Gamepad,
                     "Controls",
-                    "Touch layout, sensitivity and presets",
+                    "Touch, keyboard and gamepad",
                     Action::SettingsCat(SettingsCategory::Controls),
                 ),
                 (
-                    Icon::Flask,
+                    "Edit HUD",
+                    "Move and resize touch controls",
+                    Action::OpenControlEditor,
+                ),
+                (
+                    "Launcher",
+                    "Profiles, sound and appearance",
+                    Action::SettingsCat(SettingsCategory::Launcher),
+                ),
+                ("Account", "Sign in or switch accounts", Action::Account),
+                (
+                    "Diagnostics",
+                    "Reports, benchmarks and saves",
+                    Action::SettingsCat(SettingsCategory::Diagnostics),
+                ),
+                (
                     "Experimental",
                     "Features still in testing",
                     Action::SettingsCat(SettingsCategory::Experimental),
                 ),
-                (
-                    Icon::Terminal,
-                    "Diagnostics",
-                    "Benchmark, reports and saved worlds",
-                    Action::SettingsCat(SettingsCategory::Diagnostics),
-                ),
-                (
-                    Icon::MicrosoftGrid,
-                    "Account",
-                    "Sign in or switch accounts",
-                    Action::Account,
-                ),
             ];
-
-            let top = 96.0 + slide_y;
+            let top = if wide { title_y } else { title_y + 37.0 };
             let bottom = h - 44.0;
-            let columns = if content_w >= 480.0 { 2 } else { 1 };
-            let gap = if columns == 2 { 24.0 } else { 0.0 };
-            let width = (content_w - gap) / columns as f32;
-            let rows = cards.len().div_ceil(columns);
-            let step = ((bottom - top) / rows as f32).clamp(54.0, 82.0);
-            let max_scroll = (rows as f32 * step - (bottom - top)).max(0.0);
+            let x = content_x + lead;
+            let width = content_w - lead;
+            let inline = width >= 407.0;
+            let step = if inline {
+                ((bottom - top) / entries.len() as f32).clamp(43.0, 62.0)
+            } else {
+                ((bottom - top) / entries.len() as f32).clamp(54.0, 71.0)
+            };
+            let max_scroll = (entries.len() as f32 * step - (bottom - top)).max(0.0);
             self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
             self.list_view = Some([top, bottom, max_scroll]);
-            ui.set_clip(Some([content_x, top, content_w, (bottom - top).max(1.0)]));
-            for (idx, (icon, title, subtitle, action)) in cards.into_iter().enumerate() {
-                let x = content_x + (idx % columns) as f32 * (width + gap);
-                let y = top + (idx / columns) as f32 * step - self.catalog.scroll;
+            ui.set_clip(Some([x, top, width, (bottom - top).max(1.0)]));
+            for (i, (title, help, action)) in entries.into_iter().enumerate() {
+                let y = top + step * i as f32 - self.catalog.scroll;
                 let rect = [x, y, width, step];
                 self.list_targets.push((rect, action));
                 let Some(hit) = ui.clip_rect(rect) else {
@@ -3409,63 +3427,59 @@ impl Launcher {
                 if ui.pressed == Some(hit) {
                     ui.fill(x, y, width, step, my3_surface_high());
                 }
-                ui.fill(x, y, width, 1.0, my3_border());
-                ui.icon(icon, x + 5.0, y + (step - 19.0) * 0.5, 19.0, my3_muted());
-                let name = ui.fit_text(Face::SemiBold, 15.0, title, width - 58.0);
-                let info = ui.fit_text(Face::Regular, 12.0, subtitle, width - 42.0);
-                let text_y = y + (step - 40.0) * 0.5;
-                ui.text(Face::SemiBold, 15.0, x + 35.0, text_y, my3_text(), &name);
-                ui.text(
+                let ty = y + (step - if inline { 22.0 } else { 40.0 }) * 0.5;
+                ui.text(Face::Medium, 15.0, x, ty, my3_text(), title);
+                let info_x = if inline { x + 130.0 } else { x };
+                ui.text_clipped(
                     Face::Regular,
-                    12.0,
-                    x + 35.0,
-                    text_y + 22.0,
+                    12.5,
+                    info_x,
+                    ty + if inline { 2.0 } else { 21.0 },
+                    x + width - info_x - 26.0,
                     my3_muted(),
-                    &info,
+                    help,
                 );
                 ui.icon(
                     Icon::ArrowRight,
                     x + width - 18.0,
-                    text_y + 4.0,
-                    13.0,
+                    y + (step - 15.0) * 0.5,
+                    15.0,
                     my3_muted(),
                 );
+                if i + 1 < entries.len() {
+                    ui.fill(x, y + step - 1.0, width, 1.0, my3_border());
+                }
                 self.targets.push((hit, action));
             }
             ui.set_clip(None);
             return;
         }
 
-        // Sub-category Header Bar with hierarchical Back button
-        let header_y = 60.0 + slide_y;
+        // Sub-category Header
+        let header_y = 55.0 + slide_y;
         let back_cat = if cat == SettingsCategory::Theme {
             SettingsCategory::Launcher
         } else {
             SettingsCategory::Overview
         };
-        button(
-            ui,
-            &mut self.targets,
-            [content_x, header_y, 88.0, 32.0],
-            "← Back",
-            Action::SettingsCat(back_cat),
-            false,
-        );
-        let fitted_cat = ui.fit_text(
-            Face::SemiBold,
-            18.5,
-            cat.title(),
-            (content_w - 104.0).max(80.0),
-        );
-        ui.text(
-            Face::SemiBold,
-            18.5,
-            content_x + 100.0,
-            header_y + 3.0,
+        let back = [content_x - 6.0, header_y, 44.0, 44.0];
+        ui.icon(
+            Icon::ArrowLeft,
+            content_x + 3.0,
+            header_y + 12.0,
+            20.0,
             my3_text(),
-            &fitted_cat,
         );
-
+        self.targets.push((back, Action::SettingsCat(back_cat)));
+        ui.text_clipped(
+            Face::SemiBold,
+            20.0,
+            content_x + 42.0,
+            header_y + 7.0,
+            content_w - 42.0,
+            my3_text(),
+            cat.title(),
+        );
         let list_top = 102.0 + slide_y;
         let list_bottom = h - 42.0;
         let card_h = if content_w < 360.0 { 76.0 } else { 60.0 };
@@ -3533,7 +3547,7 @@ impl Launcher {
                     (
                         "Renderer",
                         "Change how the game draws frames",
-                        SettingControl::Button(&renderer_str, Action::Renderer, true),
+                        SettingControl::Button(&renderer_str, Action::Renderer, false),
                     ),
                     (
                         "Resolution",
@@ -3619,6 +3633,10 @@ impl Launcher {
                 let values = display_settings::values(&opts);
                 // After the renderer and the resolution scale, before the video settings.
                 rows.splice(3..3, display_settings::rows(&opts, &values));
+                if h < 310.0 {
+                    // Leave both the renderer and resolution reachable above the fold.
+                    rows.remove(0);
+                }
                 let max_scroll =
                     (rows.len() as f32 * step_y + extra_ime - (list_bottom - list_top)).max(0.0);
                 self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
