@@ -130,12 +130,19 @@ impl Launcher {
             }
             return;
         }
+        // A late IME commit after Back must not fall through to Catalog's
+        // default search field. Android Back is a dismissal, not a submission.
+        if self.catalog.editing.is_none() {
+            return;
+        }
+        if matches!(output, crate::ha_launcher::client::osk::Output::Close) {
+            self.catalog.editing = None;
+            crate::ha_launcher::platform::hide();
+            self.cancel_launcher_pointer();
+            return;
+        }
         if self.login.edit(self.catalog.editing, &output) {
-            if matches!(
-                output,
-                crate::ha_launcher::client::osk::Output::Enter
-                    | crate::ha_launcher::client::osk::Output::Close
-            ) {
+            if matches!(output, crate::ha_launcher::client::osk::Output::Enter) {
                 self.catalog.editing = None;
                 crate::ha_launcher::platform::hide();
             }
@@ -511,6 +518,10 @@ impl Launcher {
             self.setup_destination_open = false;
         } else if self.exit_confirmation {
             self.exit_confirmation = false;
+        } else if (self.login.visible || self.catalog.fm_modal.is_some())
+            && self.catalog.editing.take().is_some()
+        {
+            // Escape and controller Back close the editor before its form.
         } else if self.catalog.fm_modal.take().is_some() {
             self.catalog.editing = None;
         } else if self.catalog.project_modal.take().is_some() {
