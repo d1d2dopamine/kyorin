@@ -1184,6 +1184,9 @@ impl TouchControls {
                 && (!self.crosshair() || self.settings.crosshair_gestures)
                 && !dragged
                 && since.elapsed() < HOLD_DELAY
+                // A fast swipe can arrive as Down + Up with no intermediate Move.
+                && ((point[0] - start[0]) * self.aspect()).hypot(point[1] - start[1])
+                    <= gestures::look_slop(false)
             {
                 self.tap_aim = Some(if self.settings.crosshair() || self.projectile_crosshair {
                     [0.5, 0.5]
