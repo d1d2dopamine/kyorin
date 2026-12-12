@@ -375,18 +375,10 @@ impl crate::game::ClientGame<'_> {
         tc.break_progress = breaking;
         tc.in_menu = in_menu;
         tc.in_inventory = matches!(self.client.screen, Screen::Inventory | Screen::Creative);
-        let (width, height) = (
-            self.client
-                .window
-                .0
-                .as_ref()
-                .map_or(1, |w| w.inner_size().width),
-            self.client
-                .window
-                .0
-                .as_ref()
-                .map_or(1, |w| w.inner_size().height),
-        );
+        let (width, height) = self.client.window.0.as_ref().map_or((1, 1), |window| {
+            let size = window.inner_size();
+            (size.width, size.height)
+        });
         tc.viewport(width, height);
         tc.dpi_density = crate::android::display_density();
         tc.safe_insets(width, height, crate::android::safe_insets());
@@ -806,11 +798,11 @@ impl crate::game::ClientGame<'_> {
     ) {
         self.mobile_init();
         self.client.mobile.controls.pro_hud.touched();
-        let [w, h] = self.touch_size();
         if self.touch_menu_owns(t.id) {
             self.android_menu_touch(t, events, id);
             return;
         }
+        let [w, h] = self.touch_size();
         let mut b = HudBatch::new([w, h], self.client.settings.gui_scale_inputs());
         let p = [t.location.x as f32 / b.scale, t.location.y as f32 / b.scale];
         let n = [
@@ -965,25 +957,24 @@ impl crate::game::ClientGame<'_> {
             self.android_menu_touch(t, events, id);
             return;
         }
-        let [left, top, right, bottom] = self.hud_safe_insets(&b);
-        if t.phase == TouchPhase::Started
-            && !self.client.mobile.controls.control_at_point(n)
-            && let Some(slot) = sunrise_client::android_controls::hotbar_slot(
+        if t.phase == TouchPhase::Started && !self.client.mobile.controls.control_at_point(n) {
+            let [left, top, right, bottom] = self.hud_safe_insets(&b);
+            if let Some(slot) = sunrise_client::android_controls::hotbar_slot(
                 b.width - left - right,
                 b.height - top - bottom,
                 [p[0] - left, p[1] - top],
-            )
-        {
-            self.selected = slot;
-            self.client.mobile.hotbar_hold = Some(HotbarHold {
-                initial: self.common.stack_in(slot).cloned(),
-                finger: t.id,
-                slot,
-                started: Instant::now(),
-                dropped: false,
-                swiped: false,
-            });
-            return;
+            ) {
+                self.selected = slot;
+                self.client.mobile.hotbar_hold = Some(HotbarHold {
+                    initial: self.common.stack_in(slot).cloned(),
+                    finger: t.id,
+                    slot,
+                    started: Instant::now(),
+                    dropped: false,
+                    swiped: false,
+                });
+                return;
+            }
         }
         if !self.client.captured && self.client.focused {
             self.capture(true);
@@ -1900,6 +1891,17 @@ impl crate::game::ClientGame<'_> {
                 self.android_key_up(key);
             }
             return Ok(true);
+        }
+        // A closed hub can only acquire a new finger on press. Keep the normal path
+        // for its drag owner and when the virtual pointer setting still needs syncing.
+        let ui = &self.client.mobile.ui;
+        let settings = &self.client.mobile.controls.settings;
+        if t.phase != TouchPhase::Started
+            && !ui.floating_menu
+            && ui.floating_drag.is_none()
+            && (!settings.show_control_hub || ui.pointer_off != settings.virtual_mouse_enabled)
+        {
+            return Ok(false);
         }
         let size = if let Some(r) = self.client.renderer.0.as_ref() {
             winit::dpi::PhysicalSize::new(r.config.width, r.config.height)
