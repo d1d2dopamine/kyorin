@@ -26,14 +26,19 @@ impl Launcher {
         let [left, top, width, height] = spread.panel;
         let wide = spread.artwork[2] < ui.w;
         let short = spread.short;
-        let action_h = if short { 40. } else { 54. };
-        let profile_h = if short { 36. } else { 44. };
-        let row_h = if short { 35. } else { 44. };
+        // Keep the launch cluster within thumb reach without hiding the readiness line.
+        let row_h = if short {
+            ((height - 47.) / 3.).clamp(35., 44.)
+        } else {
+            44.
+        };
+        let profile_h = row_h;
+        let action_h = if short { row_h.max(40.) } else { 54. };
         let tools_y = top + height - row_h;
         let baseline = tools_y - action_h - if short { 2. } else { 8. };
         let profile_y = baseline - profile_h - if short { 3. } else { 12. };
         let title_size = if short {
-            18.
+            16.
         } else if width < 255. {
             21.
         } else {
@@ -238,7 +243,7 @@ impl Launcher {
             button(
                 ui,
                 &mut self.targets,
-                [x + w - bw, y + 5., bw, 37.],
+                [x + w - bw, y + 2., bw, 44.],
                 label,
                 action,
                 false,

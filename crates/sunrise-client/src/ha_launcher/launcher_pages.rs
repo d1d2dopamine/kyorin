@@ -1389,10 +1389,21 @@ impl Launcher {
                 }
             }
             if links {
+                if status.is_empty() && content_w > h && content_w >= 380.0 {
+                    ui.text_clipped(
+                        Face::Regular,
+                        12.0,
+                        content_x,
+                        h - 30.0,
+                        content_w - 164.0,
+                        my3_muted(),
+                        &format!("Kyorin {}", self.app_version),
+                    );
+                }
                 button(
                     &mut ui,
                     &mut self.targets,
-                    [content_x + content_w - 154.0, h - 38.0, 76.0, 32.0],
+                    [content_x + content_w - 154.0, h - 42.0, 76.0, 42.0],
                     "Discord",
                     Action::Discord,
                     false,
@@ -1400,7 +1411,7 @@ impl Launcher {
                 button(
                     &mut ui,
                     &mut self.targets,
-                    [content_x + content_w - 72.0, h - 38.0, 72.0, 32.0],
+                    [content_x + content_w - 72.0, h - 42.0, 72.0, 42.0],
                     "GitHub",
                     Action::Repository,
                     false,
@@ -1645,7 +1656,7 @@ impl Launcher {
         let page = self.catalog.page;
         let files = page == Page::Installed
             && self.catalog.installed_sub_tab == InstalledSubTab::FileManager;
-        let header = 62.0 + slide_y;
+        let header = 52.0 + slide_y;
         let short = content_w < 310.0;
         let tabs = [
             (
@@ -1676,9 +1687,9 @@ impl Launcher {
         ];
         let unit = content_w.min(650.0) / tabs.iter().map(|t| t.2).sum::<f32>();
         let mut x = content_x;
-        ui.fill(content_x, header + 35.0, content_w, 1.0, my3_border());
+        ui.fill(content_x, header + 43.0, content_w, 1.0, my3_border());
         for (i, (name, destination, weight)) in tabs.into_iter().enumerate() {
-            let rect = [x, header, unit * weight, 36.0];
+            let rect = [x, header, unit * weight, 44.0];
             let selected = if files {
                 i == 4
             } else {
@@ -1698,7 +1709,7 @@ impl Launcher {
                 tr(name),
             );
             if selected {
-                ui.fill(x, header + 34.0, rect[2], 2.0, my3_accent());
+                ui.fill(x, header + 42.0, rect[2], 2.0, my3_accent());
             }
             let action = if i == 4 {
                 Action::SetInstalledSubTab(InstalledSubTab::FileManager)
@@ -1722,7 +1733,7 @@ impl Launcher {
             _ => Kind::Packs,
         };
         let low = h < 310.0;
-        let search_y = header + if low { 39.0 } else { 44.0 };
+        let search_y = header + if low { 44.0 } else { 52.0 };
         let sources = page == Page::Shaders;
         let controls_w = if sources { 370.0 } else { 174.0 };
         let inline = content_w >= controls_w + 272.0;
@@ -1731,9 +1742,9 @@ impl Launcher {
         let tools_y = if inline {
             search_y
         } else {
-            search_y + if low { 39.0 } else { 44.0 }
+            search_y + if low { 40.0 } else { 48.0 }
         };
-        let tool_h = if low && !inline { 34.0 } else { 38.0 };
+        let tool_h = if low { 40.0 } else { 44.0 };
         let search_w = if inline {
             content_w - tools_w - 8.0
         } else {
@@ -1745,7 +1756,7 @@ impl Launcher {
             content_x,
             search_y,
             search_w - go_w - 6.0,
-            38.0,
+            tool_h,
             "",
             &self.catalog.query,
             match page {
@@ -1759,7 +1770,7 @@ impl Launcher {
         button(
             ui,
             &mut self.targets,
-            [content_x + search_w - go_w, search_y, go_w, 38.0],
+            [content_x + search_w - go_w, search_y, go_w, tool_h],
             if link { "Import .smod" } else { "Search" },
             Action::Search,
             true,
@@ -1930,9 +1941,9 @@ impl Launcher {
             let info_rect = [content_x, y, content_w - action_w - 6.0, row_h - 1.0];
             let action_rect = [
                 content_x + content_w - action_w,
-                y + (row_h - 40.0) * 0.5,
+                y + (row_h - 44.0) * 0.5,
                 action_w,
-                40.0,
+                44.0,
             ];
             self.list_targets.push((info_rect, details));
             if state.is_none() {
@@ -3431,6 +3442,9 @@ impl Launcher {
     ) {
         let cat = self.catalog.settings_category;
         if cat == SettingsCategory::Overview {
+            // Landscape already has a visible Settings tab. Spend the space on
+            // two columns of actions rather than repeating the heading.
+            let paired = content_w > h && content_w >= 380.0;
             let wide = content_w >= 610.0;
             let title_y = 63.0 + slide_y;
             let lead = if wide {
@@ -3438,29 +3452,31 @@ impl Launcher {
             } else {
                 0.0
             };
-            ui.text(
-                Face::SemiBold,
-                22.0,
-                content_x,
-                title_y,
-                my3_text(),
-                tr("Settings"),
-            );
-            let version = format!("Kyorin {}", self.app_version);
-            if wide {
-                ui.text_clipped(
-                    Face::Regular,
-                    13.0,
+            if !paired {
+                ui.text(
+                    Face::SemiBold,
+                    22.0,
                     content_x,
-                    title_y + 37.0,
-                    lead - 18.0,
-                    my3_muted(),
-                    &version,
+                    title_y,
+                    my3_text(),
+                    tr("Settings"),
                 );
-            } else {
-                let v = ui.fit_text(Face::Regular, 12.0, &version, content_w - 115.0);
-                let vx = content_x + content_w - ui.measure(Face::Regular, 12.0, &v);
-                ui.text(Face::Regular, 12.0, vx, title_y + 10.0, my3_muted(), &v);
+                let version = format!("Kyorin {}", self.app_version);
+                if wide {
+                    ui.text_clipped(
+                        Face::Regular,
+                        13.0,
+                        content_x,
+                        title_y + 37.0,
+                        lead - 18.0,
+                        my3_muted(),
+                        &version,
+                    );
+                } else {
+                    let v = ui.fit_text(Face::Regular, 12.0, &version, content_w - 115.0);
+                    let vx = content_x + content_w - ui.measure(Face::Regular, 12.0, &v);
+                    ui.text(Face::Regular, 12.0, vx, title_y + 10.0, my3_muted(), &v);
+                }
             }
             let entries = [
                 (
@@ -3504,22 +3520,51 @@ impl Launcher {
                     Action::SettingsCat(SettingsCategory::Experimental),
                 ),
             ];
-            let top = if wide { title_y } else { title_y + 37.0 };
-            let bottom = h - 44.0;
-            let x = content_x + lead;
-            let width = content_w - lead;
-            let inline = width >= 407.0;
-            let step = if inline {
-                ((bottom - top) / entries.len() as f32).clamp(43.0, 62.0)
+            let top = if paired {
+                52.0 + slide_y
+            } else if wide {
+                title_y
             } else {
-                ((bottom - top) / entries.len() as f32).clamp(54.0, 71.0)
+                title_y + 37.0
             };
-            let max_scroll = (entries.len() as f32 * step - (bottom - top)).max(0.0);
+            let bottom = h - 42.0;
+            let start_x = if paired { content_x } else { content_x + lead };
+            let width = if paired {
+                (content_w - 20.0) * 0.5
+            } else {
+                content_w - lead
+            };
+            let rows = if paired {
+                entries.len().div_ceil(2)
+            } else {
+                entries.len()
+            };
+            let inline = !paired && width >= 407.0;
+            let step = if paired {
+                ((bottom - top) / rows as f32).clamp(44.0, 76.0)
+            } else if inline {
+                ((bottom - top) / rows as f32).clamp(43.0, 62.0)
+            } else {
+                ((bottom - top) / rows as f32).clamp(54.0, 71.0)
+            };
+            let max_scroll = (rows as f32 * step - (bottom - top)).max(0.0);
             self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
             self.list_view = Some([top, bottom, max_scroll]);
-            ui.set_clip(Some([x, top, width, (bottom - top).max(1.0)]));
+            ui.set_clip(Some([
+                start_x,
+                top,
+                content_x + content_w - start_x,
+                (bottom - top).max(1.0),
+            ]));
             for (i, (title, help, action)) in entries.into_iter().enumerate() {
-                let y = top + step * i as f32 - self.catalog.scroll;
+                let x = start_x
+                    + if paired && i % 2 == 1 {
+                        width + 20.0
+                    } else {
+                        0.0
+                    };
+                let row = if paired { i / 2 } else { i };
+                let y = top + step * row as f32 - self.catalog.scroll;
                 let rect = [x, y, width, step];
                 self.list_targets.push((rect, action));
                 let Some(hit) = ui.clip_rect(rect) else {
@@ -3528,7 +3573,8 @@ impl Launcher {
                 if ui.pressed == Some(hit) {
                     ui.fill(x, y, width, step, my3_surface_high());
                 }
-                let ty = y + (step - if inline { 22.0 } else { 40.0 }) * 0.5;
+                let title_only = paired && step < 52.0;
+                let ty = y + (step - if inline || title_only { 22.0 } else { 40.0 }) * 0.5;
                 ui.text_clipped(
                     Face::Medium,
                     15.0,
@@ -3538,16 +3584,18 @@ impl Launcher {
                     my3_text(),
                     tr(title),
                 );
-                let info_x = if inline { x + 130.0 } else { x };
-                ui.text_clipped(
-                    Face::Regular,
-                    12.5,
-                    info_x,
-                    ty + if inline { 2.0 } else { 21.0 },
-                    x + width - info_x - 26.0,
-                    my3_muted(),
-                    tr(help),
-                );
+                if !title_only {
+                    let info_x = if inline { x + 130.0 } else { x };
+                    ui.text_clipped(
+                        Face::Regular,
+                        12.5,
+                        info_x,
+                        ty + if inline { 2.0 } else { 21.0 },
+                        x + width - info_x - 26.0,
+                        my3_muted(),
+                        tr(help),
+                    );
+                }
                 ui.icon(
                     Icon::ArrowRight,
                     x + width - 18.0,
@@ -3555,7 +3603,7 @@ impl Launcher {
                     15.0,
                     my3_muted(),
                 );
-                if i + 1 < entries.len() {
+                if row + 1 < rows {
                     ui.fill(x, y + step - 1.0, width, 1.0, my3_border());
                 }
                 self.targets.push((hit, action));
