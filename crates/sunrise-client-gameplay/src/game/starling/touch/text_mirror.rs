@@ -83,18 +83,36 @@ pub(super) struct Mirror {
     /// The field the editor was last told about, kept once it is put away: its last edit may
     /// come after (typed just before the back key).
     field: Option<FieldId>,
+    /// Back hides the editor, not the chat screen. A different screen is a new draft.
+    chat_opened: Option<std::time::Instant>,
+    /// Text last seen before hide: Android can flush its final edit after a quick reopen.
+    closing_chat: Option<(i32, String)>,
     /// NativeActivity's keyboard is up, for a field the editor does not mirror.
     pub(super) native: bool,
 }
 
 impl Mirror {
+    fn chat_session(&mut self, opened: Option<std::time::Instant>) {
+        if self.chat_opened != opened {
+            self.chat_opened = opened;
+            self.closing_chat = None;
+            if self.field == Some(("chat", 0)) {
+                self.field = None;
+            }
+        }
+    }
+
     /// The field shown now (None: no editor wanted) against what the editor holds: what to tell
     /// it, if anything.
     pub(super) fn sync(&mut self, field: Option<Field>) -> Option<Push> {
         let Some(field) = field else {
-            return self.shown.take().map(|_| Push::Hide);
+            let previous = self.shown.take()?;
+            self.closing_chat = (self.chat_opened.is_some() && self.field == Some(("chat", 0)))
+                .then_some((self.generation, previous.text));
+            return Some(Push::Hide);
         };
-        let shown = self.shown.as_ref().filter(|s| s.id == field.id);
+        let same_field = self.field == Some(field.id);
+        let shown = self.shown.as_ref().filter(|_| same_field);
         if let Some(shown) = shown
             && shown.text == field.text
             && shown.max == field.max
@@ -102,6 +120,9 @@ impl Mirror {
             && (field.selection.is_none() || field.selection == shown.selection)
         {
             return None;
+        }
+        if !same_field || shown.is_some() {
+            self.closing_chat = None;
         }
         let (selection, cursor, anchor) = held(&field, shown);
         let fresh = self.shown.is_none();
@@ -142,10 +163,22 @@ impl Mirror {
             && (self.field_generation..=self.generation).contains(&generation)
     }
 
+    /// Only the last text edit may cross a keyboard reopen, never an action key.
+    /// A new edit, a different draft or a field switch invalidates it.
+    fn takes_edit(&self, generation: i32, field: &Field) -> bool {
+        if let Some((closing, draft)) = &self.closing_chat
+            && generation == *closing
+        {
+            return self.field == Some(field.id) && field.text == *draft;
+        }
+        self.takes(generation, Some(field.id))
+    }
+
     /// The editor holds `text` after an edit made on the latest update: what it holds now. An
     /// edit made before the latest update reaches the editor after it is set on the field all the
     /// same, and the field goes to the editor again.
     fn edited(&mut self, generation: i32, text: &str, cursor: usize, anchor: usize) {
+        self.closing_chat = None;
         if generation == self.generation
             && let Some(shown) = &mut self.shown
         {
@@ -585,8 +618,10 @@ impl crate::game::ClientGame<'_> {
 
     /// An edit from the editor: set on the field when it is the field the edit was made on.
     fn mirror_edit(&mut self, text: &str, cursor: usize, anchor: usize, generation: i32) {
-        let field = self.mirror_field().map(|f| f.id);
-        if !self.client.touch.mirror.takes(generation, field) {
+        let Some(field) = self.mirror_field() else {
+            return;
+        };
+        if !self.client.touch.mirror.takes_edit(generation, &field) {
             return;
         }
         self.mirror_write(text, cursor, anchor);
@@ -607,6 +642,8 @@ impl crate::game::ClientGame<'_> {
     /// own changes or put away; or NativeActivity's keyboard for a field it cannot read.
     #[cfg(target_os = "android")]
     pub(in crate::game) fn android_keyboard(&mut self, keyboard: bool, mut accept_commands: bool) {
+        let opened = self.client.chat_ui.chat_opened;
+        self.client.touch.mirror.chat_session(opened);
         for (generation, event) in crate::android::take_mirror_events() {
             match event {
                 crate::android::MirrorEvent::Edit {
@@ -766,6 +803,34 @@ mod tests {
         assert!(!m.takes(previous, Some(draft.id)));
         assert!(m.takes(m.generation, Some(draft.id)));
         assert!(!m.takes(m.generation + 1, Some(draft.id)));
+    }
+
+    #[test]
+    fn only_a_final_edit_can_follow_back_into_the_same_untouched_chat() {
+        let mut m = Mirror::default();
+        let draft = Field {
+            id: ("chat", 0),
+            ..field(0, "Привет 🌍", Some((8, 8)))
+        };
+        m.chat_session(Some(std::time::Instant::now()));
+        m.sync(Some(draft.clone()));
+        let previous = m.generation;
+        m.sync(None);
+        m.sync(Some(draft.clone()));
+        assert!(!m.takes(previous, Some(draft.id)));
+        assert!(m.takes_edit(previous, &draft));
+        let changed = Field {
+            text: "different".into(),
+            ..draft.clone()
+        };
+        assert!(!m.takes_edit(previous, &changed));
+        m.edited(previous, "Привет 🌍!", 9, 9);
+        assert!(!m.takes_edit(previous, &draft));
+
+        let current = m.generation;
+        m.sync(None);
+        m.chat_session(None);
+        assert!(!m.takes_edit(current, &draft));
     }
 
     #[test]
