@@ -1,5 +1,44 @@
 # Changelog
 
+## Unreleased: Android test builds
+
+These changes follow the [December preview](#2026-12-12-android-controls-and-launcher-preview).
+Each checkpoint includes the earlier ones. The links go to test runs, not a
+release. Check the APK job and artifact before installing. A green build
+alone doesn't tell us whether a phone runs faster or stays cooler.
+
+### [`c905d15b`](https://github.com/d1d2dopamine/kyorin/actions/runs/48953632431)
+
+- If Android interrupts a touch in the inventory, the next tap works without
+  first dismissing the old touch. This also covers an interrupted stack split.
+- Camera and joystick drags skip unrelated button checks. Terrain uploads
+  stop counting work once the frame's limit is known. The upload budget and mesh
+  priorities stay the same.
+- The frame-time overlay finds the slowest 1% without sorting the whole
+  sample window. Battery readings no longer use a charger sensor.
+
+### [`c2e6684f`](https://github.com/d1d2dopamine/kyorin/actions/runs/48954974788)
+
+- [Detailed benchmark](docs/android-diagnostics.md#check-a-stutter) now
+  distinguishes when a scene was scheduled, when Kyorin sent the changes
+  and when it saw the last reply.
+- Detailed GPU timing requests stop when the recording reaches its size
+  limit or the writer fails. You can start another recording with one tap.
+- Sliding over custom controls no longer copies held key names at each
+  movement. Gesture tests now cover the current shortcuts and joystick settings.
+
+### [`41150624`](https://github.com/d1d2dopamine/kyorin/actions/runs/48956956050)
+
+- If Android interrupts a press on the floating menu button, the next swipe
+  turns the camera instead of moving the button or opening the menu.
+- Holding and tapping an action can share the same target check within a
+  frame. Moving a finger skips layout work for a closed panel.
+- The menu skips hidden diagnostic labels and only copies the startup log
+  while you can see it. Leaving Diagnostics doesn't cancel an export.
+
+[Mobile design notes](docs/mobile-design-notes.md) separate open questions
+about the hotbar and world selection from changes available to test.
+
 ## 2026-12-12: Android controls and launcher preview
 
 APK source: [`2c658569`](https://github.com/d1d2dopamine/kyorin/commit/2c65856978c73da0256572e6a7e58203e8d5c52c). [Compare with `4867d865`, the previous signed dev build](https://github.com/d1d2dopamine/kyorin/compare/4867d8657e1237366c14bbaefdc28bd2225a7c13...2c65856978c73da0256572e6a7e58203e8d5c52c) (103 commits). The per-commit test APK uses a different signing path from a release build.

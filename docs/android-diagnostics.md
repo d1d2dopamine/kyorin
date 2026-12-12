@@ -43,11 +43,6 @@ Review the device details and graphics settings before sharing.
 - `benchmark-summary.json` contains settings, stage results and the comparison
   between flights. `duration_ms` is elapsed time at the finish;
   `planned_duration_ms` is 285000.
-  With **Detailed benchmark** on, `scene_batches` also shows when the test
-  planned each change, which game tick sent it and which tick saw all replies.
-  For example, the forest and water changes are scheduled at 185 and
-  186 seconds. A late reply doesn't tell you when the change appeared on
-  screen or what caused a stutter.
 - `frames.jsonl` contains one row per recorded frame. A missing GPU time means
   the measurement was unavailable, not that the GPU did no work.
 - `latest.log` in this ZIP contains only benchmark stage times and frame counts.
@@ -64,6 +59,46 @@ flight can reuse terrain, and a slowdown alone doesn't prove overheating.
 of those two windows, not the first and last readings of the run. The battery
 sensor doesn't measure the CPU or the phone's surface. Several frames can
 share one reading. Missing readings are unknown, not zero.
+
+### Check a stutter
+
+Check `source_commit` and `source_dirty` in each summary first. A ZIP can
+come from a different build than the one currently installed. From the
+repository root, compare two saved benchmark ZIPs without unpacking them:
+
+```sh
+python3 .claude/skills/kyorin-perf/scripts/profile.py before.zip after.zip
+```
+
+The last four rows for each run cover the two seconds after the camera
+switches at 15, 30, 255 and 270 seconds. Compare 15 with 255 and 30 with
+270. These switches can take the camera well beyond the terrain already
+in view. Check the rest of each flight separately. A gap in
+`section_draw_calls` is a clue, not a count of lost chunks: the renderer
+can report an earlier frame.
+
+For a closer look, turn on **Detailed benchmark** before the run:
+
+- In `scene_transitions`, compare `camera_ms` with `scheduled_ms`. The
+  camera moves **after** that frame's world update. Check `terrain_loading`
+  and `pending_uploads` again in `after_500ms`, the first sample at least
+  half a second later in the same leg. A missing sample isn't a zero.
+- For scene changes such as the forest at 185 seconds and water at 186,
+  check `scene_batches`. This field is in
+  [`c2e6684f`](https://github.com/d1d2dopamine/kyorin/actions/runs/48954974788)
+  but not `c905d15b`
+  ([source change](https://github.com/d1d2dopamine/kyorin/commit/5b0b8d2f8e692538f52a1012211a71b3033bc393)).
+  `dispatch_tick_ms` and `replies_tick_ms` are the ticks when Kyorin sent
+  the batch and noticed its last successful reply. Neither is the first
+  frame that showed the change. `pending_uploads` counts waiting meshes
+  at dispatch, not every chunk the game still needs to load.
+
+In either mode, `slow_intervals` keeps up to 16 intervals over 33.33 ms.
+Use `frame_index` to find the row in `frames.jsonl`, counting from zero.
+`frame_ms` ends at the start of that redraw, while `t_ms` is recorded
+after rendering. Look at `previous` for the preceding redraw in the same
+stage and at the next few rows for the effect of a camera cut. Don't add
+thread CPU time to wall time or count the renderer wait phases twice.
 
 ## Record a problem during play
 
@@ -87,6 +122,12 @@ recording or include Benchmark results.
 For extra GPU timings, use **Details → Toggle detailed GPU profiling** in
 the game. This can start recording if it isn't already running. It adds
 overhead and requires GPU timestamp support. Leave it off for a baseline.
+
+From the [`c2e6684f` test APK](https://github.com/d1d2dopamine/kyorin/actions/runs/48954974788),
+Kyorin stops requesting detailed GPU timings even if the recorder reaches
+the 8 MiB limit or fails to write before you tap Stop. To start a new
+capture, turn detailed GPU profiling on once and check that the timer runs.
+This applies to a performance recording, not to the benchmark timer.
 
 The `sunrise-performance-*.jsonl` files contain roughly one-second summaries
 of frame times, CPU and GPU work, memory and available thermal readings.
