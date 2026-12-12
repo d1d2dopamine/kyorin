@@ -43,6 +43,10 @@ impl Renderer {
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
+        // Resume owns the new surface and its matching depth buffer.
+        if self.boot.detached {
+            return;
+        }
         self.boot.resize(width, height);
         let [width, height] = self.boot.size();
         self.config = Surface { width, height };
@@ -71,8 +75,19 @@ impl Renderer {
     }
     /// One frame; false when none was drawn (the window is in the background).
     pub fn render(&mut self, batch: &HudBatch) -> Result<bool> {
-        if self.suspended || self.boot.detached {
+        if self.suspended {
             return Ok(false);
+        }
+        if self.boot.detached {
+            // Android can resume before the window has a usable size. Resize
+            // alone cannot recreate a dropped surface. The launcher's paced
+            // retry supplies the next attempt, even without a Resized event.
+            let previous = self.boot.size();
+            self.recreate_surface()?;
+            if self.boot.detached || self.boot.size() != previous {
+                // A changed viewport needs a fresh HUD, not the old batch.
+                return Ok(false);
+            }
         }
         if !self.boot.render(batch, 0.0, false)? {
             return Ok(false);

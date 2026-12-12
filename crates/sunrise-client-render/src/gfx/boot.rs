@@ -279,10 +279,13 @@ impl BootRenderer {
             // has no resize event of its own, so this is where a resize is noticed.
             Some(_) => {
                 let size = self.window.inner_size();
+                let previous = self.size();
                 self.resize(size.width, size.height);
-                // `resize` returns early when the size has not changed, but a swapchain that is
-                // out of date wants the surface configured again either way.
-                if let Some(surface) = &self.surface {
+                // A changed (clamped) size already configured the surface.
+                // An out-of-date swapchain needs one configure either way.
+                if self.size() == previous
+                    && let Some(surface) = &self.surface
+                {
                     surface.configure(&self.device, &self.config);
                 }
                 return Ok(false);
