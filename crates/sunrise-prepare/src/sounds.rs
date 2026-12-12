@@ -386,6 +386,11 @@ fn copy_indexed(
     }
     // Check the entire set before replacing any placeholders: a missing late face
     // must not leave a mixture of real textures and gray faces in either entry point.
+    // Android uses sounds.json to skip repair and discard the downloaded originals.
+    // Publish it last so an interrupted repair can still retry with those originals.
+    if let Some(&i) = positions.get("minecraft/sounds.json") {
+        copies[i..].rotate_left(1);
+    }
     for (import, destination) in copies {
         import.commit()?;
         assets.verified.insert(destination);
@@ -527,6 +532,24 @@ mod tests {
     impl Drop for Fixture {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    #[test]
+    fn failed_clip_keeps_the_android_sound_repair_marker_absent() {
+        let f = Fixture::new("repair-marker");
+        let assets = f.root.join(".local/sunrise-client/9.9/assets");
+        let marker = assets.join("minecraft/sounds.json");
+        let blocked = assets.join(f.objects[2].0);
+        fs::create_dir_all(&blocked).unwrap();
+        assert!(f.run().is_err());
+        assert!(assets.join(f.objects[1].0).is_file());
+        assert!(!marker.exists());
+
+        fs::remove_dir(&blocked).unwrap();
+        f.run().unwrap();
+        for (name, data) in &f.objects[..3] {
+            assert_eq!(&fs::read(assets.join(name)).unwrap(), data);
         }
     }
 
