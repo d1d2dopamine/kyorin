@@ -348,6 +348,8 @@ fn fade_depth(clip: vec4<f32>, w: f32) -> vec4<f32> {
 // (16 per level), a vertex at camera-relative `pos` gets from the frame's light sources, one
 // level less per block. time.z of them are set: none when the extra is off, so no loop runs.
 fn dynamic_block_light(pos: vec3<f32>) -> f32 {
+    // Uniform across the draw, including the visibility-buffer resolve.
+    if globals.time.z == 0.0 { return 0.0; }
     let count = min(u32(globals.time.z), 16u);
     var level = 0.0;
     for (var i = 0u; i < count; i++) {

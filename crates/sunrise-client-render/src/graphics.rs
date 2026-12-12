@@ -4,6 +4,9 @@
 //! player makes here depart from it.
 use std::{fs, path::Path};
 
+#[cfg(any(target_os = "android", test))]
+mod mobile_culling;
+
 pub const FILE: &str = "sunrise-graphics.txt";
 /// Written beside it before a window's HDR output is switched on, naming the graphics driver it
 /// starts on ([`hdr_marker_text`]), and removed once the first HDR frame is presented. Found at
@@ -774,7 +777,7 @@ pub struct Graphics {
     /// Skip sections hidden behind closed ones (vanilla's occlusion graph).
     pub cave_culling: bool,
     /// Near solid terrain culled, and its draws listed, on the GPU (`gfx::gpu_culling`), where it
-    /// is offered (`gpu_culling_offer`). Off by default (GPU Culling, Performance graphics); it
+    /// is offered (`gpu_culling_offer`). Auto on Android, otherwise Off by default. It
     /// applies at once, and no preset sets it, nor does changing it leave the preset. Every save
     /// writes it, so a default turned on later needs a new key, as `batchTranslucent` did. Its
     /// key is `gpuCullingMode`; saves also write `gpuCulling`, which builds from before it read,
@@ -979,7 +982,11 @@ impl Default for Graphics {
             far_detail: FarDetail::Full,
             blue_map: crate::bluemap::Settings::default(),
             cave_culling: true,
-            gpu_culling: GpuCullingMode::Off,
+            gpu_culling: if cfg!(target_os = "android") {
+                GpuCullingMode::Auto
+            } else {
+                GpuCullingMode::Off
+            },
             entity_culling: if cfg!(target_os = "android") {
                 EntityCullingMode::Asynchronous
             } else {
@@ -1091,6 +1098,18 @@ impl Graphics {
 
     /// Load the shared settings text already read for the registered stores.
     pub(super) fn load_text(dir: &Path, text: &str) -> Self {
+        #[cfg(target_os = "android")]
+        let migrated = mobile_culling::migrate(text).filter(|updated| {
+            match sunrise_hooks::settings::engine::replace(&dir.join(FILE), updated) {
+                Ok(()) => true,
+                Err(e) => {
+                    log::warn!("Kyorin: leaving {FILE} unchanged, culling migration failed: {e}");
+                    false
+                }
+            }
+        });
+        #[cfg(target_os = "android")]
+        let text = migrated.as_deref().unwrap_or(text);
         let mut g = Self::parse(text);
         g.blue_map.servers = match fs::read_to_string(dir.join(crate::bluemap::SERVERS_FILE)) {
             Ok(text) => crate::bluemap::Settings::parse_servers(&text),
@@ -1211,12 +1230,16 @@ impl Graphics {
                     }
                 }
                 "caveCulling" => g.cave_culling = flag(g.cave_culling),
-                "gpuCullingMode" => gpu_culling = Some(GpuCullingMode::parse(value, g.gpu_culling)),
+                #[cfg(target_os = "android")]
+                mobile_culling::MARKER => {}
+                "gpuCullingMode" => {
+                    gpu_culling = Some(GpuCullingMode::parse(value, GpuCullingMode::Off))
+                }
                 "gpuCulling" => {
-                    gpu_culling_before = Some(GpuCullingMode::parse(value, g.gpu_culling))
+                    gpu_culling_before = Some(GpuCullingMode::parse(value, GpuCullingMode::Off))
                 }
                 "gpuCullingWritten" => {
-                    gpu_culling_written = Some(GpuCullingMode::parse(value, g.gpu_culling))
+                    gpu_culling_written = Some(GpuCullingMode::parse(value, GpuCullingMode::Off))
                 }
                 "entityCulling" => g.entity_culling = EntityCullingMode::parse(value),
                 "entityCullingPrecheck" => {
@@ -1416,6 +1439,11 @@ impl Graphics {
             self.parallel_tick.name(),
             bool_text(self.ray_tracing),
         );
+        #[cfg(target_os = "android")]
+        {
+            text.push_str(mobile_culling::MARKER);
+            text.push_str(":true\n");
+        }
         if let Some(driver) = &self.hdr_failed_start {
             text += &format!("hdrFailedStart:{driver}\n");
         }
@@ -1887,8 +1915,13 @@ mod tests {
         assert!(Graphics::default().hdr_smooth_gradients);
         assert!(!Graphics::parse("hdr:true\nhdrSmoothGradients:false\n").hdr_smooth_gradients);
         assert!(Graphics::parse("translucentBatching:false\n").translucent_batching);
-        // GPU Culling is opt-in: only the file or its switch turns it on.
-        assert_eq!(Graphics::default().gpu_culling, GpuCullingMode::Off);
+        // Mobile starts in the measured Auto mode, not a forced GPU pass.
+        let default = if cfg!(target_os = "android") {
+            GpuCullingMode::Auto
+        } else {
+            GpuCullingMode::Off
+        };
+        assert_eq!(Graphics::default().gpu_culling, default);
         let read = |text: &str| Graphics::parse(text).gpu_culling;
         // Its key is `gpuCullingMode`, with Auto a third value.
         assert_eq!(read("gpuCullingMode:true\n"), GpuCullingMode::On);
@@ -2173,12 +2206,16 @@ mod tests {
     }
 
     #[test]
-    fn presets_leave_gpu_culling_off_and_keep_the_players_choice() {
-        // Its picture isn't proven to be vanilla's, so no preset turns it on.
+    fn presets_leave_gpu_culling_at_default_and_keep_the_players_choice() {
+        // No preset forces the GPU pass on.
         for preset in Preset::ALL {
             let mut s = crate::settings::Settings::default();
             apply_preset(preset, &mut s);
-            assert_eq!(s.sunrise.gpu_culling, GpuCullingMode::Off, "{preset:?}");
+            assert_eq!(
+                s.sunrise.gpu_culling,
+                Graphics::default().gpu_culling,
+                "{preset:?}"
+            );
         }
         // A choice made in the options, saved Auto included, outlasts every preset.
         for mode in GpuCullingMode::ALL {

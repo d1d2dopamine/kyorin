@@ -20,6 +20,32 @@ pub use self::starling::*;
 
 #[cfg(feature = "client")]
 impl crate::game::ClientGame<'_> {
+    /// Count bytes evicted from the three CPU caches, not a change in process RSS.
+    /// GPU buffers retire asynchronously and are not included in this total.
+    fn trim_background_caches(&mut self, reason: std::fmt::Arguments<'_>) {
+        if let Some(renderer) = &mut self.client.renderer.0 {
+            renderer.trim_memory();
+        }
+        let mesh = self.client.streaming.trim_pool();
+        let audio = self.client.audio.0.trim_cache();
+        let lod = self
+            .client
+            .lod
+            .0
+            .as_mut()
+            .map_or(0, |lod| lod.trim_memory());
+        if cfg!(target_os = "android") {
+            let kib = |bytes: usize| bytes as f64 / 1024.0;
+            log::info!(
+                "Kyorin: handled Android {reason}, evicted {:.3} KiB from caches (mesh={:.3} KiB, audio={:.3} KiB, lod={:.3} KiB)",
+                kib(mesh) + kib(audio) + kib(lod),
+                kib(mesh),
+                kib(audio),
+                kib(lod),
+            );
+        }
+    }
+
     /// A run that a person's stray key, click or mouse move would spoil: a screenshot sequence, a
     /// `SUNRISE_TICK_SCRIPT` scenario or a `record-replay`. While one runs, the keyboard, mouse
     /// and pad at this computer don't reach the game (`locks_out`, `poll_pads`), the window's
@@ -663,24 +689,7 @@ impl ApplicationHandler for crate::game::ClientGame<'_> {
         {
             let trim_level = crate::android::take_trim_memory();
             if trim_level > 0 {
-                if let Some(r) = &mut self.client.renderer.0 {
-                    r.trim_memory();
-                }
-                let freed_mesh = self.client.streaming.trim_pool();
-                let freed_audio = self.client.audio.0.trim_cache();
-                let freed_lod = self
-                    .client
-                    .lod
-                    .0
-                    .as_mut()
-                    .map_or(0, |lod| lod.trim_memory());
-                log::info!(
-                    "Kyorin: handled Android onTrimMemory(level={trim_level}), freed {} KiB (mesh={} KiB, audio={} KiB, lod={} KiB)",
-                    (freed_mesh + freed_audio + freed_lod) / 1024,
-                    freed_mesh / 1024,
-                    freed_audio / 1024,
-                    freed_lod / 1024,
-                );
+                self.trim_background_caches(format_args!("onTrimMemory(level={trim_level})"));
             }
         }
         // Every event-loop pass, drawn or not: a window that stops redrawing (a lost
@@ -703,13 +712,8 @@ impl ApplicationHandler for crate::game::ClientGame<'_> {
             // may end the process in the background without another word.
             r.save_pipeline_cache();
             r.suspend();
-            r.trim_memory();
         }
-        let _ = self.client.streaming.trim_pool();
-        let _ = self.client.audio.0.trim_cache();
-        if let Some(lod) = &mut self.client.lod.0 {
-            let _ = lod.trim_memory();
-        }
+        self.trim_background_caches(format_args!("suspended"));
         self.client.audio.0.suspend_output();
         self.touch_release_all();
         self.save_for_background();
