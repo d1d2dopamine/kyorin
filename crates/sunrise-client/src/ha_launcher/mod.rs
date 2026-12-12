@@ -272,17 +272,9 @@ pub fn start(private: &Path, home: &Path) -> Start {
     if open {
         acknowledge_play(private);
     }
-    let mut config = catalog::Config::load(home);
-    // `Chosen`: the destination the setup dialog asked for. Its Play starts the game this once
-    // (`PLAY`), then the switch decides. The game never marked it done here (its setup reads the
-    // app's private folder), so a launcher chosen there, or switched to later, still opened the
-    // game at every start.
-    if config.onboarding == catalog::OnboardingState::Chosen {
-        config.onboarding = catalog::OnboardingState::Complete;
-        if let Err(error) = config.save(home) {
-            log::warn!("Launcher: could not save the setup's choice: {error}");
-        }
-    }
+    // Keep Chosen through restarts. Only the installer can mark it Complete
+    // after the resources are ready and the selected destination is applied.
+    let config = catalog::Config::load(home);
     display::migrate_preferences(&config, home);
     // The online build starts the game only for an account that owns it: without one, the
     // launcher opens, whose Play asks for it (`Launcher::action`), as Sunrise's does.
@@ -365,6 +357,9 @@ pub fn restart_into_game() {
 /// The game's process, in an instance of the game folder `folder`: what the launcher's settings
 /// ask of the game's run that its options don't carry (the performance recording, the UI scale).
 pub fn game_started(folder: &Path) {
+    // Setup runs in a new process. Read the same launcher preferences even
+    // when the game folder is shared and the downloaded resources are private.
+    backend::initialize(folder.to_path_buf());
     let config = catalog::Config::load(folder);
     if config.record_performance || config.device.gpu_profile {
         if let Err(error) = crate::performance::start(
