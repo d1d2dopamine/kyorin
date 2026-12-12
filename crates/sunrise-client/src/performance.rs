@@ -192,7 +192,9 @@ fn write_line(file: &mut impl Write, row: &Value) -> std::io::Result<usize> {
     Ok(bytes.len() + 1)
 }
 pub fn gpu_profile() -> bool {
-    PROFILE_SWITCH.load(Ordering::Relaxed)
+    // The writer can finish at its size limit or fail before stop() clears
+    // the switch. Do not keep requesting GPU timings without a recorder.
+    PROFILE_SWITCH.load(Ordering::Relaxed) && active()
 }
 pub fn active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
@@ -341,7 +343,8 @@ static PROFILE_SWITCH: AtomicBool = AtomicBool::new(false);
 static PROFILE_OWNS_RECORDER: AtomicBool = AtomicBool::new(false);
 pub fn configure_gpu_profile(on: bool, home: &Path) {
     let old = PROFILE_SWITCH.swap(on, Ordering::Relaxed);
-    if on && !old && !active() {
+    // A previous request may outlive its writer. Allow one tap to restart.
+    if on && !active() {
         match start(
             home,
             json!({"purpose":"detailed_gpu_profile","quantiles":"rolling 15 completed GPU samples per stage; delayed readback","limits":"No GPU clocks or vendor hardware counters; correlation is not proof of cause."}),
@@ -419,12 +422,18 @@ mod tests {
                 .any(|v| v["stage"] == "mesh_section" && v["wall_ms"].as_f64().unwrap() >= 2.0)
         );
         assert_eq!(rows.last().unwrap()["type"], "end");
-        start(&home, json!({})).unwrap();
+        configure_gpu_profile(true, &home);
+        assert!(gpu_profile());
         submit(
             json!({"type":"test"}),
             json!({"padding":"x".repeat(MAX_BYTES)}),
         );
-        stop();
+        // Join without stop(): the writer reaches the limit on its own.
+        let mut full = RECORDER.lock().unwrap().take().unwrap();
+        drop(full.queue.take());
+        join(full);
+        assert!(!active());
+        assert!(!gpu_profile());
         let last = reports(&home).pop().unwrap();
         assert!(std::fs::metadata(&last).unwrap().len() < MAX_BYTES as u64);
         assert!(
@@ -432,6 +441,9 @@ mod tests {
                 .unwrap()
                 .contains("size_limit")
         );
+        configure_gpu_profile(true, &home);
+        assert!(active() && gpu_profile());
+        stop();
         start(&home, json!({})).unwrap();
         assert!(record(16.0, 4.0, &[], [0.0; 4]).is_none());
         RECORDER.lock().unwrap().as_mut().unwrap().start =
