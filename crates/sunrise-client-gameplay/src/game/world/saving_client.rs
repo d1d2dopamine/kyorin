@@ -20,6 +20,7 @@ impl crate::game::ClientGame<'_> {
             save.quit |= quit;
             return Ok(());
         }
+        self.client.closing_frame = None;
         // A world still loading has no client in it yet: its server stops and is joined
         // through the same fallible path as a running one, before the loop may end.
         if quit && let Some(starting) = self.client.integrated_starting.take() {
@@ -199,7 +200,7 @@ impl crate::game::ClientGame<'_> {
             self.client.pending_save.0.as_ref().map(|save| &save.stage),
             Some(Stage::Server | Stage::Writes(_))
         );
-        if waiting {
+        if waiting && !cfg!(target_os = "android") {
             thread_local! {
                 static LAST_FRAME: std::cell::Cell<Option<Instant>> =
                     const { std::cell::Cell::new(None) };
@@ -241,7 +242,10 @@ impl crate::game::ClientGame<'_> {
             "Saving world...",
             progress,
         );
-        renderer.render(&loading_frame(&hud), None)?;
+        let presented = renderer.render(&loading_frame(&hud), None)?;
+        if waiting && cfg!(target_os = "android") {
+            self.client.closing_frame = Some((Instant::now(), presented));
+        }
         Ok(())
     }
     /// `Minecraft.stop`: record the request without reentering the client from a hook.

@@ -2000,6 +2000,8 @@ pub struct ClientState {
     /// The system clipboard (`KeyboardHandler.clipboardManager`).
     pub clipboard: ClientOnly<sunrise_client::clipboard::SystemClipboard>,
     pub pending_save: ClientOnly<Option<saving::ClosingSave>>,
+    /// Last Android save-screen attempt and whether it reached the window.
+    pub(in crate::game::client_side) closing_frame: Option<(Instant, bool)>,
     /// `Hud.tabList`: the player list's header, footer and heart states.
     pub(in crate::game::client_side) tab_list: ClientOnly<sunrise_client::tab_list::TabList>,
     pub adv_ui: ClientOnly<advancements_screen::AdvUi>,
@@ -2538,6 +2540,7 @@ impl ClientState {
             debug_entries: extra.debug_entries,
             clipboard: wc.clipboard,
             pending_save: wc.pending_save,
+            closing_frame: None,
             tab_list: wc.tab_list,
             adv_ui: wc.adv_ui,
             pack_making: None,

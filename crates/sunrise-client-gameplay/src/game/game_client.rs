@@ -3483,12 +3483,14 @@ impl crate::game::ClientGame<'_> {
                     }
                 }
                 WindowEvent::Focused(focused) => {
+                    self.client.closing_frame = None;
                     self.client.focused = *focused;
                     if !*focused {
                         self.capture(false);
                     }
                 }
                 WindowEvent::Resized(size) => {
+                    self.client.closing_frame = None;
                     if let Some(r) = &mut self.client.renderer.0 {
                         r.resize(size.width, size.height);
                     }

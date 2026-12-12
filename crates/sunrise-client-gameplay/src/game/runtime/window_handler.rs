@@ -371,6 +371,31 @@ impl crate::game::ClientGame<'_> {
         }
     }
 
+    fn window_needs_surface(&mut self) -> bool {
+        if let Some(r) = &mut self.client.renderer.0 {
+            let android_window = cfg!(target_os = "android") && !self.common.options.offscreen;
+            if android_window
+                && (self.client.surface_resume_pending || (r.suspended && !r.detached))
+                && let Some(window) = &self.client.window.0
+            {
+                // Some devices report a usable size only after InitWindow,
+                // without a matching Resized. Never attach during suspension.
+                let size = window.inner_size();
+                if size.width != 0 && size.height != 0 {
+                    if r.detached {
+                        let _ = r.resume(size.width, size.height);
+                    } else {
+                        r.resize(size.width, size.height);
+                    }
+                }
+                self.client.surface_resume_pending = r.detached;
+            }
+            r.detached || (android_window && r.suspended)
+        } else {
+            false
+        }
+    }
+
     /// winit's `about_to_wait`: what happens between frames (stop requests, the closing
     /// save, world entry, the control socket, pads), then the next frame.
     pub fn idle(&mut self, event_loop: &dyn EventLoopCtl) {
@@ -392,13 +417,23 @@ impl crate::game::ClientGame<'_> {
             match self.poll_closing_save() {
                 Ok(true) => event_loop.exit(),
                 Ok(false) => {
-                    if let Some(window) = &self.client.window.0 {
+                    // On Android a queued redraw overrides WaitUntil. Save
+                    // progress is static while the server drains its writes.
+                    let waiting =
+                        cfg!(target_os = "android") && self.client.pending_save.0.is_some();
+                    let now = Instant::now();
+                    let interval = Duration::from_millis(if waiting { 33 } else { 4 });
+                    let repaint = !waiting
+                        || self.client.closing_frame.is_none_or(|(last, shown)| {
+                            !shown && now.duration_since(last) >= interval
+                        });
+                    if repaint
+                        && !self.window_needs_surface()
+                        && let Some(window) = &self.client.window.0
+                    {
                         window.request_redraw();
                     }
-                    // Yield between polls even when disk I/O is slow.
-                    event_loop.set_control_flow(ControlFlow::WaitUntil(
-                        Instant::now() + Duration::from_millis(4),
-                    ));
+                    event_loop.set_control_flow(ControlFlow::WaitUntil(now + interval));
                 }
                 Err(error) => {
                     self.common.error = Some(error);
@@ -478,29 +513,7 @@ impl crate::game::ClientGame<'_> {
             event_loop.exit();
             return;
         }
-        let surface_wait = if let Some(r) = &mut self.client.renderer.0 {
-            let android_window = cfg!(target_os = "android") && !self.common.options.offscreen;
-            if android_window
-                && (self.client.surface_resume_pending || (r.suspended && !r.detached))
-                && let Some(window) = &self.client.window.0
-            {
-                // Some devices report a usable size only after InitWindow,
-                // without a matching Resized. Never attach during suspension.
-                let size = window.inner_size();
-                if size.width != 0 && size.height != 0 {
-                    if r.detached {
-                        let _ = r.resume(size.width, size.height);
-                    } else {
-                        r.resize(size.width, size.height);
-                    }
-                }
-                self.client.surface_resume_pending = r.detached;
-            }
-            r.detached || (android_window && r.suspended)
-        } else {
-            false
-        };
-        if surface_wait {
+        if self.window_needs_surface() {
             // No window to draw in (Android in the background): wake now and then for the
             // control socket instead of spinning.
             event_loop.set_control_flow(ControlFlow::WaitUntil(
@@ -559,6 +572,7 @@ impl ApplicationHandler for crate::game::ClientGame<'_> {
                 log::warn!("Sunrise: the window's surface did not come back: {e}");
             }
             self.client.audio.0.resume_output();
+            self.client.closing_frame = None;
             self.client.surface_resume_pending = cfg!(target_os = "android")
                 && self.client.renderer.0.as_ref().is_some_and(|r| r.detached);
             if !self.client.surface_resume_pending {
