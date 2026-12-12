@@ -11,15 +11,18 @@ on:
 permissions:
   contents: read
 
+# End a commit message with one exact line: Kyorin-Check: quick (tests only)
+# or Kyorin-Check: apk (tests + APK). Missing/ambiguous choice or manual run: APK.
 jobs:
   plan:
     if: github.event.deleted != true
     runs-on: ubuntu-latest
     outputs:
-      commits: ${{ steps.select.outputs.commits }}
+      quick: ${{ steps.select.outputs.quick }}
+      apk: ${{ steps.select.outputs.apk }}
     steps:
       - id: select
-        name: Select commits to build
+        name: Select checks per commit
         shell: bash
         run: |
           python3 - <<'PY'
@@ -28,21 +31,61 @@ jobs:
           with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
               payload = json.load(event)
           head = os.environ["GITHUB_SHA"]
-          # A new ref can include unrelated ancestors. Build its tip; on
-          # subsequent pushes build each incoming commit, even in a batch.
-          if os.environ["GITHUB_EVENT_NAME"] == "push" and not payload["created"]:
-              commits = list(dict.fromkeys(commit["id"] for commit in payload["commits"]))
+          def check(message):
+              lines = message.rstrip("\r\n").split("\n") if isinstance(message, str) else []
+              markers = [line for line in lines if line.lstrip().lower().startswith("kyorin-check")]
+              if len(markers) == 1 and lines[-1] == "Kyorin-Check: quick":
+                  return "quick"
+              return "apk"
+
+          # New refs may include unrelated ancestors; only check the tip.
+          modes = {}
+          if os.environ["GITHUB_EVENT_NAME"] == "push":
+              for commit in payload["commits"]:
+                  sha = commit["id"]
+                  if not payload["created"] or sha == head:
+                      mode = check(commit.get("message"))
+                      modes[sha] = mode if sha not in modes else "apk"
+              if payload["created"] and head not in modes:
+                  modes[head] = "apk"
           else:
-              commits = [head]
+              modes[head] = "apk"
+          commits = list(modes)
           if not commits or head not in commits or any(not re.fullmatch(r"[a-f0-9]{40}", sha) for sha in commits):
               raise SystemExit("Expected the push payload to contain valid commit SHAs, including its tip")
           if len(commits) > 256:
               raise SystemExit("GitHub Actions allows 256 matrix jobs; publish smaller batches")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-              print("commits=" + json.dumps(commits, separators=(",", ":")), file=out)
+              for mode in ("quick", "apk"):
+                  selected = [sha for sha in commits if modes[sha] == mode]
+                  if selected:
+                      print(mode + "=" + json.dumps(selected, separators=(",", ":")), file=out)
           PY
 
+  quick:
+    name: Quick checks (${{ matrix.commit }})
+    needs: plan
+    if: needs.plan.outputs.quick != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        commit: ${{ fromJSON(needs.plan.outputs.quick) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.commit }}
+          persist-credentials: false
+      - name: Test packaging, ABI layout and frame pacing
+        run: |
+          python3 packaging/android/test_kyorin.py
+          python3 tests/test_android_apk_abis.py
+          rustc +stable --edition 2024 --test crates/sunrise-client/src/mobile_performance.rs -o "$RUNNER_TEMP/mobile-tests"
+          "$RUNNER_TEMP/mobile-tests"
+
   build-apk:
+    if: needs.plan.outputs.apk != ''
     name: APK arm64 (${{ matrix.commit }})
     needs: plan
     runs-on: ubuntu-latest
@@ -51,7 +94,7 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        commit: ${{ fromJSON(needs.plan.outputs.commits) }}
+        commit: ${{ fromJSON(needs.plan.outputs.apk) }}
     env:
       CARGO_BUILD_JOBS: 3
       KYORIN_CHANNEL: dev
