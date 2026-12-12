@@ -1516,17 +1516,20 @@ fn thermal_headroom() -> Option<f32> {
         })
 }
 
-struct GuardState {
-    last_poll: Option<std::time::Instant>,
-    status: Option<i32>,
-    cap: Option<i32>,
+static THERMAL_GUARD: std::sync::Mutex<crate::mobile_performance::ThermalGuard> =
+    std::sync::Mutex::new(crate::mobile_performance::ThermalGuard::new());
+
+pub fn suspend_thermal_guard() {
+    if let Ok(mut guard) = THERMAL_GUARD.lock() {
+        guard.suspend();
+    }
 }
 
-static THERMAL_GUARD: std::sync::Mutex<GuardState> = std::sync::Mutex::new(GuardState {
-    last_poll: None,
-    status: None,
-    cap: None,
-});
+pub fn resume_thermal_guard() {
+    if let Ok(mut guard) = THERMAL_GUARD.lock() {
+        guard.resume();
+    }
+}
 
 /// Snapshot the actual guard's last decision, without probing or advancing it.
 pub fn thermal_guard_observation() -> Option<(std::time::Instant, Option<i32>, Option<i32>)> {
@@ -1534,7 +1537,7 @@ pub fn thermal_guard_observation() -> Option<(std::time::Instant, Option<i32>, O
     Some((state.last_poll?, state.status, state.cap))
 }
 
-/// Poll Android's thermal status at most once every four seconds. The cap only
+/// Poll every four seconds during play, refreshing on return. The cap only
 /// lowers the player's limit. Disable via `KYORIN_THERMAL_GUARD=off`.
 pub fn thermal_fps_cap() -> Option<i32> {
     static ENABLED: OnceLock<bool> = OnceLock::new();
@@ -1544,24 +1547,14 @@ pub fn thermal_fps_cap() -> Option<i32> {
     let Ok(mut state) = THERMAL_GUARD.lock() else {
         return None;
     };
-    let now = std::time::Instant::now();
-    if state
-        .last_poll
-        .is_some_and(|at| now.duration_since(at) < std::time::Duration::from_secs(4))
+    let previous = state.cap;
+    let next = state.poll(std::time::Instant::now(), thermal_status);
+    if previous != next
+        && let Some(status) = state.status
     {
-        return state.cap;
-    }
-    state.last_poll = Some(now);
-    state.status = thermal_status();
-    let Some(status) = state.status else {
-        return state.cap;
-    };
-    let next = crate::mobile_performance::thermal_cap(status, state.cap);
-    if next != state.cap {
         log::info!("Kyorin: thermal guard status={status}, FPS cap -> {next:?}");
-        state.cap = next;
     }
-    state.cap
+    next
 }
 
 /// Proactive Android thermal pacing using `AThermal_getThermalHeadroom(10)` (API 31+).

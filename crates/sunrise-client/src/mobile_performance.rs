@@ -13,6 +13,60 @@ pub(crate) fn thermal_cap(status: i32, previous: Option<i32>) -> Option<i32> {
     }
 }
 
+/// Keep the last confirmed ceiling through suspension and failed probes. A
+/// restored surface needs a fresh reading even if the old deadline is close.
+#[cfg(any(target_os = "android", test))]
+pub(crate) struct ThermalGuard {
+    pub(crate) last_poll: Option<std::time::Instant>,
+    pub(crate) status: Option<i32>,
+    pub(crate) cap: Option<i32>,
+    suspended: bool,
+}
+
+#[cfg(any(target_os = "android", test))]
+impl ThermalGuard {
+    pub(crate) const fn new() -> Self {
+        Self {
+            last_poll: None,
+            status: None,
+            cap: None,
+            suspended: false,
+        }
+    }
+
+    pub(crate) fn suspend(&mut self) {
+        self.suspended = true;
+    }
+
+    pub(crate) fn resume(&mut self) {
+        if self.suspended {
+            self.last_poll = None;
+            self.status = None;
+            self.suspended = false;
+        }
+    }
+
+    pub(crate) fn poll(
+        &mut self,
+        now: std::time::Instant,
+        probe: impl FnOnce() -> Option<i32>,
+    ) -> Option<i32> {
+        if self.suspended
+            || self
+                .last_poll
+                .is_some_and(|at| now.duration_since(at) < std::time::Duration::from_secs(4))
+        {
+            return self.cap;
+        }
+        self.last_poll = Some(now);
+        self.status = probe().filter(|s| *s >= 0);
+        if let Some(status) = self.status {
+            self.cap = thermal_cap(status, self.cap);
+        }
+        self.cap
+    }
+}
+
 /// Stats and mesh pacing ask for the same 10-second forecast. The Android NDK
 /// warns that polling faster than once per second can produce NaN. Share the
 /// result (including a failed read) without waiting on another thread's probe.
@@ -68,6 +122,66 @@ pub fn steady_enough(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_real_resume_refreshes_the_guard_and_unknown_never_cools_it() {
+        let start = std::time::Instant::now();
+        let at = |ms| start + std::time::Duration::from_millis(ms);
+        let mut guard = ThermalGuard::new();
+        assert_eq!(guard.poll(start, || Some(0)), None);
+        guard.resume();
+        assert_eq!(guard.poll(at(100), || panic!()), None);
+        for (ms, reading, cap) in [
+            (500, Some(3), Some(45)),
+            (750, None, Some(45)),
+            (850, Some(4), Some(30)),
+            (900, Some(-1), Some(30)),
+            (1000, Some(2), Some(30)),
+            (1100, Some(1), None),
+        ] {
+            let previous = guard.cap;
+            guard.suspend();
+            assert_eq!(guard.poll(at(ms), || panic!()), previous);
+            guard.resume();
+            assert_eq!(guard.poll(at(ms), || reading), cap);
+            assert_eq!(guard.status, reading.filter(|v| *v >= 0));
+            guard.resume();
+            assert_eq!(guard.poll(at(ms + 1), || panic!()), cap);
+        }
+    }
+
+    #[test]
+    fn long_session_holds_through_threshold_noise_and_recovers_on_a_real_poll() {
+        let start = std::time::Instant::now();
+        let mut guard = ThermalGuard::new();
+        for cycle in 0..450 {
+            for (step, (reading, expected)) in [
+                (Some(3), Some(45)),
+                (Some(2), Some(45)),
+                (Some(3), Some(45)),
+                (None, Some(45)),
+                (Some(4), Some(30)),
+                (Some(2), Some(30)),
+                (Some(-1), Some(30)),
+                (Some(0), None),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let t = start + std::time::Duration::from_secs(cycle * 32 + step as u64 * 4);
+                assert_eq!(guard.poll(t, || reading), expected);
+                assert_eq!(
+                    guard.poll(t + std::time::Duration::from_millis(3999), || panic!()),
+                    expected
+                );
+            }
+        }
+        guard.suspend();
+        assert_eq!(
+            guard.poll(start + std::time::Duration::from_secs(20_000), || panic!()),
+            None
+        );
+    }
 
     #[test]
     fn forecast_is_shared_across_readers_and_expires_after_idle() {

@@ -524,7 +524,10 @@ impl crate::game::ClientGame<'_> {
 impl ApplicationHandler for crate::game::ClientGame<'_> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         #[cfg(target_os = "android")]
-        sunrise_client::benchmark::mobile::reload_detail_setting();
+        {
+            crate::android::resume_thermal_guard();
+            sunrise_client::benchmark::mobile::reload_detail_setting();
+        }
         if let Some(window) = &self.client.window.0 {
             // Back from the background (Android): the same window, a new native surface.
             let size = window.inner_size();
@@ -723,6 +726,7 @@ impl ApplicationHandler for crate::game::ClientGame<'_> {
         self.kyorin_benchmark_suspended();
         #[cfg(target_os = "android")]
         {
+            crate::android::suspend_thermal_guard();
             crate::diagnostics::heartbeat("suspended", || serde_json::json!({}));
             crate::diagnostics::request_flush();
         }
