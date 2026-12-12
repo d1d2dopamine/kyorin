@@ -412,7 +412,7 @@ fn texts(step: &Step) -> (&'static str, String, Option<String>) {
         #[cfg(target_os = "android")]
         Step::Sunrise(false) => (
             "Coming from Horizon Android?",
-            "Horizon Android is part of Starling now: bring your worlds and resource packs over. \
+            "Horizon Android is part of Kyorin now: bring your worlds and resource packs over. \
              Close Horizon Android first, then, in the folder that opens, tap Use this folder and \
              Allow."
                 .into(),
@@ -426,7 +426,8 @@ fn texts(step: &Step) -> (&'static str, String, Option<String>) {
                 .into(),
             None,
         ),
-        Step::Start => ("Set up Starling", tr("setup.intro"), None),
+        Step::Start if !accounts::OFFLINE => ("Set up Minecraft", "Sign in with the Microsoft account that owns Minecraft: Java Edition, or import prepared files.".into(), None),
+        Step::Start => ("Set up Kyorin", tr("setup.intro").replace("Starling", "Kyorin"), None),
         Step::Offline => (
             "Are you sure?",
             "You will not be able to play on most servers! We highly recommend signing in with \
@@ -434,8 +435,8 @@ fn texts(step: &Step) -> (&'static str, String, Option<String>) {
                 .into(),
             None,
         ),
-        Step::Talking(message) => ("Set up Starling", message.clone(), None),
-        Step::AccountForm => ("Set up Starling", String::new(), None),
+        Step::Talking(message) => ("Set up Kyorin", message.clone(), None),
+        Step::AccountForm => ("Set up Kyorin", String::new(), None),
         Step::Code { link, .. } => (
             "Sign in with Microsoft",
             format!("On {link}, enter this code:"),
@@ -491,22 +492,23 @@ fn texts(step: &Step) -> (&'static str, String, Option<String>) {
         Step::Unpacking => ("Preparing the game", "Unpacking Java.".into(), None),
         Step::Preparing(line) => (
             "Preparing the game",
-            "This takes a few minutes. Keep Starling open.".into(),
+            "This takes a few minutes. Keep Kyorin open.".into(),
             Some(line.clone()),
         ),
         #[cfg(target_os = "android")]
         Step::StartupScreen { error, .. } => (
-            "Starling is ready",
-            "Open the launcher or go straight to the game. Starling remembers your choice. Change it anytime in Settings > Launcher."
+            "Kyorin is ready",
+            "Open the launcher or go straight to the game. Kyorin remembers your choice. Change it anytime in Settings > Launcher."
                 .into(),
             error.clone(),
         ),
         Step::Done => (
-            "Starting Starling",
+            "Starting Kyorin",
             "The game files are ready.".into(),
             None,
         ),
-        Step::Failed(e) | Step::SignInFailed(e) => ("Something went wrong", e.clone(), None),
+        Step::Failed(e) => ("Setup interrupted", e.clone(), None),
+        Step::SignInFailed(e) => ("Sign-in failed", e.clone(), None),
         #[cfg(target_os = "android")]
         Step::ModsFailed { failure, mods } => (
             "Your native mods stopped the game",
@@ -538,7 +540,7 @@ fn fraction(step: &Step) -> Option<f32> {
     }
 }
 
-/// The buttons, the main one first (drawn on the right).
+/// The buttons, the main one first.
 fn buttons(step: &Step) -> Vec<(String, Action)> {
     let literal = |text: &str, action| (text.to_owned(), action);
     match step {
@@ -621,6 +623,23 @@ fn buttons(step: &Step) -> Vec<(String, Action)> {
 }
 fn tr(key: &str) -> String {
     sunrise_client::lang::get(&format!("starling.account.{key}"))
+}
+
+fn fit_label(ui: &Ui<'_>, size: f32, text: &str, max: f32) -> String {
+    if ui.measure(Face::Semibold, size, text) <= max {
+        return text.to_owned();
+    }
+    let mut label = String::new();
+    let room = max - ui.measure(Face::Semibold, size, "…");
+    for ch in text.chars() {
+        label.push(ch);
+        if ui.measure(Face::Semibold, size, &label) > room {
+            label.pop();
+            break;
+        }
+    }
+    label.push('…');
+    label
 }
 
 /// Words of `text` in lines no wider than `max` dp; a word wider than that (a path) is cut where
@@ -795,188 +814,203 @@ impl Loading {
         } else {
             ui.fill(0.0, 0.0, w, h, color::bg());
         }
-        // Out fishing, the card only says how far it is; Back is in the corner.
+        // Keep Back and diagnostics available while fishing.
         let actions = if pond.is_some() {
             Vec::new()
         } else {
             buttons(&step)
         };
-        // Wider for three buttons, so "Sign in with Microsoft" fits in a third.
-        let three = actions.len() >= 3;
-        let card_w = (w - 48.0).min(if three { 660.0 } else { 520.0 });
-        let pad = 24.0;
-        let inner = card_w - 2.0 * pad;
-        let mut lines = wrap(&ui, 14.0, &body, inner);
-        if lines.len() > 9 {
-            lines.truncate(8);
-            lines.push("...".into());
-        }
-        let note = note.map(|n| wrap(&ui, 12.0, &n, inner));
-        let code = match &step {
-            Step::Code { code, .. } => Some(code.clone()),
-            _ => None,
+        // The installer runs before game resources exist. Draw and hit-test in the
+        // same Ui coordinates, including when a high-resolution phone rotates.
+        let scale = (w.min(h) / 440.).clamp(1., 1.65);
+        let width = (w - 32. * scale).min(860. * scale);
+        let left = (w - width) / 2.;
+        let top = 56. * scale;
+        let split = w >= 460. * scale && w > h && !actions.is_empty();
+        let bw = if split { width * 0.39 } else { width };
+        let inner = if split {
+            width - bw - 20. * scale
+        } else {
+            width
         };
-        let bar = fraction(&step);
-        let button_h = 40.0;
-        let mut card_h = pad + 26.0 + 12.0 + lines.len() as f32 * 21.0;
-        if code.is_some() {
-            card_h += 52.0;
-        }
-        if bar.is_some() {
-            card_h += 22.0;
-        }
-        if let Some(note) = &note {
-            card_h += 8.0 + note.len() as f32 * 18.0;
-        }
-        if !actions.is_empty() {
-            card_h += 22.0 + button_h;
-            if actions.len() > 3 {
-                card_h += button_h + 12.;
+        let compact = h < 360. * scale;
+        let gap = 6. * scale;
+        let button_h = 48. * scale;
+        let row = button_h + gap;
+        let block = actions.len() as f32 * row;
+        let by = if split {
+            top + ((h - top - block) * 0.5).max(0.)
+        } else {
+            h - block - 8. * scale
+        };
+        let limit = if split { h - gap } else { by - gap };
+        let mut drawn = [None; 5];
+        let mut place = |ui: &mut Ui<'_>, i: usize, rect: [f32; 4], text: &str, action, primary| {
+            let [x, y, width, height] = rect;
+            let (fill, ink) = if primary {
+                (color::accent(), color::on_accent())
+            } else {
+                (color::raised(), color::text())
+            };
+            ui.rounded(x, y, width, height, 6. * scale, fill);
+            let mut size = 15. * scale;
+            while size > 12. * scale && ui.measure(Face::Semibold, size, text) > width - 12. * scale
+            {
+                size -= scale;
             }
-        }
-        card_h += pad;
-        // With a wait to pass, the card goes up, over the water.
-        let (x, y) = if pond.is_some() {
-            ((w - card_w) / 2.0, 16.0)
-        } else {
-            ((w - card_w) / 2.0, ((h - card_h) / 2.0).max(8.0))
-        };
-        let card = if pond.is_some() {
-            color::with_alpha(color::bg(), 0.88)
-        } else {
-            color::bg()
-        };
-        ui.rounded(x, y, card_w, card_h, 14.0, card);
-        ui.border(x, y, card_w, card_h, 14.0, color::border());
-        ui.text(Face::Semibold, 18.0, x + pad, y + pad, color::text(), title);
-        let mut ty = y + pad + 26.0 + 12.0;
-        for line in &lines {
-            ui.text(Face::Regular, 14.0, x + pad, ty, color::MUTED, line);
-            ty += 21.0;
-        }
-        if let Some(code) = &code {
+            let label = fit_label(ui, size, text, width - 12. * scale);
             ui.text_centered(
                 Face::Semibold,
-                30.0,
-                x + card_w / 2.0,
-                ty + 8.0,
-                color::text(),
-                code,
+                size,
+                x + width / 2.,
+                y + (height - 1.45 * size) / 2.,
+                ink,
+                &label,
             );
-            ty += 52.0;
+            drawn[i] = Some((rect, action));
+        };
+        if pond.is_some() {
+            ui.fill(0., 0., w, top, color::bg());
+            place(
+                &mut ui,
+                0,
+                [left, 4. * scale, 94. * scale, button_h],
+                &tr("back"),
+                Action::Back,
+                false,
+            );
+        } else {
+            ui.text(
+                Face::Semibold,
+                17. * scale,
+                left,
+                15. * scale,
+                color::text(),
+                "Kyorin",
+            );
+        }
+        let diag = (144. * scale).min(width * 0.55);
+        place(
+            &mut ui,
+            4,
+            [left + width - diag, 4. * scale, diag, button_h],
+            &sunrise_client::lang::get("starling.diagnostics.title"),
+            Action::Diagnostics,
+            false,
+        );
+        for (i, (text, action)) in actions.iter().enumerate() {
+            let primary = match (&step, action) {
+                #[cfg(target_os = "android")]
+                (Step::StartupScreen { directly, .. }, Action::FinishOnboarding(choice)) => {
+                    directly == choice
+                }
+                _ => i == 0 && !waiting(&step),
+            };
+            place(
+                &mut ui,
+                i,
+                [left + width - bw, by + i as f32 * row, bw, button_h],
+                text,
+                *action,
+                primary,
+            );
+        }
+        let bar = fraction(&step).map(|p| p.clamp(0., 1.));
+        let code = if let Step::Code { code, .. } = &step {
+            Some(code)
+        } else {
+            None
+        };
+        let size = if compact || inner < 340. * scale {
+            20.
+        } else {
+            28.
+        } * scale;
+        let mut ty = top
+            + if compact || pond.is_some() {
+                gap
+            } else {
+                24. * scale
+            };
+        let title = fit_label(&ui, size, title, inner);
+        let line_h = 19. * scale;
+        let reserve = if code.is_some() { 48. * scale } else { 0. }
+            + if bar.is_some() { 34. * scale } else { 0. };
+        let body_lines = wrap(&ui, 14. * scale, &body, inner);
+        let details = note
+            .as_deref()
+            .map(|text| wrap(&ui, 13. * scale, text, inner))
+            .unwrap_or_default();
+        let room = if pond.is_some() {
+            limit.min(h * 0.56)
+        } else {
+            limit
+        };
+        let lines = ((room - ty - size * 1.5 - reserve - gap) / line_h).max(0.) as usize;
+        let body_count = body_lines
+            .len()
+            .min(lines.saturating_sub(details.len().min(2)));
+        let note_count = details.len().min(lines - body_count);
+        if pond.is_some() {
+            let bottom =
+                ty + size * 1.5 + gap + reserve + (body_count + note_count) as f32 * line_h;
+            ui.fill(
+                0.,
+                top,
+                w,
+                bottom - top,
+                color::with_alpha(color::bg(), 0.9),
+            );
+        }
+        ui.text(Face::Semibold, size, left, ty, color::text(), &title);
+        ty += size * 1.5 + gap;
+        for line in body_lines.iter().take(body_count) {
+            ui.text(Face::Regular, 14. * scale, left, ty, color::muted(), line);
+            ty += line_h;
+        }
+        if let Some(code) = code {
+            ui.text(Face::Semibold, 28. * scale, left, ty, color::text(), code);
+            ty += 48. * scale;
         }
         if let Some(done) = bar {
-            ty += 6.0;
-            ui.rounded(x + pad, ty, inner, 8.0, 4.0, color::raised());
-            ui.rounded(
-                x + pad,
-                ty,
-                inner * done.clamp(0.0, 1.0),
-                8.0,
-                4.0,
-                color::ACCENT,
+            let track = inner - 54. * scale;
+            ui.fill(left, ty + 10. * scale, track, 6. * scale, color::raised());
+            ui.fill(
+                left,
+                ty + 10. * scale,
+                track * done,
+                6. * scale,
+                color::accent(),
             );
-            ty += 16.0;
+            ui.text(
+                Face::Semibold,
+                16. * scale,
+                left + track + gap,
+                ty,
+                color::text(),
+                &format!("{}%", (done * 100.).floor() as u32),
+            );
+            ty += 34. * scale;
         }
-        if let Some(note) = &note {
-            ty += 8.0;
-            for line in note {
-                ui.text(Face::Regular, 12.0, x + pad, ty, color::MUTED, line);
-                ty += 18.0;
-            }
+        for line in details.iter().take(note_count) {
+            ui.text(Face::Regular, 13. * scale, left, ty, color::text(), line);
+            ty += line_h;
         }
-        let mut drawn = [None; 5];
-        let shown: Vec<_> = actions.iter().collect();
-        if !shown.is_empty() {
-            let by =
-                y + card_h - pad - button_h - if shown.len() > 3 { button_h + 12. } else { 0. };
-            let columns = if shown.len() > 3 { 2 } else { shown.len() };
-            let bw = (inner - 12.0 * (columns - 1) as f32) / columns as f32;
-            for (i, (text, action)) in shown.iter().enumerate() {
-                // The first is the main one, on the right.
-                let bx = x + card_w - pad - bw - (bw + 12.0) * (i % columns) as f32;
-                let rect = [
-                    bx,
-                    by + (i / columns) as f32 * (button_h + 12.),
-                    bw,
-                    button_h,
-                ];
-                let primary = match (&step, action) {
-                    #[cfg(target_os = "android")]
-                    (Step::StartupScreen { directly, .. }, Action::FinishOnboarding(choice)) => {
-                        directly == choice
-                    }
-                    _ => i == 0,
-                };
-                let (fill, ink) = if primary {
-                    (color::ACCENT, color::ON_ACCENT)
-                } else {
-                    (color::raised(), color::text())
-                };
-                ui.rounded(rect[0], rect[1], rect[2], rect[3], 10.0, fill);
-                ui.text_centered(
-                    Face::Semibold,
-                    15.0,
-                    rect[0] + rect[2] / 2.0,
-                    rect[1] + (rect[3] - 15.0) / 2.0 - 2.0,
-                    ink,
-                    text,
-                );
-                drawn[i] = Some((rect, *action));
-            }
-        }
-        // Why the game could not start, small, under the card: for a report. Not on a first start,
-        // where the game files are simply not there yet.
         if matches!(step, Step::Start) && self.vanilla_root.exists() {
-            for (i, line) in wrap(&ui, 11.0, failure, card_w).iter().take(2).enumerate() {
-                let ly = y + card_h + 14.0 + i as f32 * 15.0;
-                ui.text(
-                    Face::Regular,
-                    11.0,
-                    x,
-                    ly,
-                    color::with_alpha(color::MUTED, 0.6),
-                    line,
-                );
+            for line in wrap(&ui, 11. * scale, failure, inner).iter().take(2) {
+                if ty + line_h > limit {
+                    break;
+                }
+                ui.text(Face::Regular, 11. * scale, left, ty, color::muted(), line);
+                ty += line_h;
             }
         }
         if pond.is_some() {
             self.setup.fishing.draw(&mut ui, w, h, h - 58.0, now);
-            let rect = [16.0, 16.0, 92.0, 36.0];
-            ui.rounded(
-                rect[0],
-                rect[1],
-                rect[2],
-                rect[3],
-                18.0,
-                color::with_alpha(color::bg(), 0.88),
-            );
-            ui.text_centered(
-                Face::Semibold,
-                15.0,
-                rect[0] + rect[2] / 2.0,
-                rect[1] + 9.0,
-                color::text(),
-                "Back",
-            );
-            drawn[0] = Some((rect, Action::Back));
         }
-        // Reports must be reachable even before sign-in or resource preparation.
-        let rect = [(w - 160.0).max(16.0), 16.0, 144.0, 36.0];
-        ui.rounded(rect[0], rect[1], rect[2], rect[3], 10.0, color::raised());
-        ui.text_centered(
-            Face::Semibold,
-            15.0,
-            rect[0] + rect[2] / 2.0,
-            rect[1] + 8.0,
-            color::text(),
-            &sunrise_client::lang::get("starling.diagnostics.title"),
-        );
-        drawn[4] = Some((rect, Action::Diagnostics));
         ui.finish();
         self.setup.buttons.set(drawn);
-        // Fishing under the card: the card itself takes no cast.
-        let below = y + card_h + 8.0;
+        let below = (ty + gap).min(h);
         self.setup
             .pond
             .set(pond.map(|_| [0.0, below, w, h - below]));
