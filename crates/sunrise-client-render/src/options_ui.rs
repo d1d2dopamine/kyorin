@@ -279,6 +279,7 @@ impl Opt {
             Opt::KyorinCompactOffhand => "Compact Offhand / Shield",
             Opt::KyorinAppleSkin => "Food & Saturation HUD",
             Opt::KyorinBlockInfo => "Mini Block Info (WAILA)",
+            Opt::KyorinProHud => "Pro HUD",
             Opt::KyorinDurabilityGuard => "Durability Guard & Timers",
             Opt::KyorinAutoRefill => "Auto-Refill Hotbar",
             Opt::KyorinGyroAimOnly => "Gyro Aim-Only (Bow/Zoom)",
@@ -706,6 +707,7 @@ impl Opt {
             }
             Opt::KyorinAppleSkin => Some(if s.touch.appleskin_hud { "ON" } else { "OFF" }.into()),
             Opt::KyorinBlockInfo => Some(if s.touch.block_info_hud { "ON" } else { "OFF" }.into()),
+            Opt::KyorinProHud => Some(if s.touch.pro_hud { "ON" } else { "OFF" }.into()),
             Opt::KyorinDurabilityGuard => {
                 Some(if s.touch.durability_guard { "ON" } else { "OFF" }.into())
             }
@@ -1302,6 +1304,7 @@ impl Opt {
             Opt::KyorinCompactOffhand => s.touch.compact_offhand ^= true,
             Opt::KyorinAppleSkin => s.touch.appleskin_hud ^= true,
             Opt::KyorinBlockInfo => s.touch.block_info_hud ^= true,
+            Opt::KyorinProHud => s.touch.pro_hud ^= true,
             Opt::KyorinDurabilityGuard => s.touch.durability_guard ^= true,
             Opt::KyorinAutoRefill => s.touch.auto_refill ^= true,
             Opt::KyorinGyroAimOnly => s.touch.gyro_aim_only ^= true,
@@ -3823,6 +3826,7 @@ impl OptionsUi {
                 rows.extend(pairs(&[
                     Opt::KyorinAppleSkin,
                     Opt::KyorinBlockInfo,
+                    Opt::KyorinProHud,
                     Opt::KyorinDurabilityGuard,
                     Opt::TouchCompactHud,
                     Opt::TouchArmorHud,

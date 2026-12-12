@@ -35,6 +35,7 @@ pub mod custom;
 pub mod editor;
 pub use custom::CustomButton;
 pub use editor::{Editor, EditorDragKind, PickerStep};
+pub mod hud_motion;
 pub mod layout;
 pub use layout::{
     Control, ControlStyle, JoystickMoveArea, JoystickStyle, KyorinLayoutPreset, Mode, Placement,
@@ -194,6 +195,7 @@ enum Role {
 pub struct TouchControls {
     pub settings: Settings,
     pub hud_opacity_scale: f32,
+    pub pro_hud: hud_motion::ProHud,
     pub force_crosshair: bool,
     pub projectile_crosshair: bool,
     pub shield_available: bool,
@@ -264,6 +266,7 @@ impl Default for TouchControls {
         Self {
             settings: Settings::default(),
             hud_opacity_scale: 1.0,
+            pro_hud: Default::default(),
             force_crosshair: false,
             projectile_crosshair: false,
             shield_available: false,
@@ -335,14 +338,17 @@ impl TouchControls {
         self.force_crosshair || self.settings.crosshair()
     }
 
-    pub fn update_visibility(&mut self, touch_active: bool, dt: f32) {
+    pub fn update_visibility(&mut self, touch_active: bool, dt: f32, allow_fade: bool) {
+        let pro = self.settings.pro_hud && allow_fade && touch_active && self.editor.is_none();
+        let held = !self.fingers.is_empty() || !self.custom_fingers.is_empty();
+        let idle = self.pro_hud.target(pro, held, dt);
         let target = if touch_active || self.editor.is_some() {
-            1.0
+            idle
         } else {
             0.0
         };
         let step = if target > self.hud_opacity_scale {
-            dt.clamp(0.001, 0.05) / 0.12
+            dt.clamp(0.001, 0.05) / if pro { 0.10 } else { 0.12 }
         } else {
             dt.clamp(0.001, 0.05) / 0.25
         };

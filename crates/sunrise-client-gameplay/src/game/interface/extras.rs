@@ -13,6 +13,8 @@ use sunrise_client::{
 pub(in crate::game) struct ExtrasState {
     /// Captured before pre listeners; shared by the draw and post listeners.
     pub(in crate::game) frame_partial_ticks: Option<(f32, f32)>,
+    #[cfg(target_os = "android")]
+    jade: sunrise_client::android_controls::hud_motion::Jade,
 }
 
 impl crate::game::ClientGame<'_> {
@@ -36,7 +38,23 @@ impl crate::game::ClientGame<'_> {
             extras_hud::draw_layers(layers, batch, &self.client.gui.atlas, &mut corners, shown);
         }
         #[cfg(target_os = "android")]
-        self.draw_kyorin_hud(batch);
+        {
+            self.draw_kyorin_hud(batch);
+            let first = batch.vertices.len();
+            if !self.client.debug
+                && self.client.screen == Screen::Playing
+                && self.client.settings.touch.block_info_hud
+                && !self.common.spectator()
+            {
+                let mut jade = std::mem::take(&mut self.client.extras.jade);
+                self.draw_jade_hud(batch, &mut jade);
+                if batch.vertices.len() > first {
+                    self.client.extras.jade = jade;
+                }
+            } else {
+                self.client.extras.jade = Default::default();
+            }
+        }
     }
     /// Kyorin's vanilla-styled mobile HUD helpers: compact Bedrock-style XYZ + FPS pill
     /// and mini worn-armor icons with native durability bars. Auto-hidden under F1 and F3.
@@ -175,10 +193,6 @@ impl crate::game::ClientGame<'_> {
                 }
             }
         }
-        // Kyorin built-in Jade-style HUD: rich block & entity inspector centered at the top.
-        if touch.block_info_hud && !self.common.spectator() {
-            self.draw_jade_hud(batch);
-        }
         // Kyorin built-in mod: Durability Guard warning pill centered above hotbar.
         if touch.durability_guard
             && let Some((ref label, rem, at)) = self.client.mobile.durability_warn
@@ -200,7 +214,14 @@ impl crate::game::ClientGame<'_> {
     /// effective tool + harvestability check, mining progress bar, mod namespace) and mobs (name,
     /// health bar + HP, armor, baby/tamed/sitting badges).
     #[cfg(target_os = "android")]
-    fn draw_jade_hud(&self, batch: &mut HudBatch) {
+    fn draw_jade_hud(
+        &self,
+        batch: &mut HudBatch,
+        jade: &mut sunrise_client::android_controls::hud_motion::Jade,
+    ) {
+        let now = std::time::Instant::now();
+        let reduced = sunrise_client::android_control_theme::motion::game_animations_disabled();
+        let first = batch.vertices.len();
         use sunrise_client::hud::rgba;
         use sunrise_gameplay_common::game::block_items::BlockItemsGameExt1 as _;
         use sunrise_gameplay_common::game::pick_entity_common::CrosshairDecision;
@@ -232,6 +253,7 @@ impl crate::game::ClientGame<'_> {
                 let hp = mob.health.max(0.0);
                 let max_hp = mob.kind.max_health.max(hp).max(1.0);
                 let hp_frac = (hp / max_hp).clamp(0.0, 1.0);
+                let (alpha, shown_hp) = jade.show(now, reduced, Some((hit.id, hp_frac)));
                 let hp_text = if (hp - hp.round()).abs() < 0.05 && (max_hp - max_hp.round()).abs() < 0.05 {
                     format!("HP: {} / {}", hp.round() as u32, max_hp.round() as u32)
                 } else {
@@ -292,7 +314,7 @@ impl crate::game::ClientGame<'_> {
                     atlas,
                     tx,
                     cy,
-                    (bw * hp_frac).max(if hp > 0.0 { 1.0 } else { 0.0 }),
+                    (bw * shown_hp).max(if hp > 0.0 { 1.0 } else { 0.0 }),
                     3.0,
                     rgba(225, 65, 65, 255),
                 );
@@ -302,6 +324,7 @@ impl crate::game::ClientGame<'_> {
                     cy += 10.0;
                 }
                 batch.text(atlas, &mod_name, tx, cy, rgba(115, 175, 255, 255), true);
+                batch.alpha_since(first, alpha);
             }
             CrosshairDecision::Block(hit) => {
                 let pos = hit.pos;
@@ -447,6 +470,7 @@ impl crate::game::ClientGame<'_> {
                         rgba(85, 255, 85, 255),
                     );
                 }
+                batch.alpha_since(first, jade.show(now, reduced, None).0);
             }
             CrosshairDecision::Miss => {}
         }

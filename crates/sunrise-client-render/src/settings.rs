@@ -792,6 +792,7 @@ pub enum Opt {
     KyorinCompactOffhand,
     KyorinAppleSkin,
     KyorinBlockInfo,
+    KyorinProHud,
     KyorinDurabilityGuard,
     KyorinAutoRefill,
     KyorinGyroAimOnly,

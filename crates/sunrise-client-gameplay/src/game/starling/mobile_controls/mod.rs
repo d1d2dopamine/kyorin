@@ -398,8 +398,12 @@ impl crate::game::ClientGame<'_> {
                     .is_some_and(|p| p.local_crouching));
         tc.sprinting = self.common.player.as_ref().is_some_and(|p| p.sprinting);
         tc.toggle_crouch = self.client.settings.toggle_crouch;
-        tc.update_visibility(shown, dt);
         let editing = tc.editor.is_some() || self.client.mobile.ui.floating_menu;
+        let allow_fade = !in_menu
+            && !editing
+            && self.client.mobile.hotbar_hold.is_none()
+            && !sunrise_client::android_control_theme::motion::game_animations_disabled();
+        tc.update_visibility(shown, dt, allow_fade);
         let mut state = if in_menu || editing || !self.client.focused {
             sunrise_client::gamepad::PadState::default()
         } else {
@@ -787,6 +791,7 @@ impl crate::game::ClientGame<'_> {
         id: WindowId,
     ) {
         self.mobile_init();
+        self.client.mobile.controls.pro_hud.touched();
         let [w, h] = self.touch_size();
         if self.touch_menu_owns(t.id) {
             self.android_menu_touch(t, events, id);

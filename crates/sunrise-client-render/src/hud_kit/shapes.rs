@@ -203,7 +203,7 @@ impl HudBatch {
 
     /// Multiplies the alpha of every vertex added since `start` by `factor` (0 to 1): a fade over
     /// what one piece drew, its text included.
-    pub(crate) fn alpha_since(&mut self, start: usize, factor: f32) {
+    pub fn alpha_since(&mut self, start: usize, factor: f32) {
         if factor >= 1.0 {
             return;
         }

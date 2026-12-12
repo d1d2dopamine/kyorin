@@ -588,6 +588,9 @@ pub struct Settings {
     /// Kyorin built-in mod: compact vanilla mini-WAILA pill showing crosshair block, tool check, and break %.
     #[serde(default = "default_feedback_enabled")]
     pub block_info_hud: bool,
+    /// Dim idle touch controls without changing the saved layout opacity.
+    #[serde(default)]
+    pub pro_hud: bool,
     /// Kyorin built-in mod: status effect countdown timers + low-durability (<10%) haptic & HUD warning.
     #[serde(default = "default_feedback_enabled")]
     pub durability_guard: bool,
@@ -777,6 +780,7 @@ impl Default for Settings {
             compact_offhand: true,
             appleskin_hud: true,
             block_info_hud: true,
+            pro_hud: false,
             durability_guard: true,
             auto_refill: true,
             gyro_aim_only: true,
@@ -1522,6 +1526,7 @@ impl Settings {
         loaded.virtual_mouse_pointer_scale = prev_pointer_scale;
         loaded.vibrate = prev_vibrate;
         loaded.ui_vibrate = prev_ui_vibrate;
+        loaded.pro_hud = self.pro_hud;
         loaded.show_control_hub = prev_hub;
         loaded.auto_jump = prev_auto_jump;
         *self = loaded;
@@ -1574,6 +1579,7 @@ impl Settings {
         loaded.virtual_mouse_pointer_scale = prev_pointer_scale;
         loaded.vibrate = prev_vibrate;
         loaded.ui_vibrate = prev_ui_vibrate;
+        loaded.pro_hud = self.pro_hud;
         loaded.show_control_hub = prev_hub;
         loaded.auto_jump = prev_auto_jump;
         *self = loaded;
@@ -2060,6 +2066,7 @@ impl Settings {
             let prev_compact_offhand = self.compact_offhand;
             let prev_appleskin_hud = self.appleskin_hud;
             let prev_block_info_hud = self.block_info_hud;
+            let prev_pro_hud = self.pro_hud;
             let prev_durability_guard = self.durability_guard;
             let prev_auto_refill = self.auto_refill;
             let prev_gyro_aim_only = self.gyro_aim_only;
@@ -2091,6 +2098,7 @@ impl Settings {
             self.compact_offhand = prev_compact_offhand;
             self.appleskin_hud = prev_appleskin_hud;
             self.block_info_hud = prev_block_info_hud;
+            self.pro_hud = prev_pro_hud;
             self.durability_guard = prev_durability_guard;
             self.auto_refill = prev_auto_refill;
             self.gyro_aim_only = prev_gyro_aim_only;
@@ -2147,6 +2155,7 @@ impl Settings {
         loaded.compact_offhand = active.compact_offhand;
         loaded.appleskin_hud = active.appleskin_hud;
         loaded.block_info_hud = active.block_info_hud;
+        loaded.pro_hud = active.pro_hud;
         loaded.durability_guard = active.durability_guard;
         loaded.auto_refill = active.auto_refill;
         loaded.gyro_aim_only = active.gyro_aim_only;
@@ -2338,10 +2347,13 @@ mod tests {
             fields.remove(name);
         }
         fields.insert("floating_menu_pos".into(), serde_json::json!([0.44, 0.05]));
+        fields.remove("pro_hud");
         fields.insert("vibrate".into(), serde_json::json!(false));
         let mut settings: Settings = serde_json::from_value(legacy).unwrap();
         settings.sanitize();
         assert!(!settings.ui_vibrate);
+        assert!(!settings.pro_hud);
+        settings.pro_hud = true;
         assert!(!settings.vibrate);
         assert!(settings.show_control_hub);
         assert_eq!(settings.floating_menu_pos, [0.44, 0.05]);
@@ -2350,6 +2362,7 @@ mod tests {
         let restored: Settings =
             serde_json::from_value(serde_json::to_value(&settings).unwrap()).unwrap();
         assert!(restored.ui_vibrate);
+        assert!(restored.pro_hud);
         assert!(!restored.vibrate);
         assert!(!restored.show_control_hub);
     }
