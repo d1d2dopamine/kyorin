@@ -288,6 +288,16 @@ pub fn redact(text: &str) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+/// Mirrors Config::profile_home. No path or user-provided name leaves the process.
+pub(crate) fn recording_profile(player: &Path) -> u32 {
+    if player.parent().and_then(Path::file_name).is_some_and(|s| s == "profiles") {
+        return player.file_name().and_then(|s| s.to_str())
+            .and_then(|s| s.strip_prefix("profile-"))
+            .and_then(|s| s.parse().ok()).unwrap_or_default();
+    }
+    0
+}
+
 fn recording(name: &str) -> bool {
     name.starts_with("sunrise-performance-") && name.ends_with(".jsonl")
 }
@@ -322,6 +332,8 @@ pub fn export_from(home: &Path, player: &Path) -> Result<PathBuf, String> {
     let result = (|| -> Result<(), Box<dyn std::error::Error>> {
         let attempt = crate::performance::attempt();
         let mut attempt_rows = None;
+        let slot = recording_profile(player);
+        let allow_unscoped = slot == 0 && !player.join("profiles").exists();
         let mut files = Vec::new();
         for folder in [&dir, &player.join("crash-reports"), &player.join("logs")] {
             if let Ok(entries) = fs::read_dir(folder) {
@@ -331,7 +343,7 @@ pub fn export_from(home: &Path, player: &Path) -> Result<PathBuf, String> {
                         && !entry.file_type()?.is_symlink()
                         && (name.ends_with(".log")
                             || name.ends_with(".trace")
-                            || recording(&name)
+                            || (folder == &dir && recording(&name))
                             || name.starts_with("crash-")
                             || matches!(
                                 name.as_str(),
@@ -419,6 +431,16 @@ pub fn export_from(home: &Path, player: &Path) -> Result<PathBuf, String> {
             // that incomplete JSON record as if it were a completed sample.
             if name.ends_with(".jsonl") && data.last() != Some(&b'\n') {
                 data.truncate(data.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1));
+            }
+            if recording(&name) {
+                let header = data.split(|b| *b == b'\n').next().unwrap_or_default();
+                let source = serde_json::from_slice::<Value>(header).ok()
+                    .filter(|v| v["type"] == "header")
+                    .and_then(|v| v["metadata"]["instance"].as_u64());
+                if !source.map_or(allow_unscoped, |id| id == u64::from(slot)) {
+                    omitted.push(json!({"reason":"Recording belongs to another profile or has no verifiable profile. Original retained privately."}));
+                    continue;
+                }
             }
             let binary_trace = name.ends_with(".trace")
                 && (std::str::from_utf8(&data).is_err()
@@ -593,6 +615,33 @@ mod tests {
         assert!(log.contains("Vulkan initialized"));
         assert!(!log.contains("secret"));
         drop(zip);
+        fs::remove_dir_all(home).unwrap();
+    }
+    #[test]
+    fn export_scopes_private_recordings_without_trusting_player_logs() {
+        let home = home();
+        let profile = home.join("profiles/profile-2");
+        fs::create_dir_all(profile.join("logs")).unwrap();
+        let dir = home.join("performance");
+        for (i, instance) in [None, Some(0), Some(2)].into_iter().enumerate() {
+            let row = json!({"type":"header","metadata":{"instance":instance}});
+            fs::write(dir.join(format!("sunrise-performance-{i}.jsonl")), format!("{row}\n")).unwrap();
+        }
+        let forged = "sunrise-performance-9.jsonl";
+        fs::write(profile.join("logs").join(forged),
+            b"{\"type\":\"header\",\"metadata\":{\"instance\":2}}\n").unwrap();
+        for (player, allowed) in [(&profile, 2), (&home, 1)] {
+            let file = export_from(&home, player).unwrap();
+            let mut zip = zip::ZipArchive::new(File::open(file).unwrap()).unwrap();
+            assert!(zip.by_name(forged).is_err());
+            for i in 0..3 {
+                assert_eq!(zip.by_name(&format!("sunrise-performance-{i}.jsonl")).is_ok(), i == allowed);
+            }
+            let manifest: Value = serde_json::from_reader(zip.by_name("manifest.json").unwrap()).unwrap();
+            assert_eq!(manifest["performance_recording"]["files_included"], 1);
+            assert_eq!(manifest["omitted"].as_array().unwrap().len(), 2);
+            assert!(!manifest.to_string().contains("profile-2"));
+        }
         fs::remove_dir_all(home).unwrap();
     }
     #[test]

@@ -94,7 +94,14 @@ pub fn start(home: &Path, metadata: Value) -> sunrise_client::Result<()> {
     })
 }
 
-fn start_inner(home: &Path, metadata: Value) -> sunrise_client::Result<()> {
+fn start_inner(home: &Path, mut metadata: Value) -> sunrise_client::Result<()> {
+    // Launcher starts already carry this numeric slot. In-game starts and GPU
+    // profiling use the same field; never persist the player path or name.
+    if let Some(fields) = metadata.as_object_mut() {
+        fields.entry("instance").or_insert_with(|| {
+            json!(crate::diagnostics::recording_profile(&crate::logging::player_dir()))
+        });
+    }
     let dir = home.join("performance");
     std::fs::create_dir_all(&dir)?;
     let mut files = reports(home);
@@ -517,8 +524,8 @@ mod tests {
         assert_eq!(current["state_at_export_start"], "finished");
         assert_eq!(current["sample_rows"], 1);
 
-        // A profile change does not clear the shared directory. An older
-        // sample is not evidence that the new attempt has written a frame.
+        // A profile change does not clear the shared directory. Earlier slots
+        // must not contribute frames to the new profile's report.
         let profile = home.join("profiles/profile-2");
         let snapshot = || {
             let path = crate::diagnostics::export_from(&home, &profile).unwrap();
@@ -527,14 +534,20 @@ mod tests {
                 serde_json::from_reader(archive.by_name("manifest.json").unwrap()).unwrap();
             manifest["performance_recording"].clone()
         };
-        start(&home, json!({})).unwrap();
+        start(&home, json!({"instance": 2})).unwrap();
         let recording = snapshot();
-        assert!(recording["sample_rows"].as_u64().unwrap() >= 1);
+        assert_eq!(recording["sample_rows"], 0);
         assert_eq!(
             recording["last_attempt_this_process"]["state_at_export_start"],
             "active"
         );
-        assert_eq!(recording["last_attempt_this_process"]["sample_rows"], 0);
+        // A live writer can still be flushing its header. Such a file is
+        // unverified until the slot can be read and must be omitted.
+        if recording["last_attempt_this_process"]["file_included"] == true {
+            assert_eq!(recording["last_attempt_this_process"]["sample_rows"], 0);
+        } else {
+            assert!(recording["last_attempt_this_process"]["sample_rows"].is_null());
+        }
         stop();
         assert!(start(&blocked, json!({})).is_err());
         let recording = snapshot();
