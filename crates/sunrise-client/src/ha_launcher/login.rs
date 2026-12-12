@@ -391,7 +391,11 @@ impl Login {
 
         if !single {
             let (title, hint) = if self.providers {
-                ("Accounts", "Choose a sign-in method")
+                if starling_account::OFFLINE {
+                    ("Accounts", "Choose a sign-in method")
+                } else {
+                    ("Accounts", "Use an account that owns Minecraft: Java Edition.")
+                }
             } else if self.choosing {
                 ("Saved accounts", "Select an account to switch")
             } else if self.ely {
@@ -456,7 +460,11 @@ impl Login {
             let count = if starling_account::OFFLINE { 4.0 } else { 2.0 };
             let row = ((bottom - top) / count).min(68.0);
             for (i, (name, note, action)) in [
-                ("Microsoft", "Xbox and Minecraft", Action::MicrosoftAccount),
+                (
+                    "Microsoft",
+                    if starling_account::OFFLINE { "Xbox and Minecraft" } else { "Minecraft: Java Edition required" },
+                    Action::MicrosoftAccount,
+                ),
                 ("Ely.by", "Ely.by account", Action::ElySignIn),
                 ("Offline", "Single-player and LAN", Action::OfflineAccount),
                 ("Saved accounts", "Switch account", Action::SavedAccounts),

@@ -26,6 +26,8 @@ pub fn tr(label: &str) -> &str {
         return label;
     }
     match label {
+        "Use an account that owns Minecraft: Java Edition." => "Нужен аккаунт с Minecraft: Java Edition.",
+        "Minecraft: Java Edition required" => "Нужна Minecraft: Java Edition",
         "Accounts" => "Аккаунты",
         "Choose a sign-in method" => "Выберите способ входа",
         "Saved accounts" => "Мои аккаунты",
