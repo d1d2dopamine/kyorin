@@ -335,9 +335,13 @@ public class StarlingActivity extends NativeActivity {
         getWindow().getDecorView().post(() -> displayPreferences.layout());
     }
 
+    // The Rust event thread asks for feedback; Android delivers focus on the UI thread.
+    private volatile boolean feedbackFocused;
+
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        feedbackFocused = hasFocus;
         if (hasFocus) {
             hideSystemBars();
         }
@@ -496,24 +500,28 @@ public class StarlingActivity extends NativeActivity {
         return (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
     }
 
-    /** Called only for UI events whose app-level feedback setting is enabled. */
+    /** The phone's controls use touch feedback, not alarm or notification vibration. */
     @SuppressWarnings("deprecation")
-    public void uiPulse(boolean completed) {
+    private void touchFeedback(int millis, boolean completed) {
         try {
-            if (android.provider.Settings.System.getInt(getContentResolver(),
-                    android.provider.Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) == 0) {
+            if (millis > 0 && (!feedbackFocused || android.provider.Settings.System.getInt(
+                    getContentResolver(), android.provider.Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) == 0)) {
                 return;
             }
             Vibrator motor = phoneMotor();
             if (motor == null || !motor.hasVibrator()) {
                 return;
             }
-            boolean adjustable = motor.hasAmplitudeControl();
-            int soft = adjustable ? 64 : VibrationEffect.DEFAULT_AMPLITUDE;
-            VibrationEffect effect = completed
-                    ? VibrationEffect.createWaveform(new long[] {8, 42, 10},
-                            new int[] {soft, 0, adjustable ? 88 : soft}, -1)
-                    : VibrationEffect.createOneShot(6, soft);
+            if (millis <= 0) {
+                motor.cancel();
+                return;
+            }
+            VibrationEffect effect;
+            if (completed) {
+                effect = VibrationEffect.createWaveform(new long[] {0, 18, 42, 22}, -1);
+            } else {
+                effect = VibrationEffect.createOneShot(millis, VibrationEffect.DEFAULT_AMPLITUDE);
+            }
             motor.vibrate(effect, new android.media.AudioAttributes.Builder()
                     .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
                     .build());
@@ -522,22 +530,14 @@ public class StarlingActivity extends NativeActivity {
         }
     }
 
-    /**
-     * Buzz the phone itself for `millis` ms at its default strength: the touch controls'
-     * feedback (a block broken, a stack split), as Bedrock's. A phone without a motor stays still;
-     * 0 stops a buzz under way (vibration just turned off).
-     */
-    @SuppressWarnings("deprecation")
+    /** Called only for UI events whose app-level feedback setting is enabled. */
+    public void uiPulse(boolean completed) {
+        touchFeedback(18, completed);
+    }
+
+    /** Game touch feedback; zero cancels even after the Activity loses focus. */
     public void vibrate(int millis) {
-        Vibrator motor = phoneMotor();
-        if (motor == null || !motor.hasVibrator()) {
-            return;
-        }
-        if (millis <= 0) {
-            motor.cancel();
-        } else {
-            motor.vibrate(VibrationEffect.createOneShot(millis, VibrationEffect.DEFAULT_AMPLITUDE));
-        }
+        touchFeedback(millis, false);
     }
 
     @Override

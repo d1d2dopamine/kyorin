@@ -6322,11 +6322,19 @@ impl Launcher {
         let mut t = crate::ha_launcher::client::touch::Settings::load_from(
             &game_home.join("sunrise-touch.json"),
         );
+        let previous = (t.ui_vibrate, t.vibrate);
         f(&mut t);
-        if !t.is_default_preset() {
-            let _ = t.save_replace_preset(&game_home);
+        let saved = if !t.is_default_preset() {
+            t.save_replace_preset(&game_home)
         } else {
-            let _ = t.save_to(&game_home.join("sunrise-touch.json"));
+            t.save_to(&game_home.join("sunrise-touch.json"))
+        };
+        if let Err(error) = saved {
+            log::warn!("Could not save touch settings: {error}");
+        } else if !previous.0 && t.ui_vibrate {
+            crate::android::ui_pulse(false);
+        } else if !previous.1 && t.vibrate {
+            crate::android::vibrate(28);
         }
     }
 

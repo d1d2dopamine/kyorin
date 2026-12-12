@@ -2108,11 +2108,13 @@ impl crate::game::ClientGame<'_> {
                     };
                     *value = !*value;
                     let next = *value;
-                    let _ = self.client.mobile.controls.settings.save();
-                    if next && ui {
-                        self.android_touch_haptic(22);
-                    } else {
+                    self.client.mobile.controls.settings.save()?;
+                    if !next {
                         mobile_platform::cancel_vibration();
+                    } else if ui {
+                        crate::android::ui_pulse(false);
+                    } else {
+                        crate::android::vibrate(28);
                     }
                 }
                 InGameMenuAction::ToggleAutoJump => {
