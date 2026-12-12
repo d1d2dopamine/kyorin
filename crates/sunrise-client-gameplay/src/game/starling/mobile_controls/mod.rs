@@ -354,10 +354,13 @@ impl crate::game::ClientGame<'_> {
             self.client.pad.set_touch_state(Default::default());
         }
         let shown = self.touch_shown() || self.client.settings.keypad.enabled;
-        let context_use = self.touch_context_use();
+        // The interact button and a held touch see the same target in this frame.
+        // Disabling the button must not disable holding to use an entity.
+        let entity_use = self.touch_entity_accepts_use();
+        let context_use = self.client.mobile.controls.settings.contextual_interact
+            && (entity_use || self.touch_block_accepts_use());
         let rocket_boost = self.mobile_rocket_boost();
         let item_use = self.mobile_hold_uses_item();
-        let entity_use = self.touch_entity_accepts_use();
         let shield_available = self
             .held()
             .into_iter()
@@ -367,7 +370,7 @@ impl crate::game::ClientGame<'_> {
         let tc = &mut self.client.mobile.controls;
         tc.auxiliary_only = self.client.settings.keypad.enabled;
         tc.shield_available = shield_available;
-        tc.context_use = tc.settings.contextual_interact && context_use;
+        tc.context_use = context_use;
         tc.goy_rendered_by_ui = true;
         tc.break_progress = breaking;
         tc.in_menu = in_menu;
@@ -2943,16 +2946,17 @@ impl crate::game::ClientGame<'_> {
         }
     }
 
-    pub(super) fn touch_entity_accepts_use(&mut self) -> bool {
-        if [
-            self.boat_hit().map(|h| h.1),
-            self.cart_hit().map(|h| h.1),
-            self.armor_stand_hit().map(|h| h.1),
-            self.frame_hit().map(|h| h.1),
-        ]
-        .into_iter()
-        .flatten()
-        .any(|distance| self.before_block(distance))
+    fn touch_entity_accepts_use(&mut self) -> bool {
+        // A stored block or miss rules out every entity. No stored pick still needs the ray tests.
+        if matches!(self.cached_entity_pick(), Some(None)) {
+            return false;
+        }
+        if self.boat_hit().is_some_and(|h| self.before_block(h.1))
+            || self.cart_hit().is_some_and(|h| self.before_block(h.1))
+            || self
+                .armor_stand_hit()
+                .is_some_and(|h| self.before_block(h.1))
+            || self.frame_hit().is_some_and(|h| self.before_block(h.1))
         {
             return true;
         }
@@ -2963,20 +2967,8 @@ impl crate::game::ClientGame<'_> {
                     || self.remote_mob_would_take(i, sunrise_client::first_person::Hand::Off)
             })
     }
-    pub(super) fn touch_context_use(&mut self) -> bool {
-        if self.touch_entity_accepts_use()
-            || [
-                self.boat_hit().map(|h| h.1),
-                self.cart_hit().map(|h| h.1),
-                self.armor_stand_hit().map(|h| h.1),
-                self.frame_hit().map(|h| h.1),
-            ]
-            .into_iter()
-            .flatten()
-            .any(|d| self.before_block(d))
-        {
-            return true;
-        }
+
+    fn touch_block_accepts_use(&self) -> bool {
         let Some(hit) = self.pick() else {
             return self.bridge_place_hit().is_some();
         };
