@@ -718,6 +718,8 @@ impl TouchUi {
         buttons
     }
     pub fn cancel(&mut self) {
+        // Android may reuse the interrupted finger's ID for the next camera swipe.
+        self.floating_drag = None;
         self.gesture = None;
         self.pointer_drag = None;
         self.slider_pending = None;
@@ -732,6 +734,8 @@ impl TouchUi {
         self.pointer_size_dragging = false;
         self.mouse_speed_dragging = false;
         self.resolution_scale_dragging = false;
+        self.gyro_sensitivity_dragging = false;
+        self.button_scale_dragging = false;
         self.custom_kb_drag = None;
         self.hub_scroll_drag = None;
     }
@@ -963,7 +967,8 @@ impl TouchUi {
         *previous = p;
         if phase == TouchPhase::Ended {
             let tap = !*dragged;
-            self.cancel();
+            // Another finger may still own the hub button or a scrollbar.
+            self.gesture = None;
             return if tap { Gesture::Tap } else { Gesture::None };
         }
         if *dragged {
@@ -8526,6 +8531,73 @@ mod tests {
             Some(Action::VirtualMouse)
         ));
         assert!(ui.action(427., 267., [280., 13.], false).is_none());
+    }
+
+    #[test]
+    fn cancelled_hub_button_cannot_steal_a_reused_finger() {
+        let atlas = HudAtlas::boot();
+        let mut batch = HudBatch::new(
+            [1280, 720],
+            crate::hud::GuiScale {
+                requested: 0,
+                unicode: false,
+            },
+        );
+        let mut settings = crate::android_controls::Settings::default();
+        settings.show_control_hub = true;
+        settings.control_style = crate::android_controls::ControlStyle::Mcpe;
+        let mut ui = TouchUi::default();
+        ui.floating_menu_touch(
+            &mut batch,
+            &atlas,
+            7,
+            TouchPhase::Started,
+            [12., 12.],
+            &mut settings,
+        );
+        assert!(ui.floating_drag.is_some());
+        ui.cancel();
+        for phase in [TouchPhase::Started, TouchPhase::Moved, TouchPhase::Ended] {
+            assert_eq!(
+                ui.floating_menu_touch(&mut batch, &atlas, 7, phase, [120., 96.], &mut settings),
+                None,
+                "after cancellation the game owns {phase:?}"
+            );
+        }
+        assert!(!ui.floating_menu);
+    }
+
+    #[test]
+    fn cancelling_hub_input_releases_all_sliders_without_closing_it() {
+        let mut ui = TouchUi {
+            floating_menu: true,
+            sensitivity_dragging: true,
+            pointer_size_dragging: true,
+            mouse_speed_dragging: true,
+            resolution_scale_dragging: true,
+            gyro_sensitivity_dragging: true,
+            button_scale_dragging: true,
+            ..Default::default()
+        };
+        ui.cancel();
+        assert!(ui.floating_menu);
+        assert!(!ui.sensitivity_dragging && !ui.pointer_size_dragging && !ui.mouse_speed_dragging);
+        assert!(!ui.resolution_scale_dragging);
+        assert!(!ui.gyro_sensitivity_dragging && !ui.button_scale_dragging);
+    }
+
+    #[test]
+    fn a_list_release_is_not_a_global_cancel() {
+        let mut ui = TouchUi::default();
+        ui.gesture(5, [24., 84.], TouchPhase::Started);
+        ui.floating_drag = Some((7, [1., 1.], false));
+        ui.gesture(5, [24., 50.], TouchPhase::Ended);
+        assert_eq!(ui.floating_drag.map(|drag| drag.0), Some(7));
+        assert!(!ui.owns_gesture(5));
+        assert!(ui.direct_pointer(8, [300., 40.], TouchPhase::Started, true));
+        ui.gesture(6, [80., 82.], TouchPhase::Started);
+        ui.gesture(6, [80., 34.], TouchPhase::Ended);
+        assert!(ui.direct_pointer(8, [280., 110.], TouchPhase::Ended, false));
     }
 
     #[test]
