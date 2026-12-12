@@ -56,6 +56,12 @@ background so Android resumes it instead of starting it again.
   it. Pull down the notification shade with another finger, lift both and
   dismiss the shade. Tap a different button once. Only that button should
   respond. Try it once more by switching apps instead of opening the shade.
+- **Settings list:** Flick up from a button in a long list. The list
+  should scroll without changing the setting. Tap the button once to check
+  that it still responds.
+- **Slider:** Drag a slider partway, then open the notification shade with
+  another finger. When you return, the slider should be where you left it,
+  not at either end. A normal drag should still follow your finger.
 - **Chat:** In a local world, touch a shortcut such as **/**. Switch apps
   before lifting your finger. Return, close chat without sending anything
   and tap a slot in the inventory. It should respond on the first tap.

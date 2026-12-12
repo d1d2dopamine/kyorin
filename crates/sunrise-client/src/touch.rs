@@ -1771,6 +1771,20 @@ impl TouchPointer {
         self.finger.is_some()
     }
 
+    fn starts_scroll(&self, p: [f32; 2]) -> bool {
+        let (dx, dy) = (p[0] - self.start[0], p[1] - self.start[1]);
+        let sideways = if self.slider {
+            dx.abs() > 2.0 * dy.abs()
+        } else {
+            dy.abs() <= dx.abs()
+        };
+        self.scroll_only || (!sideways && !self.drag)
+    }
+
+    fn scroll_by(&self, dy: f32) -> Pointer {
+        Pointer::Scroll(dy * self.scroll_scale.unwrap_or(0.5))
+    }
+
     /// `slop`: how far the finger moves before a tap is a scroll or a drag, in pixels.
     pub fn step(
         &mut self,
@@ -1792,13 +1806,7 @@ impl TouchPointer {
             TouchPhase::Moved if self.owns(id) => {
                 let mut out = Vec::new();
                 if self.gesture == Gesture::Undecided && dist(p, self.start) > slop {
-                    let (dx, dy) = (p[0] - self.start[0], p[1] - self.start[1]);
-                    let sideways = if self.slider {
-                        dx.abs() > 2.0 * dy.abs()
-                    } else {
-                        dy.abs() <= dx.abs()
-                    };
-                    if self.scroll_only || (!sideways && !self.drag) {
+                    if self.starts_scroll(p) {
                         self.gesture = Gesture::Scroll;
                         // Scrolling picks up from where the finger landed.
                         self.last = self.start;
@@ -1808,10 +1816,7 @@ impl TouchPointer {
                     }
                 }
                 match self.gesture {
-                    Gesture::Scroll => {
-                        let scale = self.scroll_scale.unwrap_or(0.5);
-                        out.push(Pointer::Scroll((p[1] - self.last[1]) * scale))
-                    }
+                    Gesture::Scroll => out.push(self.scroll_by(p[1] - self.last[1])),
                     Gesture::Drag => out.push(Pointer::Move(p)),
                     Gesture::Undecided => {}
                 }
@@ -1819,18 +1824,30 @@ impl TouchPointer {
                 out
             }
             TouchPhase::Ended | TouchPhase::Cancelled if self.owns(id) => {
+                let out = match (self.gesture, phase) {
+                    // A quick swipe can cross the threshold only at lift. Scroll
+                    // from the original point, but never start a drag on release.
+                    (Gesture::Undecided, TouchPhase::Ended) if dist(p, self.start) > slop => {
+                        if self.starts_scroll(p) && p[1] != self.start[1] {
+                            vec![self.scroll_by(p[1] - self.start[1])]
+                        } else {
+                            Vec::new()
+                        }
+                    }
+                    // A tap on a slider leaves it be: it was likely meant for the list.
+                    (Gesture::Undecided, TouchPhase::Ended) if !self.slider => {
+                        vec![Pointer::Press, Pointer::Release]
+                    }
+                    (Gesture::Drag, TouchPhase::Ended) => vec![Pointer::Move(p), Pointer::Release],
+                    // Cancellation ends the drag at its last real position.
+                    (Gesture::Drag, TouchPhase::Cancelled) => vec![Pointer::Release],
+                    _ => Vec::new(),
+                };
                 self.finger = None;
                 self.drag = false;
                 self.scroll_only = false;
-                let slider = std::mem::take(&mut self.slider);
-                match self.gesture {
-                    // A tap on a slider leaves it be: it was likely meant for the list.
-                    Gesture::Undecided if phase == TouchPhase::Ended && !slider => {
-                        vec![Pointer::Press, Pointer::Release]
-                    }
-                    Gesture::Drag => vec![Pointer::Move(p), Pointer::Release],
-                    _ => Vec::new(),
-                }
+                self.slider = false;
+                out
             }
             _ => Vec::new(),
         }
@@ -2239,6 +2256,45 @@ mod tests {
             p.step(4, TouchPhase::Ended, [100.0, 500.0], 20.0, now),
             vec![Pointer::Press, Pointer::Release]
         );
+    }
+
+    #[test]
+    fn a_swipe_that_crosses_slop_only_on_lift_cannot_press_a_button() {
+        let now = Instant::now();
+        let mut p = TouchPointer::default();
+        p.prefer_scroll();
+        p.step(1, TouchPhase::Started, [100.0, 500.0], 20.0, now);
+        assert!(
+            p.step(1, TouchPhase::Moved, [102.0, 505.0], 20.0, now)
+                .is_empty()
+        );
+        assert_eq!(
+            p.step(1, TouchPhase::Ended, [100.0, 240.0], 20.0, now),
+            [Pointer::Scroll(-130.0)]
+        );
+        // A sideways swipe with no move events cannot start a drag on lift.
+        p.step(1, TouchPhase::Started, [100.0, 500.0], 20.0, now);
+        assert!(
+            p.step(1, TouchPhase::Ended, [170.0, 500.0], 20.0, now)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn cancelling_a_slider_does_not_apply_the_cancellation_coordinates() {
+        let now = Instant::now();
+        let mut p = TouchPointer::default();
+        p.prefer_slider();
+        p.step(1, TouchPhase::Started, [100.0, 500.0], 20.0, now);
+        assert_eq!(
+            p.step(1, TouchPhase::Moved, [160.0, 500.0], 20.0, now),
+            [Pointer::Press, Pointer::Move([160.0, 500.0])]
+        );
+        assert_eq!(
+            p.step(1, TouchPhase::Cancelled, [0.0, 0.0], 20.0, now),
+            [Pointer::Release]
+        );
+        assert!(!p.down());
     }
 
     #[test]
