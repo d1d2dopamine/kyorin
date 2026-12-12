@@ -238,7 +238,7 @@ pub struct TouchControls {
     /// Only a new tap can stop locked running, never the lift that started it.
     stop_tap: Option<(u64, [f32; 2], Instant)>,
     sneak_latched: bool,
-    action_press_time: BTreeMap<u64, Instant>,
+    pending_button_drag: BTreeSet<u64>,
     pub dpi_density: f32,
     viewport_height_px: u32,
     pub clicked: bool,
@@ -302,7 +302,7 @@ impl Default for TouchControls {
             sprint_lock_pulse: false,
             stop_tap: None,
             sneak_latched: false,
-            action_press_time: BTreeMap::new(),
+            pending_button_drag: BTreeSet::new(),
             dpi_density: 0.0,
             viewport_height_px: 0,
             clicked: false,
@@ -543,7 +543,7 @@ impl TouchControls {
         self.fingers
             .retain(|_, (role, _)| matches!(role, Role::Ignore));
         self.passthrough_fingers.clear();
-        self.action_press_time.clear();
+        self.pending_button_drag.clear();
         self.sprint_latched = false;
         self.sprint_locked = false;
         self.sneak_latched = false;
@@ -1126,7 +1126,13 @@ impl TouchControls {
     }
     /// Coordinates are fractions of the drawable surface. Returns a look delta.
     pub fn update(&mut self, id: u64, point: [f32; 2], started: bool, ended: bool) -> [f32; 2] {
+        if ended || started {
+            self.pending_button_drag.remove(&id);
+        }
         if self.custom_update(id, point, started, ended) {
+            if started && matches!(self.fingers.get(&id), Some((Role::Look { .. }, _))) {
+                self.pending_button_drag.insert(id);
+            }
             return [0.0; 2];
         }
         if let Some((finger, start, since)) = self.stop_tap
@@ -1143,7 +1149,6 @@ impl TouchControls {
         }
         if ended {
             self.passthrough_fingers.remove(&id);
-            self.action_press_time.remove(&id);
             let removed = self.fingers.remove(&id);
             if matches!(removed, Some((Role::Zoom, _))) {
                 self.zoom_held = self.fingers.values().any(|(r, _)| matches!(r, Role::Zoom));
@@ -1214,7 +1219,7 @@ impl TouchControls {
                 self.zoom_held = true;
                 self.clicked = true;
                 self.passthrough_fingers.insert(id);
-                self.action_press_time.insert(id, Instant::now());
+                self.pending_button_drag.insert(id);
                 self.fingers.insert(id, (Role::Zoom, point));
                 return [0.0; 2];
             }
@@ -1272,7 +1277,7 @@ impl TouchControls {
                     if self.placement(Control::Shield).passthrough {
                         self.passthrough_fingers.insert(id);
                     }
-                    self.action_press_time.insert(id, Instant::now());
+                    self.pending_button_drag.insert(id);
                     self.clicked = true;
                     self.pending.triggers[0] = 1.0;
                     Role::Shield
@@ -1364,9 +1369,6 @@ impl TouchControls {
                     if self.placement(c).passthrough {
                         self.passthrough_fingers.insert(id);
                     }
-                    if matches!(c, Control::Attack | Control::Use | Control::Jump | Control::Shield) {
-                        self.action_press_time.insert(id, Instant::now());
-                    }
                     Self::button(c).map_or(Role::Ignore, Role::Button)
                 }
                 None => Role::Look {
@@ -1383,6 +1385,7 @@ impl TouchControls {
             }
             self.fingers.insert(id, (role, point));
             if let Role::Button(button) = role {
+                self.pending_button_drag.insert(id);
                 match button {
                     Button::LeftTrigger => self.pending.triggers[0] = 1.0,
                     Button::RightTrigger => self.pending.triggers[1] = 1.0,
@@ -1406,7 +1409,6 @@ impl TouchControls {
         let jump_rect = vertical_slide.then(|| self.placement(Control::Jump).rect(aspect));
         let sneak_rect = vertical_slide.then(|| self.placement(Control::Sneak).rect(aspect));
         let camera_only = self.crosshair() && !self.settings.crosshair_gestures;
-        let press_age = self.action_press_time.get(&id).map(|t| t.elapsed());
         let mut lock_change: Option<bool> = None;
         if let Some((role, previous)) = self.fingers.get_mut(&id) {
             // Seamless Jump <-> Sneak thumb slide while flying or swimming.
@@ -1434,6 +1436,21 @@ impl TouchControls {
                 } else if dy < -0.20 {
                     lock_change = Some(false);
                 }
+            }
+            // Keep the action down immediately, but measure thumb drift from
+            // contact until this finger becomes a drag. A second finger can
+            // still aim, and fine motion works after the threshold is crossed.
+            if self.pending_button_drag.contains(&id) {
+                let distance = ((point[0] - previous[0]) * aspect).hypot(point[1] - previous[1]);
+                let slop = gestures::look_slop(false);
+                if distance <= slop {
+                    return [0.; 2];
+                }
+                // Do not repay the ignored drift in the first camera sample.
+                let skip = slop / distance;
+                previous[0] += (point[0] - previous[0]) * skip;
+                previous[1] += (point[1] - previous[1]) * skip;
+                self.pending_button_drag.remove(&id);
             }
             let delta = if let Role::Look {
                 start,
@@ -1474,14 +1491,7 @@ impl TouchControls {
             {
                 let d = [point[0] - previous[0], point[1] - previous[1]];
                 let mag = (d[0] * aspect).hypot(d[1]);
-                // Bow / PvP press & release stabilization: absorb tiny thumb-pad wobble during
-                // the first 20ms of a press and sub-pixel micro-jitter so aiming stays rock steady.
-                let min_step = if press_age.is_some_and(|a| a < Duration::from_millis(20)) {
-                    0.0030
-                } else {
-                    0.0010
-                };
-                if mag < min_step {
+                if mag < 0.0010 {
                     [0.0; 2]
                 } else {
                     *previous = point;
@@ -1509,7 +1519,7 @@ impl TouchControls {
         self.clear_custom();
         self.fingers.clear();
         self.passthrough_fingers.clear();
-        self.action_press_time.clear();
+        self.pending_button_drag.clear();
         self.latched_controls = 0;
         self.last_sneak_tap = None;
         self.sprint_latched = false;
@@ -3084,6 +3094,37 @@ mod tests {
         assert_eq!(t.state().triggers[1], 1.0);
         t.update(3, [0.80, 0.64], false, true);
         assert_eq!(t.state().triggers[1], 0.0);
+    }
+    #[test]
+    fn jump_tap_is_not_a_look_and_a_drag_keeps_its_owner() {
+        for aspect in [16. / 9., 20. / 9.] {
+            let mut touch = TouchControls::default();
+            touch.aspect = aspect;
+            touch.settings.mode = Mode::Crosshair;
+            touch.settings.attack_button_look = true;
+            let p = touch.placement(Control::Jump).center;
+            let jitter = [p[0] + 0.006 / aspect, p[1] - 0.003];
+            for tap in [p, jitter] {
+                assert_eq!(touch.update(1, p, true, false), [0.; 2]);
+                assert_eq!(touch.update(1, tap, false, false), [0.; 2]);
+                assert_eq!(touch.update(1, tap, false, true), [0.; 2]);
+                assert!(touch.poll_state().held(Button::South));
+                assert!(!touch.poll_state().held(Button::South));
+            }
+            touch.update(1, p, true, false);
+            touch.update(2, [0.6, 0.4], true, false);
+            assert!(touch.update(2, [0.65, 0.4], false, false)[0] > 0.);
+            assert_eq!(touch.update(1, jitter, false, false), [0.; 2]);
+            let drag = [p[0], p[1] - 0.04];
+            let first = touch.update(1, drag, false, false);
+            assert!((first[1] + 0.03).abs() < 0.0001);
+            let fine = [p[0], drag[1] - 0.002];
+            assert!(touch.update(1, fine, false, false)[1] < 0.);
+            assert!(touch.poll_state().held(Button::South));
+            touch.clear();
+            assert_eq!(touch.update(1, p, false, false), [0.; 2]);
+            assert!(!touch.poll_state().held(Button::South));
+        }
     }
     #[test]
     fn joystick_camera_and_jump_have_independent_owners() {

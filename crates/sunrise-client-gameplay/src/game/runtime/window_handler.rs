@@ -228,7 +228,13 @@ impl crate::game::ClientGame<'_> {
         }
         self.save_when_focus_leaves(&event);
         #[cfg(target_os = "android")]
-        self.sync_interface_cursor(self.touch_size());
+        {
+            // The notification shade can take focus without a suspend or a touch cancel.
+            if matches!(event, WindowEvent::Focused(false)) {
+                self.touch_release_all();
+            }
+            self.sync_interface_cursor(self.touch_size());
+        }
         if self.touch_event(event_loop, id, &event) {
             return;
         }
