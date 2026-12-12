@@ -6886,11 +6886,21 @@ pub fn touch_hud_editor(
     started: bool,
     ended: bool,
 ) -> bool {
+    let ui = crate::android_control_theme::Ui::mobile(a, b, (0.0, 0.0));
+    touch_hud_editor_at(tc, [ui.w, ui.h], id, point, started, ended)
+}
+
+fn touch_hud_editor_at(
+    tc: &mut crate::android_controls::TouchControls,
+    [w, h]: [f32; 2],
+    id: u64,
+    point: [f32; 2],
+    started: bool,
+    ended: bool,
+) -> bool {
     use crate::android_controls::{
         Control, ControlStyle, CustomButton, EditorDragKind, Mode, PickerStep,
     };
-    let ui = crate::android_control_theme::Ui::mobile(a, b, (0.0, 0.0));
-    let (w, h) = (ui.w, ui.h);
     let p = [point[0] * w, point[1] * h];
     let inside =
         |r: [f32; 4]| p[0] >= r[0] && p[0] <= r[0] + r[2] && p[1] >= r[1] && p[1] <= r[1] + r[3];
@@ -6903,9 +6913,29 @@ pub fn touch_hud_editor(
     let closed = (|| -> bool {
         // 1. Handle ongoing drag / resize / floating-pod move / horizontal keyboard scroll
         if !started {
-            if let Some((drag_id, kind)) = ed.active_drag
+            if let Some((drag_id, mut kind)) = ed.active_drag
                 && drag_id == id
             {
+                // A tap selects, but must not bake the cutout offset, grid or
+                // display scale into the saved layout, or consume an undo step.
+                if let EditorDragKind::Move {
+                    start_pos, moved, ..
+                }
+                | EditorDragKind::Resize {
+                    start_pos, moved, ..
+                } = &mut kind
+                    && !*moved
+                {
+                    if (p[0] - start_pos[0] * w).hypot(p[1] - start_pos[1] * h) <= 3.0 {
+                        if ended {
+                            ed.active_drag = None;
+                        }
+                        return false;
+                    }
+                    *moved = true;
+                    push_undo_snapshot(&mut ed, &tc.settings);
+                    ed.active_drag = Some((id, kind));
+                }
                 match kind {
                     EditorDragKind::FloatingPod { offset, mut moved } => {
                         let pod_w = if ed.pod_expanded { 356.0 } else { 52.0 };
@@ -7016,7 +7046,7 @@ pub fn touch_hud_editor(
                             ));
                         }
                     }
-                    EditorDragKind::Move { offset } => {
+                    EditorDragKind::Move { offset, .. } => {
                         let aspect = tc.aspect();
                         let mut center = [point[0] - offset[0], point[1] - offset[1]];
                         if tc.settings.left_handed {
@@ -7055,6 +7085,7 @@ pub fn touch_hud_editor(
                         start_size,
                         start_wr,
                         start_hr,
+                        ..
                     } => {
                         let dx = point[0] - start_pos[0];
                         let dy = point[1] - start_pos[1];
@@ -8192,14 +8223,17 @@ pub fn touch_hud_editor(
         // 6. Check 8 Corner & Edge Resize Handles on currently selected component FIRST
         let aspect = tc.aspect();
         let cur_sel_placement = if let Some(idx) = ed.selected_custom {
-            tc.settings
-                .custom_buttons
-                .get(idx)
-                .map(|_| tc.custom_placement(idx))
+            tc.settings.custom_buttons.get(idx).map(|btn| {
+                (
+                    tc.custom_placement(idx),
+                    btn.layouts[tc.settings.mode.index()].size,
+                )
+            })
         } else {
-            ed.selected.map(|c| tc.placement(c))
+            ed.selected
+                .map(|c| (tc.placement(c), tc.settings.placement(c).size))
         };
-        if let Some(sel_p) = cur_sel_placement {
+        if let Some((sel_p, start_size)) = cur_sel_placement {
             let [nx, ny, nw, nh] = sel_p.rect(aspect);
             let [rx, ry, rw, rh] = [nx * w, ny * h, nw * w, nh * h];
             let handle_tests: [([f32; 4], u8); 8] = [
@@ -8214,13 +8248,13 @@ pub fn touch_hud_editor(
             ];
             for (hr, mask) in handle_tests {
                 if inside(hr) {
-                    push_undo_snapshot(&mut ed, &tc.settings);
                     ed.active_drag = Some((
                         id,
                         EditorDragKind::Resize {
                             mask,
                             start_pos: point,
-                            start_size: sel_p.size,
+                            moved: false,
+                            start_size,
                             start_wr: sel_p.width_ratio,
                             start_hr: sel_p.height_ratio,
                         },
@@ -8236,12 +8270,13 @@ pub fn touch_hud_editor(
             let pl = tc.custom_placement(i);
             let r = pl.rect(aspect);
             if crate::android_controls::layout::contains(r, point) {
-                push_undo_snapshot(&mut ed, &tc.settings);
                 ed.selected_custom = Some(i);
                 ed.selected = None;
                 ed.active_drag = Some((
                     id,
                     EditorDragKind::Move {
+                        start_pos: point,
+                        moved: false,
                         offset: [point[0] - pl.center[0], point[1] - pl.center[1]],
                     },
                 ));
@@ -8261,12 +8296,13 @@ pub fn touch_hud_editor(
             let pl = tc.placement(c);
             let r = pl.rect(aspect);
             if crate::android_controls::layout::contains(r, point) {
-                push_undo_snapshot(&mut ed, &tc.settings);
                 ed.selected = Some(c);
                 ed.selected_custom = None;
                 ed.active_drag = Some((
                     id,
                     EditorDragKind::Move {
+                        start_pos: point,
+                        moved: false,
                         offset: [point[0] - pl.center[0], point[1] - pl.center[1]],
                     },
                 ));
@@ -8286,6 +8322,32 @@ pub fn touch_hud_editor(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn editor_taps_do_not_store_display_scale_or_cutout_offsets() {
+        use crate::android_controls::{CustomButton, Placement, TouchControls};
+        let mut tc = TouchControls::default();
+        tc.viewport(800, 360);
+        tc.safe_insets(800, 360, [0, 0, 100, 0]);
+        tc.settings.button_scale = 1.4;
+        tc.settings.avoid_cutout = true;
+        let mut key = CustomButton::new("key.mouse.left".into(), 0);
+        key.layouts = [Placement::new(0.94, 0.5, 0.14); 3];
+        tc.settings.custom_buttons = vec![key];
+        tc.open_editor();
+        let shown = tc.custom_placement(0);
+        let [x, y, _, _] = shown.rect(tc.aspect());
+        assert!(shown.center[0] < 0.875);
+        for pos in [shown.center, [x, y]] {
+            super::touch_hud_editor_at(&mut tc, [800., 360.], 7, pos, true, false);
+            super::touch_hud_editor_at(&mut tc, [800., 360.], 7, pos, false, true);
+            let ed = tc.editor.as_ref().unwrap();
+            assert_eq!(ed.selected_custom, Some(0));
+            assert!(ed.active_drag.is_none());
+            assert!(ed.undo_stack.is_empty());
+            assert_eq!(tc.settings, ed.original);
+        }
+    }
+
     #[test]
     fn keyboard_shortcut_keeps_mouse_and_back_hit_targets_separate() {
         let mut ui = TouchUi {
