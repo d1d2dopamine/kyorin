@@ -313,6 +313,7 @@ pub fn export(home: &Path) -> Result<PathBuf, String> {
     export_from(home, &crate::logging::player_dir())
 }
 pub fn export_from(home: &Path, player: &Path) -> Result<PathBuf, String> {
+    crate::performance::finish_pending();
     flush();
     let dir = home.join("performance");
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;

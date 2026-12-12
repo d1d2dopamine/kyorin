@@ -18,12 +18,20 @@ const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_SECONDS: u64 = 1800;
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static RECORDER: Mutex<Option<Recorder>> = Mutex::new(None);
+
+// A reserved slot preserves the final partial interval even with eight queued
+// samples. The worker drains the ordinary channel before reading this one.
+struct Queue {
+    samples: mpsc::SyncSender<Value>,
+    last: mpsc::SyncSender<Value>,
+}
+
 struct Recorder {
     start: Instant,
     interval: Instant,
     frames: FrameStats,
     slow: Vec<Value>,
-    sender: mpsc::SyncSender<Value>,
+    queue: Option<Queue>,
     worker: std::thread::JoinHandle<std::io::Result<()>>,
     dropped: u64,
 }
@@ -53,6 +61,9 @@ pub fn failure() -> Option<&'static str> {
 }
 
 pub fn elapsed_secs() -> Option<u64> {
+    if !active() {
+        return None;
+    }
     let recorder = RECORDER.lock().unwrap_or_else(|e| e.into_inner());
     recorder
         .as_ref()
@@ -101,14 +112,19 @@ fn start_inner(home: &Path, metadata: Value) -> sunrise_client::Result<()> {
         attempt.path = Some(path);
         attempt.state = "active";
     }
-    let (sender, receiver) = mpsc::sync_channel::<Value>(8);
+    let (samples, receiver) = mpsc::sync_channel::<Value>(8);
+    let (last, tail) = mpsc::sync_channel::<Value>(1);
     // Publish before spawn: an immediate header failure must not be overwritten by start().
     spans::record_timings(true);
     ACTIVE.store(true, Ordering::Relaxed);
     let worker = std::thread::Builder::new()
         .name("Performance report".into())
         .spawn(move || {
-            let result = write_report(std::io::BufWriter::new(file), metadata, receiver);
+            let result = write_report(
+                std::io::BufWriter::new(file),
+                metadata,
+                receiver.into_iter().chain(tail),
+            );
             match &result {
                 Ok(false) => failed("Recording stopped before any samples were saved."),
                 Err(_) if failure().is_none() => {
@@ -126,7 +142,7 @@ fn start_inner(home: &Path, metadata: Value) -> sunrise_client::Result<()> {
         interval: Instant::now(),
         frames: Default::default(),
         slow: vec![],
-        sender,
+        queue: Some(Queue { samples, last }),
         worker,
         dropped: 0,
     });
@@ -136,7 +152,7 @@ fn start_inner(home: &Path, metadata: Value) -> sunrise_client::Result<()> {
 fn write_report(
     mut file: impl Write,
     metadata: Value,
-    receiver: mpsc::Receiver<Value>,
+    receiver: impl IntoIterator<Item = Value>,
 ) -> std::io::Result<bool> {
     let header = json!({"type":"header", "schema":1, "version":crate::crash::version(),
         "source_commit":option_env!("SUNRISE_ANDROID_BUILD_COMMIT"),"source_dirty":option_env!("SUNRISE_ANDROID_BUILD_DIRTY"),"abi":std::env::consts::ARCH,
@@ -195,8 +211,8 @@ pub fn record(frame: f32, cpu: f32, gpu: &[f32], phases: [f32; 4]) -> Option<Val
     let mut guard = RECORDER.lock().unwrap_or_else(|e| e.into_inner());
     let r = guard.as_mut()?;
     if r.start.elapsed().as_secs() >= MAX_SECONDS {
-        drop(guard);
-        stop();
+        // This runs on the render thread. A later stop/export joins the writer.
+        close(r);
         return None;
     }
     r.frames.record(frame);
@@ -223,7 +239,8 @@ pub fn record(frame: f32, cpu: f32, gpu: &[f32], phases: [f32; 4]) -> Option<Val
 pub fn submit(mut row: Value, context: Value) {
     row["context"] = context;
     if let Some(r) = RECORDER.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-        match r.sender.try_send(row) {
+        let Some(queue) = &r.queue else { return };
+        match queue.samples.try_send(row) {
             Ok(()) => {}
             Err(mpsc::TrySendError::Full(_)) => r.dropped += 1,
             Err(mpsc::TrySendError::Disconnected(_)) => {
@@ -233,34 +250,53 @@ pub fn submit(mut row: Value, context: Value) {
         }
     }
 }
-pub fn stop() {
+fn close(r: &mut Recorder) {
     ACTIVE.store(false, Ordering::Relaxed);
     PROFILE_SWITCH.store(false, Ordering::Relaxed);
     PROFILE_OWNS_RECORDER.store(false, Ordering::Relaxed);
-    if let Some(r) = RECORDER.lock().unwrap_or_else(|e| e.into_inner()).take() {
-        {
-            let mut attempt = ATTEMPT.lock().unwrap_or_else(|e| e.into_inner());
-            if attempt.state == "active" {
-                attempt.state = "finalizing";
-            }
-        }
-        if !r.frames.frame_millis().is_empty() {
-            // Stop already joins the worker. Let it drain the queue before the final sample.
-            let _ = r.sender.send(json!({"type":"sample","partial":true,
-                "t_ms":r.start.elapsed().as_millis(),"window_wall_ms":r.interval.elapsed().as_millis(),
-                "frames":r.frames.summary(),"timings":spans::drain_timings(),
-                "slow_events":r.slow,"dropped_samples":r.dropped}));
-        }
-        spans::record_timings(false);
-        drop(r.sender);
-        if !matches!(r.worker.join(), Ok(Ok(()))) {
-            if failure().is_none() {
-                failed("Performance recording ended unexpectedly. The file may be incomplete.");
-            }
-            log::warn!("Performance report writer failed");
+    let Some(queue) = r.queue.take() else { return };
+    {
+        let mut attempt = ATTEMPT.lock().unwrap_or_else(|e| e.into_inner());
+        if attempt.state == "active" {
+            attempt.state = "finalizing";
         }
     }
+    if !r.frames.frame_millis().is_empty() {
+        let _ = queue.last.try_send(json!({"type":"sample","partial":true,
+            "t_ms":r.start.elapsed().as_millis(),"window_wall_ms":r.interval.elapsed().as_millis(),
+            "frames":r.frames.summary(),"timings":spans::drain_timings(),
+            "slow_events":std::mem::take(&mut r.slow),"dropped_samples":r.dropped}));
+    }
     spans::record_timings(false);
+}
+
+fn join(r: Recorder) {
+    if !matches!(r.worker.join(), Ok(Ok(()))) {
+        if failure().is_none() {
+            failed("Performance recording ended unexpectedly. The file may be incomplete.");
+        }
+        log::warn!("Performance report writer failed");
+    }
+}
+
+/// A time-limited run may still be flushing. Never stop a live recording here.
+pub(crate) fn finish_pending() {
+    let mut slot = RECORDER.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(r) = slot.take_if(|r| r.queue.is_none()) {
+        join(r);
+    }
+}
+
+pub fn stop() {
+    if let Some(mut r) = RECORDER.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        close(&mut r);
+        join(r);
+    } else {
+        ACTIVE.store(false, Ordering::Relaxed);
+        PROFILE_SWITCH.store(false, Ordering::Relaxed);
+        PROFILE_OWNS_RECORDER.store(false, Ordering::Relaxed);
+        spans::record_timings(false);
+    }
 }
 fn reports(home: &Path) -> Vec<PathBuf> {
     let mut files: Vec<_> = std::fs::read_dir(home.join("performance"))
@@ -390,11 +426,22 @@ mod tests {
                 .contains("size_limit")
         );
         start(&home, json!({})).unwrap();
+        assert!(record(16.0, 4.0, &[], [0.0; 4]).is_none());
         RECORDER.lock().unwrap().as_mut().unwrap().start =
             Instant::now() - Duration::from_secs(MAX_SECONDS + 1);
         assert!(record(16.0, 4.0, &[], [0.0; 4]).is_none());
         assert!(!active());
-        stop();
+        // The render path closes both senders but leaves joining to export.
+        assert!(RECORDER.lock().unwrap().as_ref().unwrap().queue.is_none());
+        let path = crate::diagnostics::export_from(&home, &home).unwrap();
+        assert!(RECORDER.lock().unwrap().is_none());
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+        let report: Value =
+            serde_json::from_reader(archive.by_name("manifest.json").unwrap()).unwrap();
+        let latest = &report["performance_recording"]["last_attempt_this_process"];
+        assert_eq!(latest["state_at_export_start"], "finished");
+        assert_eq!(latest["sample_rows"], 1);
+        drop(archive);
         // GPU profiling joins the existing writer, and disabling it must not
         // stop an independently requested CPU/performance report.
         start(&home, json!({"purpose":"combined"})).unwrap();
