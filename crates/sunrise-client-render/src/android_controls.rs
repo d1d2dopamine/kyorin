@@ -189,6 +189,8 @@ enum Role {
     Ignore,
     Shield,
     Zoom,
+    // Passive camera motion on a custom action is never a tap on the world.
+    CustomLook,
     Button(Button),
 }
 
@@ -1146,7 +1148,7 @@ impl TouchControls {
             self.pending_button_drag.remove(&id);
         }
         if self.custom_update(id, point, started, ended) {
-            if started && matches!(self.fingers.get(&id), Some((Role::Look { .. }, _))) {
+            if started && matches!(self.fingers.get(&id), Some((Role::CustomLook, _))) {
                 self.pending_button_drag.insert(id);
             }
             return [0.0; 2];
@@ -1490,7 +1492,7 @@ impl TouchControls {
                 } else {
                     [0.0; 2]
                 }
-            } else if matches!(role, Role::Zoom)
+            } else if matches!(role, Role::Zoom | Role::CustomLook)
                 || (matches!(role, Role::Button(_) | Role::Shield)
                     && passthrough_at_point
                     && (!matches!(
@@ -1507,7 +1509,8 @@ impl TouchControls {
             {
                 let d = [point[0] - previous[0], point[1] - previous[1]];
                 let mag = (d[0] * aspect).hypot(d[1]);
-                if mag < 0.0010 {
+                // Custom camera drags retain their original subpixel precision.
+                if mag < 0.0010 && !matches!(role, Role::CustomLook) {
                     [0.0; 2]
                 } else {
                     *previous = point;

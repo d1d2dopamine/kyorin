@@ -327,7 +327,7 @@ impl TouchControls {
                 && self
                     .fingers
                     .get(&id)
-                    .is_some_and(|(r, _)| matches!(r, Role::Look { .. }));
+                    .is_some_and(|(r, _)| matches!(r, Role::CustomLook));
             // A finger that slides off its button onto another swipeable one lets go of the first
             // and presses the second, as a finger from outside does. Before, a held finger kept
             // its first button whatever it slid onto (#1173, #554: swiping from a hotbar + Use
@@ -360,6 +360,7 @@ impl TouchControls {
         // Swipeable custom buttons activate when a moving finger slides over them.
         if !started
             && !ended
+            && !matches!(self.fingers.get(&id), Some((Role::CustomLook, _)))
             && let Some(index) = self.custom_at(point)
         {
             let placement = self.custom_placement(index);
@@ -412,35 +413,19 @@ impl TouchControls {
                     }
                     self.custom_events.push((extra, now_on));
                 }
-                if !placement.passthrough || self.in_menu {
-                    self.fingers.insert(id, (Role::Ignore, point));
-                    return true;
-                }
-                return false;
-            }
-            let pressed = !self.custom_fingers.values().any(|k| *k == key)
-                && !self.latched_custom.contains(&key);
-            self.custom_fingers.insert(id, key.clone());
-            if pressed {
-                self.custom_events.push((key, true));
-                for extra in extras {
-                    self.custom_events.push((extra, true));
+            } else {
+                let pressed = !self.custom_fingers.values().any(|k| *k == key)
+                    && !self.latched_custom.contains(&key);
+                self.custom_fingers.insert(id, key.clone());
+                if pressed {
+                    self.custom_events.push((key, true));
+                    for extra in extras {
+                        self.custom_events.push((extra, true));
+                    }
                 }
             }
             if placement.passthrough && !self.in_menu {
-                self.fingers.insert(
-                    id,
-                    (
-                        Role::Look {
-                            start: point,
-                            since: Instant::now(),
-                            dragged: true,
-                            held_use: false,
-                            committed: false,
-                        },
-                        point,
-                    ),
-                );
+                self.fingers.insert(id, (Role::CustomLook, point));
             } else {
                 self.fingers.insert(id, (Role::Ignore, point));
             }
@@ -631,6 +616,37 @@ mod tests {
         let point = touch.custom_placement(0).center;
         touch.update(1, point, true, false);
         assert!(touch.key_events().is_empty());
+    }
+    #[test]
+    fn toggle_with_camera_drag_never_taps_or_holds_the_world() {
+        for mode in [Mode::Tap, Mode::Crosshair] {
+            let mut t = TouchControls::default();
+            t.viewport(1280, 720);
+            t.settings.mode = mode;
+            let mut button = CustomButton::new("mouse.look".into(), 0);
+            let placement = &mut button.layouts[mode.index()];
+            placement.toggleable = true;
+            placement.passthrough = true;
+            placement.swipeable = true;
+            t.settings.custom_buttons = vec![button];
+            let p = t.custom_placement(0).center;
+            for (id, on) in [(1, true), (2, false)] {
+                t.update(id, p, true, false);
+                assert_eq!(t.key_events(), [("mouse.look".into(), on)]);
+                let jitter = [p[0], p[1] + 0.006];
+                assert_eq!(t.update(id, jitter, false, false), [0.; 2]);
+                assert!(t.key_events().is_empty());
+                assert_eq!(t.poll_state().triggers, [0.; 2]);
+                assert_eq!(t.aim, None);
+                if !on {
+                    assert!(t.update(id, [p[0], p[1] + 0.06], false, false)[1] > 0.);
+                    assert!(t.update(id, [p[0], p[1] + 0.0604], false, false)[1] > 0.);
+                }
+                t.update(id, p, false, true);
+                assert_eq!(t.take_tap(), None);
+                assert!(!t.owns_pointer(id));
+            }
+        }
     }
     #[test]
     fn custom_keys_hold_through_motion_and_shared_keys_release_only_after_last_finger() {
