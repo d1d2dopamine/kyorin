@@ -774,6 +774,10 @@ impl ApplicationHandler for Launcher {
                 Ok(())
             }
             WindowEvent::RedrawRequested => {
+                // Android can deliver the redraw in the same turn as a touch
+                // or resize, before about_to_wait. This frame covers that input.
+                // Changes during drawing or later worker polls still count.
+                self.dirty = false;
                 self.frame_clock.drawn(Instant::now());
                 self.draw_pages()
             }
