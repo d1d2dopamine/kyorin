@@ -1320,6 +1320,18 @@ impl Launcher {
         if !in_progress_dialog {
             let links = page == Page::Settings
                 && self.catalog.settings_category == SettingsCategory::Overview;
+            let edit_hud = page == Page::Play && !self.launching && !self.catalog.busy();
+            let editor_w = 134.0;
+            if edit_hud {
+                button(
+                    &mut ui,
+                    &mut self.targets,
+                    [content_x + content_w - editor_w, h - 43.0, editor_w, 42.0],
+                    "Edit HUD",
+                    Action::OpenControlEditor,
+                    false,
+                );
+            }
             let mut status = self.error.as_deref().unwrap_or(&self.catalog.status);
             if status.is_empty() && page == Page::Play {
                 status = &self.health_line;
@@ -1327,6 +1339,8 @@ impl Launcher {
             if !status.is_empty() && page != Page::Skins {
                 let width = if links {
                     (content_w - 164.0).max(60.0)
+                } else if edit_hud {
+                    content_w - editor_w - 10.0
                 } else {
                     content_w
                 };
