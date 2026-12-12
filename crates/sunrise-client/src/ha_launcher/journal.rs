@@ -1,39 +1,12 @@
-//! Play is the left page. The facing page holds local files and the benchmark.
+//! The selected installation and its launch action share a single baseline.
 use super::{
     Action, Face, Launcher, Ui, button, color, journal_layout::Spread, my3_accent, my3_muted,
     my3_text,
 };
-use crate::ha_launcher::client::ui_theme::{ThemePreset, active_theme};
+use crate::ha_launcher::client::ui_theme::{Icon, active_theme};
 
-// An original stepped elevation survey. Static geometry; no texture or animation clock.
-const RIDGES: &[(f32, f32, f32)] = &[
-    (0., 31., 16.),
-    (16., 24., 16.),
-    (32., 16., 12.),
-    (44., 8., 20.),
-    (64., 14., 8.),
-    (72., 22., 14.),
-    (86., 29., 10.),
-    (96., 20., 12.),
-    (108., 12., 16.),
-    (124., 7., 12.),
-];
-fn survey(ui: &mut Ui, x: f32, y: f32, ink: u32) {
-    for dy in [0., 5., 10.] {
-        let mut last = 31.0;
-        for &(left, top, len) in RIDGES {
-            ui.fill(x + left, y + dy + top, len, 1., ink);
-            ui.fill(
-                x + left,
-                y + dy + top.min(last),
-                1.,
-                (top - last).abs(),
-                ink,
-            );
-            last = top;
-        }
-    }
-}
+#[path = "journal_art.rs"]
+mod art;
 
 fn line(ui: &mut Ui, face: Face, size: f32, x: f32, y: f32, w: f32, ink: u32, label: &str) {
     let text = ui.fit_text(face, size, label, w);
@@ -43,58 +16,30 @@ fn line(ui: &mut Ui, face: Face, size: f32, x: f32, y: f32, w: f32, ink: u32, la
 impl Launcher {
     pub(super) fn draw_journal(&mut self, ui: &mut Ui, x: f32, w: f32, h: f32, installed: bool) {
         let theme = active_theme();
-        let slate = self.catalog.config.theme.preset == ThemePreset::KyorinSlate && !theme.is_light;
-        let ivory = if slate {
-            color::hex(0xF5EEDC, 255)
-        } else {
-            my3_text()
-        };
-        let brass = if slate {
-            color::hex(0xE2B976, 255)
-        } else {
-            theme.accent_text
-        };
         let crash = self
             .shader_crash
             .as_ref()
             .filter(|c| c.game_home == self.catalog.config.game_home(&self.home));
-        let spread = Spread::new(x, w, h, crash.is_some() || self.available_update.is_some());
-        let [left, top, width, height] = spread.hero;
-        let [right, tools_y, tools_w, tools_h] = spread.tools;
-        let split = right > left;
-        if split {
-            ui.fill((left + width + right) * 0.5, top, 1., height, theme.border);
+        let has_notice = crash.is_some() || self.available_update.is_some();
+        let spread = Spread::new(ui.w, h, x, has_notice);
+        let [left, top, width, height] = spread.panel;
+        let wide = spread.artwork[2] < ui.w;
+        let short = spread.short;
+        let action_h = if short { 40. } else { 54. };
+        let profile_h = if short { 36. } else { 44. };
+        let row_h = if short { 35. } else { 44. };
+        let tools_y = top + height - row_h;
+        let baseline = tools_y - action_h - if short { 2. } else { 8. };
+        let profile_y = baseline - profile_h - if short { 3. } else { 12. };
+        let title_size = if short {
+            18.
+        } else if width < 255. {
+            21.
         } else {
-            ui.fill(left, tools_y - 7., width, 1., theme.border);
-        }
-        let large = height >= 192.;
-        let action_h = (height * 0.26).clamp(34., 52.);
-        let baseline = top + height - action_h;
-        let profile_h = if large { 40. } else { 30. };
-        let profile_y = baseline - (if large { 10. } else { 5. }) - profile_h;
-        // The account list is already loaded by Login; never read credentials to draw a page.
-        let needs_account = !starling_account::OFFLINE && self.login.profile.is_none();
-        let state = if self.launching {
-            if installed {
-                "Starting Minecraft…"
-            } else {
-                "Opening setup…"
-            }
-        } else if needs_account {
-            "Sign in required"
-        } else if self.error.is_some() {
-            "Needs attention"
-        } else if installed {
-            "Ready to play"
-        } else {
-            "Setup required"
+            25.
         };
-        let title_size = if large && width > 236. { 28. } else { 17. };
-        if height > 235. && width >= 353. {
-            survey(ui, left + width - 136., top + 3., theme.border_strong);
-        }
-        line(ui, Face::Medium, 12., left, top, width, brass, state);
-        let title_y = top + if large { 24. } else { 16. };
+        let title_y = top + ((profile_y - top - title_size * 1.4 - 22.) * 0.5).clamp(0., 35.);
+        art::inlet(ui, spread.artwork);
         line(
             ui,
             Face::SemiBold,
@@ -102,38 +47,61 @@ impl Launcher {
             left,
             title_y,
             width,
-            ivory,
+            my3_text(),
             "Minecraft 26.3",
         );
-        if profile_y - title_y >= title_size * 1.5 + 22. {
-            let detail = if let Some(error) = self.error.as_deref() {
-                error.lines().next().unwrap_or_default().to_owned()
+        let needs_account = !starling_account::OFFLINE && self.login.profile.is_none();
+        let detail = if self.launching {
+            if installed {
+                "Starting Minecraft…".into()
             } else {
-                format!("Java Edition  /  {}", self.catalog.config.renderer.label())
-            };
+                "Opening setup…".into()
+            }
+        } else if needs_account {
+            "Sign in to play".into()
+        } else if self.error.is_some() {
+            "Launch failed".into()
+        } else if installed {
+            format!("Java Edition  ·  {}", self.catalog.config.renderer.label())
+        } else {
+            "Download game files to play".into()
+        };
+        if title_y + title_size * 1.4 + 19. <= profile_y {
             line(
                 ui,
                 Face::Regular,
                 13.,
                 left,
-                title_y + title_size * 1.5,
+                title_y + title_size * 1.4,
                 width,
                 my3_muted(),
                 &detail,
             );
         }
         let profile = format!("Profile {}", self.catalog.config.profile + 1);
-        if self.launching {
-            line(
-                ui,
-                Face::Medium,
+        let rect = [left, profile_y, width, profile_h];
+        if !self.launching {
+            self.targets.push((rect, Action::Profile));
+            ui.icon(
+                Icon::ChevronDown,
+                left + width - 18.,
+                profile_y + (profile_h - 14.) * 0.5,
                 14.,
-                left,
-                profile_y,
-                width,
                 my3_muted(),
-                &profile,
             );
+        }
+        ui.fill(left, profile_y, width, 1., theme.border);
+        line(
+            ui,
+            Face::Medium,
+            15.,
+            left,
+            profile_y + (profile_h - 21.) * 0.5,
+            width - 24.,
+            my3_text(),
+            &profile,
+        );
+        if self.launching {
             let segment = width * 0.32;
             ui.fill(left, baseline + action_h * 0.5, width, 4., theme.border);
             ui.fill(
@@ -144,14 +112,6 @@ impl Launcher {
                 my3_accent(),
             );
         } else {
-            button(
-                ui,
-                &mut self.targets,
-                [left, profile_y, width, profile_h],
-                &format!("{profile} v"),
-                Action::Profile,
-                false,
-            );
             let label = if needs_account {
                 "Sign in"
             } else if self.error.is_some() {
@@ -170,75 +130,57 @@ impl Launcher {
                 true,
             );
         }
-
-        // Two pairs, in the same order as the Android import/export pathways.
-        let row_h = ((tools_h - 8.) / 3.).min(43.);
-        let label_h = if tools_h >= 183. { 23. } else { 0. };
-        let gap = if label_h > 0. {
-            ((tools_h - row_h * 3. - label_h * 2.) * 0.5).clamp(4., 24.)
-        } else {
-            4.
-        };
-        let bw = (tools_w - 6.) * 0.5;
-        let terse = bw < 107.;
-        for (i, (caption, items)) in [
-            (
-                "Worlds",
-                [
-                    ("Export world", "Export", Action::BackupWorldChooser),
-                    ("Import world", "Import", Action::ImportWorldZip),
-                ],
-            ),
-            (
-                "Settings & layouts",
-                [
-                    ("Back up", "Back up", Action::BackupConfigZip),
-                    ("Restore", "Restore", Action::RestoreConfigZip),
-                ],
-            ),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let y = tools_y + i as f32 * (row_h + gap + label_h);
-            if label_h > 0. {
-                line(ui, Face::Medium, 13., right, y, tools_w, ivory, caption);
-            }
-            for (j, (long, short, act)) in items.into_iter().enumerate() {
-                let name = if label_h > 0. && terse { short } else { long };
-                button(
+        let [ax, ay, aw, ah] = spread.artwork;
+        if ah >= 95. {
+            let panel_h = if ah > 150. { 57. } else { 38. };
+            let text_x = ax + x.min(24.);
+            let text_w = aw - 2. * x.min(24.);
+            let bottom = ay + ah;
+            ui.fill(ax, bottom - panel_h, aw, panel_h, color::hex(0x102529, 248));
+            let save = if self.save_profile != Some(self.catalog.config.profile)
+                || self.save_scan.is_some()
+            {
+                "Checking saves…"
+            } else {
+                self.latest_save.as_deref().unwrap_or("No saves found")
+            };
+            if panel_h > 40. {
+                line(
                     ui,
-                    &mut self.targets,
-                    [right + j as f32 * (bw + 6.), y + label_h, bw, row_h],
-                    name,
-                    act,
-                    false,
+                    Face::Medium,
+                    12.,
+                    text_x,
+                    bottom - 49.,
+                    text_w,
+                    color::hex(0xB6CECA, 255),
+                    "Latest save",
                 );
             }
-        }
-        let bench_y = tools_y + tools_h - row_h;
-        let health_y = tools_y + 2. * (row_h + label_h) + gap + 6.;
-        if bench_y - health_y >= 19. {
             line(
                 ui,
-                Face::Regular,
-                12.,
-                right,
-                health_y,
-                tools_w,
-                my3_muted(),
-                &self.health_line,
+                Face::SemiBold,
+                15.,
+                text_x,
+                bottom - 30.,
+                text_w,
+                color::hex(0xF6F4E8, 255),
+                save,
             );
         }
-        button(
-            ui,
-            &mut self.targets,
-            [right, bench_y, tools_w, row_h],
-            "Benchmark",
-            Action::Benchmark,
-            false,
-        );
-
+        let tools = [
+            ("Backups", Action::Backups),
+            ("Benchmark", Action::Benchmark),
+        ];
+        for (index, (name, action)) in tools.into_iter().enumerate() {
+            let rect = [
+                left + width * 0.5 * index as f32,
+                tools_y,
+                width * 0.5,
+                row_h,
+            ];
+            ui.centered_fit(Face::Medium, 13., rect, my3_text(), name);
+            self.targets.push((rect, action));
+        }
         let notice = if let Some(c) = crash {
             Some((
                 format!("Shader: {}", c.pack),
@@ -262,7 +204,13 @@ impl Launcher {
         };
         if let Some((title, detail, label, action)) = notice {
             let y = spread.notice_y;
+            let (x, w) = if wide && short {
+                (8., aw - 16.)
+            } else {
+                (x, w)
+            };
             let bw = 132.0_f32.min(w * 0.50);
+            let copy_w = w - bw - 10.;
             ui.fill(x, y, w, 1., theme.border);
             line(
                 ui,
@@ -270,8 +218,8 @@ impl Launcher {
                 13.,
                 x,
                 y + if detail.is_some() { 4. } else { 13. },
-                w - bw - 10.,
-                brass,
+                copy_w,
+                my3_text(),
                 &title,
             );
             if let Some(text) = detail {
@@ -281,7 +229,7 @@ impl Launcher {
                     11.5,
                     x,
                     y + 22.,
-                    w - bw - 10.,
+                    copy_w,
                     my3_muted(),
                     text,
                 );

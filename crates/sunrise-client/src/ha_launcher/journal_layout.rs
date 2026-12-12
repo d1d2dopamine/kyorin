@@ -1,58 +1,77 @@
-//! Logical pixels shared by drawing, hit testing and directional focus.
+//! The page viewport excludes the portrait navigation strip. Dialogs use the full surface.
 #[derive(Debug)]
 pub struct Frame {
-    pub rail: f32,
-    pub step: f32,
     pub margin: f32,
-    pub x: f32,
-    pub width: f32,
+    pub bottom: f32,
+    pub nav: [f32; 4],
+    pub compact: bool,
+    pub portrait: bool,
 }
 
 impl Frame {
-    pub fn new(w: f32, h: f32, pages: usize) -> Self {
-        let rail = if w < 590.0 {
-            50.0
+    pub fn new(w: f32, h: f32) -> Self {
+        let portrait = h > w || w < 440.;
+        let compact = !portrait && w < 650.;
+        let margin = (w * 0.045).clamp(16., 44.);
+        let bottom = if portrait { h - 56. } else { h };
+        let nav = if portrait {
+            [0., bottom, w, 56.]
+        } else if compact {
+            [8., 0., (w - 72.).min(404.), 52.]
         } else {
-            (w * 0.21).clamp(132.0, 174.0)
+            let width = (w - 310.).min(424.);
+            [(w - width) / 2. - 16., 0., width, 52.]
         };
-        let margin = ((w - rail) * 0.044).clamp(10.0, 36.0);
         Self {
-            rail,
-            step: ((h - 68.0) / pages as f32).min(55.0),
             margin,
-            x: rail + margin,
-            width: w - rail - 2.0 * margin,
+            bottom,
+            nav,
+            compact,
+            portrait,
         }
     }
 }
 
 pub struct Spread {
-    pub hero: [f32; 4],
-    pub tools: [f32; 4],
+    pub artwork: [f32; 4],
+    pub panel: [f32; 4],
     pub notice_y: f32,
+    pub short: bool,
 }
 
 impl Spread {
-    pub fn new(x: f32, w: f32, h: f32, notice: bool) -> Self {
-        let notice_y = h - 46.0 - if notice { 48.0 } else { 0.0 };
-        let available = (notice_y - 66.0).min(384.0);
-        let y = 62.0 + (notice_y - 66.0 - available) * 0.32;
-        let (hero, tools) = if w >= 460.0 || available < 290.0 {
-            let gap = (w * 0.065).clamp(12.0, 60.0);
-            let tool_w = ((w - gap) * 0.46).min(340.0);
-            let hero_w = w - gap - tool_w;
+    pub fn new(w: f32, bottom: f32, inset: f32, notice: bool) -> Self {
+        let wide = w >= 460. && w > bottom;
+        let short = bottom < 352.;
+        let notice_y = bottom - 44. - if notice { 48. } else { 0. };
+        let (artwork, panel) = if wide {
+            let side = (w * 0.45).clamp(245., 462.);
+            let left = w - side;
+            let pad = (side * 0.104).clamp(14., 48.);
+            let art_bottom = notice_y;
+            let h = (if short && notice {
+                bottom - 44.
+            } else {
+                notice_y
+            } - 52.)
+                .min(354.);
+            let y = 52. + ((notice_y - 52. - h) * 0.5).clamp(0., 80.);
             (
-                [x, y, hero_w, available],
-                [x + hero_w + gap, y, tool_w, available],
+                [0., 52., left, art_bottom - 52.],
+                [left + pad, y, side - 2. * pad, h],
             )
         } else {
-            let half = (available - 14.0) * 0.5;
-            ([x, y, w, half], [x, y + half + 14.0, w, half])
+            let art_h = ((notice_y - 52.) * 0.48).min((notice_y - 52. - 224.).max(0.));
+            (
+                [0., 52., w, art_h],
+                [inset, 52. + art_h, w - 2. * inset, notice_y - 52. - art_h],
+            )
         };
         Self {
-            hero,
-            tools,
+            artwork,
+            panel,
             notice_y,
+            short,
         }
     }
 }
@@ -61,7 +80,7 @@ impl Spread {
 mod tests {
     use super::*;
     #[test]
-    fn rail_and_spread_fit_short_landscape_and_large_type() {
+    fn four_labeled_targets_and_home_fit() {
         for (w, h) in [
             (320., 520.),
             (340., 640.),
@@ -74,18 +93,20 @@ mod tests {
             (1024., 600.),
             (1280., 720.),
         ] {
-            let frame = Frame::new(w, h, 7);
-            assert!(62.0 + 7.0 * frame.step <= h - 5.0);
+            let frame = Frame::new(w, h);
+            let [x, y, width, height] = frame.nav;
+            assert!(
+                x >= 0. && x + width <= w && y + height <= h && width / 4. >= 78. && height >= 44.
+            );
+            assert!(y >= frame.bottom || y + height <= 52.);
             for notice in [true, false] {
-                let s = Spread::new(frame.x, frame.width, h, notice);
-                let [x, y, a, b] = s.hero;
-                let [u, v, c, d] = s.tools;
-                assert!(x > frame.rail && y >= 62.0 && u + c <= w - frame.margin + 0.01);
-                assert!(x + a < u || y + b < v);
-                assert!(
-                    v + d <= s.notice_y && s.notice_y + if notice { 48.0 } else { 0.0 } <= h - 46.0
-                );
-                assert!(a >= 165.0 && c >= 152.0 && b >= 110.0 && d >= 110.0);
+                let s = Spread::new(w, frame.bottom, frame.margin, notice);
+                let [a, b, c, d] = s.artwork;
+                let [l, t, r, f] = s.panel;
+                assert!(a + c <= l || b + d <= t + 0.01);
+                assert!(l + r <= w && r >= 188. && t >= 52. && f >= 160.);
+                assert!(t + f <= frame.bottom - 44. + 0.01);
+                assert!(s.notice_y + if notice { 48. } else { 0. } <= frame.bottom - 44.);
             }
         }
     }

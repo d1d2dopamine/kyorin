@@ -48,6 +48,7 @@ pub(super) struct Launcher {
     last_cue: Option<Instant>,
     cursor: (f64, f64),
     mouse_down: bool,
+    unfocused: bool,
     frame_clock: pacing::FrameClock,
     feedback: Option<(pages::Action, Instant)>,
     install: Arc<Mutex<crate::ha_launcher::client::official_install::InstallProgress>>,
@@ -85,6 +86,10 @@ pub(super) struct Launcher {
     )>,
     pub(super) cached_diag_modal: Option<(Instant, String, String)>,
     pub(super) shader_crash: Option<crate::ha_launcher::kyorin_tools::ShaderCrashInfo>,
+    // Home shows the latest local save, not a promise to resume an exact session.
+    save_profile: Option<u32>,
+    save_scan: Option<mpsc::Receiver<std::result::Result<Option<String>, String>>>,
+    latest_save: Option<String>,
     pub(super) worlds_cache: Vec<crate::ha_launcher::kyorin_tools::WorldSummary>,
     pub(super) backup_export: Option<mpsc::Receiver<std::result::Result<(String, String), String>>>,
     update_check: Option<
@@ -238,6 +243,7 @@ impl Launcher {
             last_cue: None,
             cursor: (0.0, 0.0),
             mouse_down: false,
+            unfocused: false,
             frame_clock: Default::default(),
             feedback: None,
             install: Arc::default(),
@@ -268,6 +274,9 @@ impl Launcher {
             cached_settings: None,
             cached_diag_modal: None,
             shader_crash,
+            save_profile: None,
+            save_scan: None,
+            latest_save: None,
             worlds_cache: Vec::new(),
             backup_export: None,
             update_check,
@@ -408,8 +417,8 @@ impl Launcher {
         }
     }
 
-    fn play_cue(&mut self, cue: feedback::Cue) {
-        if self.catalog.config.mute_launcher_sounds
+    fn play_launch_sound(&mut self) {
+        if !self.catalog.config.launch_sound_enabled
             || self
                 .renderer
                 .as_ref()
@@ -417,34 +426,47 @@ impl Launcher {
         {
             return;
         }
-        let audio = self.audio.get_or_insert_with(|| {
-            let settings = crate::ha_launcher::client::settings::Settings::load(
-                &self
-                    .catalog
-                    .config
-                    .game_home(&self.home)
-                    .join("options.txt"),
-            );
-            let mut audio = crate::ha_launcher::client::audio::Audio::for_launcher();
-            audio.master = settings.volumes[0] as f32;
-            audio
-        });
-        if audio.master > 0.0 {
-            audio.resume_output();
-            audio.play_samples(cue.samples(), feedback::RATE, 1.0);
-            self.last_cue = Some(Instant::now());
-        } else {
+        let master = self.catalog.config.game_settings(&self.home).volumes[0] as f32;
+        if !master.is_finite() || master <= 0.0 {
             self.quiet_launcher();
+            return;
         }
+        let audio = self
+            .audio
+            .get_or_insert_with(crate::ha_launcher::client::audio::Audio::for_launcher);
+        audio.master = master.min(1.0);
+        audio.resume_output();
+        audio.play_samples(feedback::launch_samples(), feedback::RATE, 1.0);
+        self.last_cue = Some(Instant::now());
     }
 
     fn quiet_launcher(&mut self) {
         self.last_cue = None;
-        if let Some(audio) = &mut self.audio
-            && !audio.suspend_output()
-        {
-            // No further ticks are scheduled while idle. Reopen on the next tap.
-            self.audio = None;
+        // Don't resume a half-played confirmation after focus returns.
+        self.audio = None;
+    }
+
+    fn poll_latest_save(&mut self) {
+        if self.catalog.page != Page::Play {
+            return;
+        }
+        let profile = self.catalog.config.profile;
+        if self.save_profile != Some(profile) {
+            self.save_profile = Some(profile);
+            self.latest_save = None;
+            let home = self.catalog.config.game_home(&self.home);
+            let (send, receive) = mpsc::channel();
+            // Replacing the receiver discards stale results after a profile switch.
+            self.save_scan = Some(receive);
+            let _ = std::thread::Builder::new().name("kyorin-saves".into()).spawn(move || {
+                let latest = crate::ha_launcher::kyorin_tools::list_worlds(&home)
+                    .into_iter().next().map(|world| world.folder);
+                let _ = send.send(Ok(latest));
+            });
+        }
+        if let Some(result) = task_result::take(&mut self.save_scan) {
+            self.latest_save = result.ok().flatten();
+            self.dirty = true;
         }
     }
 
@@ -453,7 +475,6 @@ impl Launcher {
             crate::ha_launcher::documents::cancel();
             return;
         }
-        self.play_cue(feedback::Cue::Cancel);
         if crate::ha_launcher::platform::active() && self.control_editor.is_some() {
             crate::ha_launcher::platform::hide();
             return;
@@ -467,10 +488,6 @@ impl Launcher {
             }
             return;
         }
-        if !self.anim.intro_done {
-            self.anim.intro_done = true;
-            return;
-        }
         if self.diagnostics_modal_open {
             self.diagnostics_modal_open = false;
         } else if self.setup_destination_open {
@@ -480,11 +497,14 @@ impl Launcher {
         } else if self.catalog.fm_modal.take().is_some() {
             self.catalog.editing = None;
         } else if self.catalog.project_modal.take().is_some() {
-            self.catalog.scroll = 0.0;
+            self.catalog.modal_worker = None;
         } else if self.login.visible {
             self.login.hide();
+            self.catalog.editing = None;
         } else if self.chooser.take().is_some() {
             // Back dismisses the current dialog, including the exit question.
+        } else if self.catalog.editing.take().is_some() {
+            // Dismiss the keyboard before leaving its page.
         } else if self.catalog.page == Page::Installed
             && self.catalog.installed_sub_tab
                 == crate::ha_launcher::catalog::InstalledSubTab::FileManager
@@ -504,7 +524,20 @@ impl Launcher {
             };
             self.catalog.scroll = 0.0;
             self.anim.trigger_page_transition();
-        } else if self.catalog.editing.take().is_none() {
+        } else if self.catalog.page.is_catalog()
+            || (self.catalog.page == Page::Installed
+                && self.catalog.installed_sub_tab == crate::ha_launcher::catalog::InstalledSubTab::FileManager)
+        {
+            self.catalog.page = Page::Installed;
+            self.catalog.installed_sub_tab = crate::ha_launcher::catalog::InstalledSubTab::Library;
+            self.catalog.scroll = 0.0;
+            self.catalog.browse(&self.home);
+        } else if self.catalog.page != Page::Play {
+            self.catalog.page = Page::Play;
+            self.catalog.scroll = 0.0;
+            self.save_profile = None;
+            self.catalog.browse(&self.home);
+        } else {
             self.exit_confirmation = true;
         }
         self.focus = None;
@@ -578,6 +611,9 @@ impl Launcher {
         self.error = None;
         self.benchmark_pending = benchmark;
         self.launch_pending_tick = true;
+        if installed && !benchmark {
+            self.play_launch_sound();
+        }
         if let Some(window) = &self.window {
             window.request_redraw();
         }
@@ -664,6 +700,9 @@ impl ApplicationHandler for Launcher {
         if matches!(event, WindowEvent::Resized(_)) {
             let _ = crate::ha_launcher::native_ime::viewport_bottom();
         }
+        if let WindowEvent::Focused(focused) = &event {
+            self.unfocused = !*focused;
+        }
         if matches!(event, WindowEvent::Focused(true)) {
             self.configure_screen();
         }
@@ -686,6 +725,7 @@ impl ApplicationHandler for Launcher {
             }
             WindowEvent::Touch(touch) => self.touch_event(events, touch),
             WindowEvent::Focused(false) => {
+                self.quiet_launcher();
                 crate::ha_launcher::diagnostics::heartbeat("launcher_background", || {
                     serde_json::json!({})
                 });
@@ -827,6 +867,7 @@ impl ApplicationHandler for Launcher {
                 Err(error) => format!("Update download failed: {error}"),
             };
         }
+        self.poll_latest_save();
         if self.catalog.page == Page::Play
             && self
                 .last_health_at
@@ -884,8 +925,8 @@ impl ApplicationHandler for Launcher {
         if let Some(audio) = &mut self.audio
             && let Some(since) = self.last_cue
         {
-            // Stop mixing silence on an idle launcher. Reuse the same stream on the next tap.
-            if since.elapsed() >= Duration::from_secs(1) {
+            // Leave room for device buffering without mixing silence on an idle launcher.
+            if since.elapsed() >= Duration::from_millis(250) {
                 self.quiet_launcher();
             } else {
                 audio.tick(false, &Default::default());
@@ -898,6 +939,7 @@ impl ApplicationHandler for Launcher {
         self.dirty |= was_busy && !self.catalog.busy();
         self.wardrobe.poll();
         if let Some(notice) = crate::ha_launcher::documents::poll() {
+            self.save_profile = None;
             if notice.restored_config {
                 self.catalog.config = crate::ha_launcher::catalog::Config::load(&self.home);
                 self.audio = None;
@@ -921,7 +963,7 @@ impl ApplicationHandler for Launcher {
             self.catalog.status = result.unwrap_or_else(|e| format!("File export failed: {e}"));
             self.dirty = true;
         }
-        if self.login.poll() {
+        if self.login.poll(&mut self.dirty) {
             self.refresh_wardrobe_account();
             self.dirty = true;
         }
@@ -938,13 +980,9 @@ impl ApplicationHandler for Launcher {
             || self.launching
             || (self.catalog.busy() && !self.catalog.is_paused())
             || self.drag.is_some()
-            || self.login.pending()
             || self.control_editor.is_some()
             || self.gui.is_none()
             || self.gui_loader.is_some()
-            || self.diagnostic_export.is_some()
-            || self.backup_export.is_some()
-            || self.update_download.is_some()
             || crate::ha_launcher::documents::busy()
             || self
                 .catalog
@@ -956,9 +994,21 @@ impl ApplicationHandler for Launcher {
             || self
                 .feedback
                 .is_some_and(|(_, t)| t.elapsed() < Duration::from_millis(200));
-        let (redraw, next) = self
+        // Waiting for a result is not an animation. Keep foreground completion
+        // latency at one frame without submitting unchanged frames to the GPU.
+        let now = Instant::now();
+        let (redraw, mut next) = self
             .frame_clock
-            .schedule(Instant::now(), animating, self.dirty);
+            .schedule(now, animating && !self.unfocused, self.dirty);
+        if !self.unfocused
+            && !animating
+            && (self.login.pending()
+                || self.diagnostic_export.is_some()
+                || self.backup_export.is_some()
+                || self.update_download.is_some())
+        {
+            next = next.min(now + Duration::from_nanos(1_000_000_000 / 60));
+        }
         if redraw && let Some(window) = &self.window {
             window.request_redraw();
             self.dirty = false;
@@ -1014,16 +1064,7 @@ impl Launcher {
             } else if b == Button::South {
                 self.activate(events)?;
             } else if b == Button::East {
-                crate::ha_launcher::platform::hide();
-                self.catalog.editing = None;
-                if self.chooser.take().is_none() {
-                    if self.login.visible {
-                        self.login.visible = false;
-                    } else {
-                        self.catalog.page = Page::Play;
-                    }
-                }
-                self.focus = None;
+                self.request_back();
             }
         }
         Ok(())

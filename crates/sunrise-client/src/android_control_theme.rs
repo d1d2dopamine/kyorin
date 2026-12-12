@@ -1730,223 +1730,6 @@ impl<'a> Ui<'a> {
             self.fill(x, y, w, h, theme.bg_solid);
         }
     }
-
-    // ---- the launcher's components & animated Sunrise intro ----
-
-    /// Draws the procedural crisp vector Sunrise `H` mark centered at `(cx, cy)` in `size x size` dp:
-    /// left pillar sliding up, right pillar sliding down, and tilted sunrise bridge sweeping across
-    /// with a subtle accent glow ring.
-    pub fn draw_animated_sunrise_mark(
-        &mut self,
-        cx: f32,
-        cy: f32,
-        size: f32,
-        elapsed: f32,
-        alpha: f32,
-    ) {
-        let a = alpha.clamp(0.0, 1.0);
-        if a <= 0.01 || size <= 4.0 {
-            return;
-        }
-        let theme = active_theme();
-        let ring_t = motion::ease_out_cubic((elapsed / 0.55).clamp(0.0, 1.0));
-        let ring_r = size * (0.56 + 0.08 * ring_t);
-        self.rounded(
-            cx - ring_r,
-            cy - ring_r,
-            ring_r * 2.0,
-            ring_r * 2.0,
-            ring_r * 0.36,
-            color::with_alpha(theme.accent, 0.14 * ring_t * a),
-        );
-        self.stroke_rounded(
-            cx - ring_r,
-            cy - ring_r,
-            ring_r * 2.0,
-            ring_r * 2.0,
-            ring_r * 0.36,
-            1.5,
-            color::with_alpha(theme.accent, 0.38 * ring_t * a),
-        );
-
-        let plate_r = size * 0.46;
-        self.rounded(
-            cx - plate_r,
-            cy - plate_r,
-            plate_r * 2.0,
-            plate_r * 2.0,
-            plate_r * 0.32,
-            color::with_alpha(theme.surface, 0.94 * a),
-        );
-        self.stroke_rounded(
-            cx - plate_r,
-            cy - plate_r,
-            plate_r * 2.0,
-            plate_r * 2.0,
-            plate_r * 0.32,
-            1.4,
-            color::with_alpha(theme.border_strong, 0.85 * a),
-        );
-
-        let t_left = motion::ease_out_quint((elapsed / 0.42).clamp(0.0, 1.0));
-        let t_right = motion::ease_out_quint(((elapsed - 0.08).max(0.0) / 0.42).clamp(0.0, 1.0));
-        let t_bridge = motion::spring_spatial(((elapsed - 0.16).max(0.0) / 0.48).clamp(0.0, 1.0));
-
-        let bar_w = (size * 0.135).max(3.0);
-        let bar_h = (size * 0.56).max(10.0);
-        let bar_r = bar_w * 0.5;
-        let stem_x = cx - size * 0.19;
-        let tip_x = cx + size * 0.21;
-
-        // Kyorin vertical stem sliding cleanly into place
-        let left_slide = (1.0 - t_left) * (size * 0.22);
-        self.rounded(
-            stem_x - bar_w * 0.5,
-            cy - bar_h * 0.5 + left_slide,
-            bar_w,
-            bar_h,
-            bar_r,
-            color::with_alpha(theme.text_primary, t_left * a),
-        );
-
-        // Upper and lower diagonal arms of the Kyorin K mark in slate-blue accent
-        let dot_d = (bar_w * 0.92).max(2.5);
-        let steps = 14usize;
-        if t_right > 0.02 {
-            let x0 = stem_x + size * 0.06;
-            let y0 = cy + size * 0.01;
-            let x1 = tip_x;
-            let y1 = cy - bar_h * 0.44;
-            let active = ((steps as f32 * t_right).ceil() as usize).clamp(1, steps);
-            for i in 0..active {
-                let f = i as f32 / (steps.saturating_sub(1).max(1) as f32);
-                let px = x0 + (x1 - x0) * f;
-                let py = y0 + (y1 - y0) * f;
-                self.rounded(
-                    px - dot_d * 0.5,
-                    py - dot_d * 0.5,
-                    dot_d,
-                    dot_d,
-                    dot_d * 0.5,
-                    color::with_alpha(theme.accent, t_right * a),
-                );
-            }
-        }
-        if t_bridge > 0.02 {
-            let x0 = stem_x + size * 0.11;
-            let y0 = cy - size * 0.03;
-            let x1 = tip_x + size * 0.02;
-            let y1 = cy + bar_h * 0.44;
-            let active = ((steps as f32 * t_bridge).ceil() as usize).clamp(1, steps);
-            for i in 0..active {
-                let f = i as f32 / (steps.saturating_sub(1).max(1) as f32);
-                let px = x0 + (x1 - x0) * f;
-                let py = y0 + (y1 - y0) * f;
-                self.rounded(
-                    px - dot_d * 0.5,
-                    py - dot_d * 0.5,
-                    dot_d,
-                    dot_d,
-                    dot_d * 0.5,
-                    color::with_alpha(theme.accent, t_bridge * a),
-                );
-            }
-        }
-    }
-
-    /// Renders a clean, modern, minimal animated Kyorin intro screen centered on the
-    /// procedural Kyorin `K` mark with real initialization progress and smooth cross-dissolve.
-    pub fn draw_sunrise_intro(&mut self, elapsed: f32, loading_progress: f32, status_text: &str) {
-        let real_prog = loading_progress.clamp(0.0, 1.0);
-        let dissolve = if real_prog >= 0.999 && elapsed > 1.15 {
-            1.0 - motion::ease_out_cubic(((elapsed - 1.15) / 0.40).clamp(0.0, 1.0))
-        } else {
-            1.0
-        };
-        if dissolve <= 0.01 {
-            return;
-        }
-        let theme = active_theme();
-        let (w, h) = (self.w, self.h);
-        self.fill(
-            0.0,
-            0.0,
-            w,
-            h,
-            color::with_alpha(theme.bg_solid, 0.97 * dissolve),
-        );
-
-        let cx = w * 0.5;
-        let cy = (h * 0.37).clamp(110.0, h - 150.0);
-        let mark_size = (h * 0.19).clamp(64.0, 88.0);
-        self.draw_animated_sunrise_mark(cx, cy, mark_size, elapsed, dissolve);
-
-        let title_t =
-            motion::ease_out_cubic(((elapsed - 0.18).max(0.0) / 0.42).clamp(0.0, 1.0)) * dissolve;
-        if title_t > 0.02 {
-            let slide = (1.0 - title_t) * 8.0;
-            let title_y = cy + mark_size * 0.68 + slide;
-            self.text_centered(
-                Face::SemiBold,
-                24.0,
-                cx,
-                title_y,
-                color::with_alpha(theme.text_primary, title_t),
-                "KYORIN",
-            );
-            let sub_y = title_y + 32.0;
-            self.text_centered(
-                Face::Medium,
-                11.5,
-                cx,
-                sub_y,
-                color::with_alpha(theme.text_muted, title_t * 0.9),
-                "MINECRAFT IN RUST  •  BASED ON STARLING",
-            );
-
-            // Real initialization progress indicator
-            let bar_w = (w * 0.34).clamp(180.0, 260.0);
-            let bar_h = 6.0;
-            let bar_x = cx - bar_w * 0.5;
-            let bar_y = sub_y + 28.0;
-            self.rounded(
-                bar_x,
-                bar_y,
-                bar_w,
-                bar_h,
-                3.0,
-                color::with_alpha(theme.surface_bright, title_t),
-            );
-            let fill_w = (bar_w * real_prog.max(0.05)).clamp(bar_h, bar_w);
-            self.rounded(
-                bar_x,
-                bar_y,
-                fill_w,
-                bar_h,
-                3.0,
-                color::with_alpha(theme.accent, title_t),
-            );
-
-            let msg = if status_text.trim().is_empty() {
-                if real_prog >= 0.999 {
-                    "Ready • Tap anywhere to continue".to_owned()
-                } else {
-                    format!("Initializing workspace... {:.0}%", real_prog * 100.0)
-                }
-            } else {
-                format!("{status_text} ({:.0}%)", real_prog * 100.0)
-            };
-            let fitted_msg = self.fit_text(Face::Regular, 11.0, &msg, (w - 48.0).max(120.0));
-            self.text_centered(
-                Face::Regular,
-                11.0,
-                cx,
-                bar_y + 12.0,
-                color::with_alpha(theme.text_muted, title_t * 0.88),
-                &fitted_msg,
-            );
-        }
-    }
 }
 
 // ---- the boot screen ----
@@ -2157,8 +1940,8 @@ impl ThemePreset {
 
     pub fn subtitle(self) -> &'static str {
         match self {
-            Self::KyorinSlate => "Minimalist graphite with cool slate blue",
-            Self::ObsidianViolet => "Classic Sunrise dark violet",
+            Self::KyorinSlate => "Graphite with mint highlights",
+            Self::ObsidianViolet => "Dark violet",
             Self::CyberCyan => "Deep slate with electric cyan",
             Self::EmeraldForest => "Woodland moss with emerald mint",
             Self::CrimsonEmber => "Obsidian ruby with warm coral",
@@ -2172,7 +1955,10 @@ impl ThemePreset {
     /// Returns `(bg_rgb, surface_rgb, accent_rgb, grad_start_rgb, grad_mid_rgb, grad_end_rgb, is_light)`
     pub fn palette_rgb(self) -> (u32, u32, u32, u32, u32, u32, bool) {
         match self {
-            Self::KyorinSlate | Self::Custom => (
+            Self::KyorinSlate => (
+                0x121819, 0x1B2526, 0x9FE5C3, 0x111A24, 0x162230, 0x0C1117, false,
+            ),
+            Self::Custom => (
                 0x0F141A, 0x17202A, 0x7BA7C2, 0x111A24, 0x162230, 0x0C1117, false,
             ),
             Self::ObsidianViolet => (
@@ -2273,7 +2059,7 @@ impl GradientDirection {
 
 /// Curated palette swatches for quick one-tap selection in Launcher Settings -> Theme.
 pub const THEME_ACCENT_SWATCHES: [(u32, &str, &str); 8] = [
-    (0x7BA7C2, "#7BA7C2", "Kyorin Slate"),
+    (0x9FE5C3, "#9FE5C3", "Kyorin Slate"),
     (0x38BDF8, "#38BDF8", "Cyan"),
     (0x60A5FA, "#60A5FA", "Cobalt"),
     (0x34D399, "#34D399", "Emerald"),
@@ -2284,7 +2070,7 @@ pub const THEME_ACCENT_SWATCHES: [(u32, &str, &str); 8] = [
 ];
 
 pub const THEME_BG_SWATCHES_DARK: [(u32, &str, &str); 6] = [
-    (0x0F141A, "#0F141A", "Kyorin Graphite"),
+    (0x121819, "#121819", "Kyorin Graphite"),
     (0x0C131F, "#0C131F", "Abyss Blue"),
     (0x141418, "#141418", "Carbon"),
     (0x0D1714, "#0D1714", "Deep Pine"),
@@ -2324,9 +2110,9 @@ impl Default for LauncherThemeConfig {
             preset: ThemePreset::KyorinSlate,
             appearance: ThemeAppearance::Dark,
             background_mode: BackgroundMode::Solid,
-            custom_bg_hex: "#0F141A".into(),
-            custom_surface_hex: "#17202A".into(),
-            custom_accent_hex: "#7BA7C2".into(),
+            custom_bg_hex: "#121819".into(),
+            custom_surface_hex: "#1B2526".into(),
+            custom_accent_hex: "#9FE5C3".into(),
             gradient_direction: GradientDirection::DiagonalDown,
             gradient_start_hex: "#111A24".into(),
             gradient_mid_hex: "#162230".into(),
@@ -2435,6 +2221,20 @@ impl Default for ResolvedTheme {
 
 impl LauncherThemeConfig {
     pub fn sanitize(&mut self) {
+        // Migrate only the complete old stock palette. Keep custom swatches,
+        // light mode and saved gradient settings exactly as selected.
+        if self.preset == ThemePreset::KyorinSlate
+            && self.appearance == ThemeAppearance::Dark
+            && self.background_mode == BackgroundMode::Solid
+            && self.custom_bg_hex == "#0F141A"
+            && self.custom_surface_hex == "#17202A"
+            && self.custom_accent_hex == "#7BA7C2"
+        {
+            let (bg, surface, accent, ..) = self.preset.palette_rgb();
+            self.custom_bg_hex = format_hex_color(bg);
+            self.custom_surface_hex = format_hex_color(surface);
+            self.custom_accent_hex = format_hex_color(accent);
+        }
         if !self.gradient_mid_pos.is_finite() {
             self.gradient_mid_pos = 0.50;
         }
@@ -2486,6 +2286,7 @@ impl LauncherThemeConfig {
             self.appearance == ThemeAppearance::Light || preset_light
         };
 
+        let slate = self.preset == ThemePreset::KyorinSlate && !is_light;
         let mut bg_rgb = if self.preset == ThemePreset::Custom {
             parse_hex_color(&self.custom_bg_hex).unwrap_or(def_bg)
         } else if is_light && self.preset != ThemePreset::DaylightFrost {
@@ -2585,8 +2386,20 @@ impl LauncherThemeConfig {
         } else {
             0xFFFFFF
         };
-        let text_primary_rgb = if is_light { 0x1A1626 } else { 0xF5F2FC };
-        let text_muted_rgb = if is_light { 0x5E5675 } else { 0xA39BBF };
+        let text_primary_rgb = if is_light {
+            0x1A1626
+        } else if slate {
+            0xF5F4EB
+        } else {
+            0xF5F2FC
+        };
+        let text_muted_rgb = if is_light {
+            0x5E5675
+        } else if slate {
+            0xB0BFBB
+        } else {
+            0xA39BBF
+        };
 
         // Solid fallback even if gradient mode is active
         let solid_fallback_rgb = if self.background_mode == BackgroundMode::Gradient {
@@ -2862,6 +2675,31 @@ mod tests {
         draw_boot_log(&atlas, &mut batch, &[]);
         assert!(batch.vertices.is_empty() && batch.patches.is_empty());
         reset_atlas();
+    }
+
+    #[test]
+    fn migrate_only_stock_slate() {
+        let old = || LauncherThemeConfig {
+            custom_bg_hex: "#0F141A".into(),
+            custom_surface_hex: "#17202A".into(),
+            custom_accent_hex: "#7BA7C2".into(),
+            ..Default::default()
+        };
+        let mut stock = old();
+        stock.sanitize();
+        let default = LauncherThemeConfig::default();
+        assert_eq!(stock.custom_bg_hex, default.custom_bg_hex);
+        assert_eq!(stock.custom_surface_hex, default.custom_surface_hex);
+        assert_eq!(stock.custom_accent_hex, default.custom_accent_hex);
+        let mut custom = old();
+        custom.custom_accent_hex = "#EEF555".into();
+        custom.sanitize();
+        assert_eq!(custom.custom_bg_hex, "#0F141A");
+        assert_eq!(custom.custom_accent_hex, "#EEF555");
+        let mut light = old();
+        light.appearance = ThemeAppearance::Light;
+        light.sanitize();
+        assert_eq!(light.custom_accent_hex, "#7BA7C2");
     }
 
     #[test]

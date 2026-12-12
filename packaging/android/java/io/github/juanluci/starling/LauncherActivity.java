@@ -6,18 +6,17 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.database.Cursor;
-import android.graphics.Canvas;
-import android.graphics.Paint;
-import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.SystemClock;
 import android.provider.OpenableColumns;
+import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -113,7 +112,7 @@ public final class LauncherActivity extends Activity {
         }
         // The game says why it starts again (the world's mods, the launcher...); else, generic.
         setContentView(new RestartView(this,
-                message != null && !message.isEmpty() ? message : "Starting Kyorin again…",
+                message != null && !message.isEmpty() ? message : "Restarting…",
                 restartLook(this)));
         View decor = getWindow().getDecorView();
         if (Build.VERSION.SDK_INT >= 30) {
@@ -136,10 +135,10 @@ public final class LauncherActivity extends Activity {
     /**
      * The launcher's colours as the game kept them before asking for the restart (android.rs
      * `keep_restart_look`): background, plate, plate border, accent, text, muted text and bar
-     * track. Horizon Android's default dark theme when there are none.
+     * track. Use Kyorin Slate when there are none.
      */
     private static int[] restartLook(Context context) {
-        int[] look = {0xFF0F141A, 0xFF17202A, 0xFF334354, 0xFF7BA7C2, 0xFFF1F5F9, 0xFF94A3B8,
+        int[] look = {0xFF121819, 0xFF1B2526, 0xFF334354, 0xFF9FE5C3, 0xFFF5F4EB, 0xFFB0BFBB,
                 0xFF1E2936};
         File file = new File(context.getFilesDir(), "restart-look");
         try (FileInputStream in = new FileInputStream(file)) {
@@ -159,111 +158,30 @@ public final class LauncherActivity extends Activity {
         return look;
     }
 
-    /**
-     * The restart screen: Horizon Android's launcher intro as it ends (android_control_theme.rs
-     * `draw_sunrise_intro`, its first frame in the new process), the bar moving until the game
-     * is back, and the game's line under it.
-     */
-    private static final class RestartView extends View {
-        private final String message;
-        private final int[] look;
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF rect = new RectF();
-        private final long start = SystemClock.uptimeMillis();
-
+    /** Android is switching processes. Show the real reason, not simulated progress. */
+    private static final class RestartView extends LinearLayout {
         RestartView(Context context, String message, int[] look) {
             super(context);
-            this.message = message;
-            this.look = look;
-        }
+            setOrientation(VERTICAL);
+            setGravity(Gravity.CENTER);
+            setBackgroundColor(look[0]);
+            int pad = Math.round(24 * getResources().getDisplayMetrics().density);
+            setPadding(pad, 0, pad, 0);
 
-        private static int alpha(int color, float a) {
-            return (Math.round((color >>> 24) * a) << 24) | (color & 0x00FFFFFF);
-        }
+            TextView title = new TextView(context);
+            title.setText("Kyorin");
+            title.setTypeface(Typeface.DEFAULT_BOLD);
+            title.setTextSize(22);
+            title.setTextColor(look[4]);
+            addView(title);
 
-        private void rounded(float x, float y, float w, float h, float r, int color) {
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(color);
-            rect.set(x, y, x + w, y + h);
-            canvas.drawRoundRect(rect, r, r, paint);
-        }
-
-        private void stroke(float x, float y, float w, float h, float r, float width, int color) {
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(width);
-            paint.setColor(color);
-            rect.set(x, y, x + w, y + h);
-            canvas.drawRoundRect(rect, r, r, paint);
-        }
-
-        /** Text centred on `cx` with its top at `top`, as the launcher's `text_centered`. */
-        private void text(String s, float cx, float top, float size, Typeface face, int color) {
-            paint.setStyle(Paint.Style.FILL);
-            paint.setTypeface(face);
-            paint.setTextSize(size);
-            paint.setTextAlign(Paint.Align.CENTER);
-            paint.setColor(color);
-            canvas.drawText(s, cx, top - paint.ascent(), paint);
-        }
-
-        private Canvas canvas;
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            this.canvas = canvas;
-            int bg = look[0], plate = look[1], plateBorder = look[2], accent = look[3];
-            int textColor = look[4], muted = look[5], track = look[6];
-            float width = getWidth(), height = getHeight();
-            // The launcher's units: its screen is about 450 of them tall in landscape.
-            float u = Math.max(height / 450f, 1f);
-            float w = width / u, h = height / u;
-            canvas.drawColor(bg);
-
-            float cx = w * 0.5f;
-            float cy = Math.max(110f, Math.min(h * 0.37f, h - 150f));
-            float size = Math.max(64f, Math.min(h * 0.19f, 88f));
-            // The mark: a ring, a plate, two pillars and the tilted bridge between them.
-            float ring = size * 0.64f;
-            rounded((cx - ring) * u, (cy - ring) * u, ring * 2 * u, ring * 2 * u, ring * 0.36f * u,
-                    alpha(accent, 0.14f));
-            stroke((cx - ring) * u, (cy - ring) * u, ring * 2 * u, ring * 2 * u, ring * 0.36f * u,
-                    1.5f * u, alpha(accent, 0.38f));
-            float plateR = size * 0.46f;
-            rounded((cx - plateR) * u, (cy - plateR) * u, plateR * 2 * u, plateR * 2 * u,
-                    plateR * 0.32f * u, alpha(plate, 0.94f));
-            stroke((cx - plateR) * u, (cy - plateR) * u, plateR * 2 * u, plateR * 2 * u,
-                    plateR * 0.32f * u, 1.4f * u, alpha(plateBorder, 0.85f));
-            float barW = Math.max(size * 0.135f, 3f), barH = Math.max(size * 0.56f, 10f);
-            float stemX = cx - size * 0.19f;
-            float tipX = cx + size * 0.21f;
-            rounded((stemX - barW / 2) * u, (cy - barH / 2) * u, barW * u, barH * u,
-                    barW / 2 * u, textColor);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setStrokeWidth(Math.max(barW * 0.92f, 2.5f) * u);
-            paint.setColor(accent);
-            canvas.drawLine((stemX + size * 0.06f) * u, (cy + size * 0.01f) * u, tipX * u,
-                    (cy - barH * 0.44f) * u, paint);
-            canvas.drawLine((stemX + size * 0.11f) * u, (cy - size * 0.03f) * u,
-                    (tipX + size * 0.02f) * u, (cy + barH * 0.44f) * u, paint);
-
-            float titleY = cy + size * 0.68f;
-            text("KYORIN", cx * u, titleY * u, 24f * u,
-                    Typeface.create("sans-serif-medium", Typeface.BOLD), textColor);
-            float subY = titleY + 32f;
-            text("MINECRAFT IN RUST  •  BASED ON STARLING", cx * u, subY * u, 11.5f * u,
-                    Typeface.create("sans-serif-medium", Typeface.NORMAL), alpha(muted, 0.9f));
-            // Android is switching processes, so there is no percentage to report.
-            float t = (SystemClock.uptimeMillis() - start) / 1000f;
-            float bw = Math.max(180f, Math.min(w * 0.34f, 260f)), bh = 6f;
-            float bx = cx - bw / 2, by = subY + 28f;
-            rounded(bx * u, by * u, bw * u, bh * u, 3f * u, track);
-            float segment = bw * 0.30f;
-            float phase = 0.5f - 0.5f * (float) Math.cos(t * Math.PI);
-            rounded((bx + (bw - segment) * phase) * u, by * u, segment * u, bh * u,
-                    3f * u, accent);
-            text(message, cx * u, (by + 12f) * u, 11f * u, Typeface.DEFAULT, alpha(muted, 0.88f));
-            postInvalidateOnAnimation();
+            TextView reason = new TextView(context);
+            reason.setGravity(Gravity.CENTER);
+            reason.setText(message);
+            reason.setTextSize(14);
+            reason.setTextColor(look[5]);
+            reason.setPadding(0, pad / 3, 0, 0);
+            addView(reason);
         }
     }
 

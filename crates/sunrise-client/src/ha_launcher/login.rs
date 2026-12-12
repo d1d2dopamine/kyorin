@@ -4,28 +4,6 @@ use crate::ha_launcher::account::{self, Account, Accounts, Secrets, SignIn, Sign
 use crate::ha_launcher::client::ui_theme::{Face, Icon, Ui, color};
 use crate::ha_launcher::skin_head::AvatarHead as _;
 
-fn login_surface() -> u32 {
-    crate::ha_launcher::client::ui_theme::active_theme().surface
-}
-fn login_surface_high() -> u32 {
-    crate::ha_launcher::client::ui_theme::active_theme().surface_bright
-}
-fn login_border() -> u32 {
-    crate::ha_launcher::client::ui_theme::active_theme().border
-}
-fn login_text() -> u32 {
-    crate::ha_launcher::client::ui_theme::active_theme().text_primary
-}
-fn login_muted() -> u32 {
-    crate::ha_launcher::client::ui_theme::active_theme().text_muted
-}
-fn login_accent() -> u32 {
-    crate::ha_launcher::client::ui_theme::active_theme().accent
-}
-fn login_accent_soft() -> u32 {
-    crate::ha_launcher::client::ui_theme::active_theme().accent_soft
-}
-
 pub(super) struct Login {
     pub choosing: bool,
     pub providers: bool,
@@ -152,10 +130,19 @@ impl Login {
     }
     /// Reports completion so views can switch their provider-scoped selection,
     /// including when the account panel was closed during browser sign-in.
-    pub fn poll(&mut self) -> bool {
+    pub fn poll(&mut self, dirty: &mut bool) -> bool {
         let mut completed = false;
         if let Some(task) = &self.task {
-            self.state = Some(task.state());
+            let next = task.state();
+            // The browser code can appear or change before completion.
+            *dirty |= match (&self.state, &next) {
+                (Some(SignInState::Starting), SignInState::Starting) => false,
+                (Some(SignInState::Code(old)), SignInState::Code(new)) => {
+                    old.user_code != new.user_code || old.verification_uri != new.verification_uri
+                }
+                _ => true,
+            };
+            self.state = Some(next);
             if let Some(SignInState::Done(result)) = &self.state {
                 self.message = match result {
                     Ok(a) => format!("Signed in as {}", a.name),
@@ -274,51 +261,66 @@ impl Login {
         action: Action,
     ) {
         let [x, y, w, h] = rect;
-        ui.rounded(x, y, w, h, 14.0, login_surface());
-        ui.border(
-            x,
-            y,
-            w,
-            h,
-            14.0,
-            if current {
-                login_accent()
-            } else {
-                login_border()
-            },
-        );
-        let avatar = (h - 12.0).clamp(30.0, 40.0);
-        ui.avatar_head_2d(x + 10.0, y + (h - avatar) * 0.5, avatar, name);
-        let tx = x + avatar + 22.0;
-        let fitted = ui.fit_text(Face::SemiBold, 14.0, name, (w - avatar - 56.0).max(60.0));
-        ui.text(Face::SemiBold, 14.0, tx, y + 7.0, login_text(), &fitted);
-        let detail = if current {
-            format!("{detail} · Current")
+        let theme = crate::ha_launcher::client::ui_theme::active_theme();
+        if ui.pressed == Some(rect) {
+            ui.fill(x, y, w, h, theme.surface_bright);
+        }
+        let avatar = (h - 8.0).clamp(24.0, 40.0);
+        ui.avatar_head_2d(x, y + (h - avatar) * 0.5, avatar, name);
+        let tx = x + avatar + 10.0;
+        let available = x + w - tx - 26.0;
+        if h < 46.0 {
+            let suffix = (available * 0.42).min(105.0);
+            ui.text_clipped(
+                Face::Medium,
+                14.0,
+                tx,
+                y + (h - 20.0) * 0.5,
+                available - suffix - 6.0,
+                theme.text_primary,
+                name,
+            );
+            ui.text_clipped(
+                Face::Regular,
+                12.0,
+                tx + available - suffix,
+                y + (h - 17.0) * 0.5,
+                suffix,
+                theme.text_muted,
+                detail,
+            );
         } else {
-            detail.to_owned()
-        };
-        ui.text(
-            Face::Regular,
-            11.5,
-            tx,
-            y + h - 21.0,
-            if current {
-                login_accent()
-            } else {
-                login_muted()
-            },
-            &detail,
-        );
+            let line = y + (h - 39.0) * 0.5;
+            ui.text_clipped(
+                Face::Medium,
+                15.0,
+                tx,
+                line,
+                available,
+                theme.text_primary,
+                name,
+            );
+            ui.text_clipped(
+                Face::Regular,
+                12.0,
+                tx,
+                line + 21.0,
+                available,
+                theme.text_muted,
+                detail,
+            );
+        }
         if current {
             ui.icon(
                 Icon::Check,
-                x + w - 30.0,
+                x + w - 20.0,
                 y + (h - 18.0) * 0.5,
                 18.0,
-                login_accent(),
+                theme.text_primary,
             );
         }
-        targets.push(([x, y, w, h], action));
+        ui.fill(x, y + h - 1.0, w, 1.0, theme.border);
+        targets.push((rect, action));
     }
 
     pub fn draw(
@@ -330,261 +332,200 @@ impl Login {
         modal_anim: f32,
     ) {
         targets.clear();
-        let modal_t = modal_anim.clamp(0.2, 1.0);
-        let scale_in = 0.95 + 0.05 * modal_t;
-        let w = (ui.w - 24.0).min(620.0) * scale_in;
-        let h = (ui.h - 20.0).min(600.0) * scale_in;
-        let x = (ui.w - w) * 0.5;
-        let mut y = (ui.h - h) * 0.5 + (1.0 - modal_t) * 14.0;
-        if editing.is_some()
-            && let Some(bottom_px) = crate::ha_launcher::native_ime::viewport_bottom()
-        {
-            let ime_top_dp = bottom_px as f32 / ui.density;
-            if ime_top_dp < ui.h - 16.0 {
-                y = y.min((ime_top_dp - h - 8.0).max(6.0));
-            }
-        }
         let theme = crate::ha_launcher::client::ui_theme::active_theme();
         ui.fill(
             0.0,
             0.0,
             ui.w,
             ui.h,
-            color::with_alpha(theme.bg_solid, 0.65 * modal_t),
+            color::with_alpha(theme.bg_solid, 0.72 * modal_anim.clamp(0.2, 1.0)),
         );
-        ui.rounded(x, y, w, h, 8.0, theme.bg_solid);
-        ui.border(x, y, w, h, 8.0, login_border());
-
-        let (title, subtitle): (&str, String) = if self.providers {
-            ("Accounts", "Choose how you want to play".into())
-        } else if self.choosing {
-            let line = if let Some(name) = &self.profile {
-                if self.signed_in {
-                    format!("Signed in as {name} with {}", self.provider_name())
-                } else {
-                    format!("Sign in required for {name}")
-                }
-            } else {
-                "Choose an account or play offline".into()
-            };
-            ("Your accounts", line)
-        } else if self.ely {
-            (
-                "Ely.by account",
-                "Credentials go only to authserver.ely.by".into(),
-            )
-        } else if self.offline {
-            (
-                "Offline profile",
-                "A local name for single-player and LAN".into(),
-            )
+        let editor = editing
+            .filter(|key| self.ely && key.starts_with("ely_") || self.offline && *key == "name");
+        let viewport = if editor.is_some() {
+            crate::ha_launcher::native_ime::viewport_bottom()
+                .map_or(ui.h, |px| (px as f32 / ui.density).clamp(100.0, ui.h))
         } else {
-            let line = if let Some(name) = &self.profile {
-                if self.signed_in {
-                    format!("Already signed in as {name}")
-                } else {
-                    format!("Sign in to use {name}")
-                }
-            } else {
-                "Xbox and Minecraft profile".into()
-            };
-            ("Microsoft account", line)
+            ui.h
         };
-        if !self.providers {
-            let back = [x + 16.0, y + 16.0, 38.0, 38.0];
-            ui.rounded(
-                back[0],
-                back[1],
-                back[2],
-                back[3],
-                12.0,
-                login_surface_high(),
-            );
+        let single = editor.is_some() && viewport < 350.0;
+        let w = (ui.w - 24.0).min(488.0);
+        let desired = if single {
+            132.0
+        } else if self.providers {
+            if starling_account::OFFLINE {
+                322.0
+            } else {
+                216.0
+            }
+        } else if self.offline {
+            242.0
+        } else if self.ely {
+            354.0
+        } else {
+            356.0
+        };
+        let h = (viewport - 12.0).min(desired);
+        let x = (ui.w - w) * 0.5;
+        let y = (viewport - h) * 0.5;
+        ui.rounded(x, y, w, h, 6.0, theme.surface);
+        let body = x + 16.0;
+        let width = w - 32.0;
+        let compact = h < 306.0;
+        let header = if single {
+            0.0
+        } else if compact {
+            44.0
+        } else {
+            72.0
+        };
+        let top = y + header;
+        let bottom = y + h - 8.0;
+        let footer = bottom - 42.0;
+        let gap = 6.0;
+
+        if !single {
+            let (title, hint) = if self.providers {
+                ("Accounts", "Choose a sign-in method")
+            } else if self.choosing {
+                ("Saved accounts", "Select an account to switch")
+            } else if self.ely {
+                ("Ely.by", "Sign in at authserver.ely.by")
+            } else if self.offline {
+                ("Offline profile", "Single-player and LAN only")
+            } else {
+                ("Microsoft account", "Minecraft: Java Edition")
+            };
+            let text_x = if self.providers { body } else { x + 50.0 };
+            if !self.providers {
+                let back = [x + 4.0, y + 1.0, 42.0, 42.0];
+                ui.icon(
+                    Icon::ArrowLeft,
+                    back[0] + 12.0,
+                    back[1] + 12.0,
+                    18.0,
+                    theme.text_primary,
+                );
+                targets.push((
+                    back,
+                    if self.choosing && self.signed_in {
+                        Action::CloseLogin
+                    } else {
+                        Action::Account
+                    },
+                ));
+            }
+            let close = [x + w - 46.0, y + 1.0, 42.0, 42.0];
             ui.icon(
-                Icon::ArrowLeft,
-                back[0] + 10.0,
-                back[1] + 10.0,
+                Icon::Close,
+                close[0] + 12.0,
+                close[1] + 12.0,
                 18.0,
-                login_text(),
+                theme.text_primary,
             );
-            targets.push((back, Action::Account));
+            targets.push((close, Action::CloseLogin));
+            let max = close[0] - text_x - 4.0;
+            ui.text_clipped(
+                Face::SemiBold,
+                20.0,
+                text_x,
+                y + 7.0,
+                max,
+                theme.text_primary,
+                title,
+            );
+            if !compact {
+                ui.text_clipped(
+                    Face::Regular,
+                    12.5,
+                    text_x,
+                    y + 36.0,
+                    max,
+                    theme.text_muted,
+                    hint,
+                );
+            }
+            ui.fill(body, top - 1.0, width, 1.0, theme.border);
         }
-        let close = [x + w - 54.0, y + 16.0, 38.0, 38.0];
-        ui.rounded(
-            close[0],
-            close[1],
-            close[2],
-            close[3],
-            12.0,
-            login_surface_high(),
-        );
-        ui.icon(
-            Icon::Close,
-            close[0] + 11.0,
-            close[1] + 11.0,
-            16.0,
-            login_text(),
-        );
-        targets.push((close, Action::CloseLogin));
-        let text_x = if self.providers { x + 22.0 } else { x + 64.0 };
-        ui.text_clipped(
-            Face::SemiBold,
-            20.0,
-            text_x,
-            y + 14.0,
-            x + w - 60.0 - text_x,
-            login_text(),
-            title,
-        );
-        let fitted = ui.fit_text(
-            Face::Regular,
-            12.5,
-            &subtitle,
-            (x + w - 70.0 - text_x).max(70.0),
-        );
-        ui.text(
-            Face::Regular,
-            12.5,
-            text_x,
-            y + 42.0,
-            login_muted(),
-            &fitted,
-        );
-        ui.rounded(x + 20.0, y + 72.0, w - 40.0, 1.0, 0.5, login_border());
-
-        let content_y = y + 88.0;
-        let content_h = (y + h - 20.0 - content_y).max(60.0);
-        let footer_y = y + h - 58.0;
-        let gap = 8.0;
-        let field_h = ((content_h - 116.0) / 3.0 - gap).clamp(42.0, 56.0);
-
         if self.providers {
-            let gap = 6.0;
-            let cols = if starling_account::OFFLINE && h < 352.0 {
-                2
-            } else {
-                1
-            };
-            let rows = if starling_account::OFFLINE {
-                4 / cols
-            } else {
-                2
-            };
-            let cw = (w - 40.0 + gap) / cols as f32 - gap;
-            let ch = ((footer_y - content_y) / rows as f32 - gap).min(76.0);
-            for (i, (label, note, action, mark)) in [
-                (
-                    "Microsoft",
-                    "Xbox and Minecraft",
-                    Action::MicrosoftAccount,
-                    "M",
-                ),
-                ("Ely.by", "Alternative auth", Action::ElySignIn, "E"),
-                (
-                    "Offline",
-                    "Play without signing in",
-                    Action::OfflineAccount,
-                    "O",
-                ),
-                (
-                    "Saved accounts",
-                    "Switch account",
-                    Action::SavedAccounts,
-                    "S",
-                ),
+            let count = if starling_account::OFFLINE { 4.0 } else { 2.0 };
+            let row = ((bottom - top) / count).min(68.0);
+            for (i, (name, note, action)) in [
+                ("Microsoft", "Xbox and Minecraft", Action::MicrosoftAccount),
+                ("Ely.by", "Ely.by account", Action::ElySignIn),
+                ("Offline", "Single-player and LAN", Action::OfflineAccount),
+                ("Saved accounts", "Switch account", Action::SavedAccounts),
             ]
             .into_iter()
-            // The online build (starling_account::OFFLINE off) has no Ely.by or offline choice.
-            .filter(|(_, _, action, _)| {
+            .filter(|(_, _, a)| {
                 starling_account::OFFLINE
-                    || !matches!(action, Action::ElySignIn | Action::OfflineAccount)
+                    || !matches!(a, Action::ElySignIn | Action::OfflineAccount)
             })
             .enumerate()
             {
-                let cx = x + 20.0 + (i % cols) as f32 * (cw + gap);
-                let cy = content_y + (i / cols) as f32 * (ch + gap);
-                let show_note = ch >= 44.0;
-                let tx = if cw >= 190.0 {
-                    ui.rounded(
-                        cx,
-                        cy + (ch - 30.0) * 0.5,
-                        30.0,
-                        30.0,
-                        5.0,
-                        login_accent_soft(),
-                    );
-                    ui.centered_fit(
-                        Face::SemiBold,
-                        15.0,
-                        [cx, cy, 30.0, ch],
-                        login_accent(),
-                        mark,
-                    );
-                    cx + 42.0
-                } else {
-                    cx + 2.0
-                };
-                let title_y = cy + (ch - if show_note { 39.0 } else { 21.0 }) * 0.5;
-                let available = cx + cw - tx - 22.0;
+                let ry = top + row * i as f32;
+                let rect = [body, ry, width, row];
+                if ui.pressed == Some(rect) {
+                    ui.fill(body, ry, width, row, theme.surface_bright);
+                }
+                let description = row >= 52.0;
+                let ty = ry + (row - if description { 40.0 } else { 22.0 }) * 0.5;
                 ui.text_clipped(
-                    Face::SemiBold,
-                    14.0,
-                    tx,
-                    title_y,
-                    available,
-                    login_text(),
-                    label,
+                    Face::Medium,
+                    15.0,
+                    body,
+                    ty,
+                    width - 28.0,
+                    theme.text_primary,
+                    name,
                 );
-                if show_note {
+                if description {
                     ui.text_clipped(
                         Face::Regular,
-                        11.5,
-                        tx,
-                        title_y + 20.0,
-                        available,
-                        login_muted(),
+                        12.0,
+                        body,
+                        ty + 21.0,
+                        width - 28.0,
+                        theme.text_muted,
                         note,
                     );
                 }
                 ui.icon(
                     Icon::ArrowRight,
-                    cx + cw - 17.0,
-                    cy + (ch - 14.0) * 0.5,
-                    14.0,
-                    login_muted(),
+                    body + width - 18.0,
+                    ry + (row - 16.0) * 0.5,
+                    16.0,
+                    theme.text_muted,
                 );
-                ui.fill(cx, cy + ch, cw, 1.0, login_border());
-                targets.push(([cx, cy, cw, ch], action));
+                if (i + 1) as f32 != count {
+                    ui.fill(body, ry + row - 1.0, width, 1.0, theme.border);
+                }
+                targets.push((rect, action));
             }
-            button(
-                ui,
-                targets,
-                [x + 20.0, footer_y, w - 40.0, 42.0],
-                "Close",
-                Action::CloseLogin,
-                false,
-            );
             return;
         }
-
         if self.choosing {
-            let row_h = ((footer_y - content_y - 26.0) / 4.0).clamp(36.0, 56.0);
-            let offline_current = self.profile.is_none();
-            let offline_label = if offline_name.trim().is_empty() {
-                "Offline player"
-            } else {
-                offline_name
-            };
-            self.account_row(
-                ui,
-                targets,
-                [x + 20.0, content_y, w - 40.0, row_h],
-                offline_label,
-                "Offline profile",
-                offline_current,
-                Action::SelectOffline,
-            );
-            for (row, (index, account)) in self
+            let offline = usize::from(starling_account::OFFLINE);
+            // SavedPage advances by three. Make room for exactly that many accounts
+            // and the offline identity even on a short landscape phone.
+            let row = ((footer - gap - top) / (3 + offline) as f32).min(56.0);
+            if starling_account::OFFLINE {
+                let name = if offline_name.trim().is_empty() {
+                    "Offline player"
+                } else {
+                    offline_name
+                };
+                self.account_row(
+                    ui,
+                    targets,
+                    [body, top, width, row],
+                    name,
+                    "Offline",
+                    self.profile.is_none(),
+                    Action::SelectOffline,
+                );
+            }
+            for (n, (index, account)) in self
                 .saved_accounts
                 .iter()
                 .enumerate()
@@ -592,331 +533,244 @@ impl Login {
                 .take(3)
                 .enumerate()
             {
-                let detail = if account.provider == account::Provider::Ely {
+                let provider = if account.provider == account::Provider::Ely {
                     "Ely.by"
                 } else {
                     "Microsoft"
                 };
                 let current = self.profile.as_deref() == Some(account.name.as_str());
-                let cy = content_y + (row + 1) as f32 * (row_h + 6.0);
                 self.account_row(
                     ui,
                     targets,
-                    [x + 20.0, cy, w - 40.0, row_h],
+                    [body, top + (n + offline) as f32 * row, width, row],
                     &account.name,
-                    detail,
+                    provider,
                     current,
                     Action::SelectAccount(index),
                 );
             }
-            let nav = 36.0;
+            if self.saved_accounts.is_empty() {
+                ui.text_clipped(
+                    Face::Regular,
+                    13.0,
+                    body,
+                    top + offline as f32 * row + 12.0,
+                    width,
+                    theme.text_muted,
+                    "No saved accounts",
+                );
+            }
+            let mut cursor = body;
+            for (label, next, enabled) in [
+                ("<", false, self.account_offset > 0),
+                (
+                    ">",
+                    true,
+                    self.account_offset + 3 < self.saved_accounts.len(),
+                ),
+            ] {
+                if enabled {
+                    button(
+                        ui,
+                        targets,
+                        [cursor, footer, 42.0, 42.0],
+                        label,
+                        Action::SavedPage(next),
+                        false,
+                    );
+                    cursor += 42.0 + gap;
+                }
+            }
             button(
                 ui,
                 targets,
-                [x + 20.0, footer_y, nav, 38.0],
-                "<",
-                Action::SavedPage(false),
-                false,
-            );
-            button(
-                ui,
-                targets,
-                [x + 20.0 + nav + 6.0, footer_y, nav, 38.0],
-                ">",
-                Action::SavedPage(true),
-                false,
-            );
-            let after = x + 20.0 + 2.0 * (nav + 6.0) + 8.0;
-            let rest = x + w - 20.0 - after;
-            let add_w = (rest - 8.0) * 0.5;
-            button(
-                ui,
-                targets,
-                [after, footer_y, add_w, 38.0],
+                [cursor, footer, body + width - cursor, 42.0],
                 "Add account",
                 Action::AddAccount,
-                false,
-            );
-            button(
-                ui,
-                targets,
-                [after + add_w + 8.0, footer_y, rest - add_w - 8.0, 38.0],
-                "Done",
-                Action::CloseLogin,
                 true,
             );
             return;
         }
-
-        if self.ely {
-            for (i, (name, label, value, secret, placeholder)) in [
+        if self.ely || self.offline {
+            let editing_now = editor.is_some();
+            let fields = if self.ely { 3.0 } else { 1.0 };
+            let note = if !editing_now && self.ely && !self.message.is_empty() {
+                if compact { 20.0 } else { 38.0 }
+            } else {
+                0.0
+            };
+            let field_h = if single {
+                (footer - top - gap).min(54.0)
+            } else {
+                ((footer - top - note) / fields - gap).min(56.0)
+            };
+            for (i, (key, label, value, secret)) in [
                 (
                     "ely_username",
                     "Username or email",
                     self.username.as_str(),
                     false,
-                    "Username or email",
                 ),
-                (
-                    "ely_password",
-                    "Password",
-                    self.password.as_str(),
-                    true,
-                    "Password",
-                ),
+                ("ely_password", "Password", self.password.as_str(), true),
                 (
                     "ely_otp",
-                    "Two-factor code",
+                    "Two-factor code (optional)",
                     self.otp.as_str(),
                     true,
-                    "Optional",
                 ),
+                ("name", "Player name", offline_name, false),
             ]
             .into_iter()
+            .filter(|(key, ..)| {
+                if single {
+                    editor == Some(*key)
+                } else {
+                    self.ely == key.starts_with("ely_")
+                }
+            })
             .enumerate()
             {
-                let fy = content_y + i as f32 * (field_h + gap);
+                let field = top + i as f32 * (field_h + gap);
                 let display = if secret {
                     "*".repeat(value.chars().count().min(40))
                 } else {
                     value.to_owned()
                 };
-                let focused = editing == Some(name);
-                ui.text_field(
-                    x + 20.0,
-                    fy,
-                    w - 40.0,
+                let rect = ui.text_field(
+                    body,
+                    field,
+                    width,
                     field_h,
                     label,
                     &display,
-                    placeholder,
-                    focused,
+                    label,
+                    editor == Some(key),
                 );
-                targets.push(([x + 20.0, fy, w - 40.0, field_h], Action::Field(name)));
+                targets.push((rect, Action::Field(key)));
             }
-            if editing.is_some_and(|field| field.starts_with("ely_")) {
-                button(
-                    ui,
-                    targets,
-                    [x + 20.0, footer_y, w - 40.0, 42.0],
-                    "Done editing",
-                    Action::FinishNameEdit,
-                    true,
-                );
-                return;
-            }
-            let note_y = content_y + 3.0 * (field_h + gap) + 4.0;
-            if !self.message.is_empty() {
+            if note > 0.0 {
                 paragraph(
                     ui,
-                    x + 20.0,
-                    note_y,
-                    w - 40.0,
+                    body,
+                    footer - note,
+                    width,
                     &self.message,
-                    login_text(),
-                    2,
+                    theme.text_primary,
+                    if compact { 1 } else { 2 },
                 );
             }
-            button(
-                ui,
-                targets,
-                [x + 20.0, footer_y, w - 40.0, 42.0],
-                if self.pending() {
-                    "Signing in..."
-                } else {
-                    "Sign in to Ely.by"
-                },
-                Action::SubmitEly,
-                true,
-            );
-            button(
-                ui,
-                targets,
-                [x + 20.0, footer_y - 48.0, w - 40.0, 36.0],
-                "Back to accounts",
-                Action::Account,
-                false,
-            );
-            return;
-        }
-
-        if self.offline {
-            let focused = editing == Some("name");
-            ui.text_field(
-                x + 20.0,
-                content_y,
-                w - 40.0,
-                58.0,
-                "Player name",
-                offline_name,
-                "Enter a name",
-                focused,
-            );
-            targets.push(([x + 20.0, content_y, w - 40.0, 58.0], Action::Field("name")));
-            let count = format!("{}/16 characters", offline_name.chars().count());
-            ui.text(
-                Face::Regular,
-                11.5,
-                x + 20.0,
-                content_y + 66.0,
-                login_muted(),
-                &count,
-            );
-            ui.hint_line(
-                x + 20.0,
-                content_y + 88.0,
-                w - 40.0,
-                "This name is local; it is not an online identity.",
-                login_muted(),
-            );
-            if focused {
-                button(
-                    ui,
-                    targets,
-                    [x + 20.0, footer_y, w - 40.0, 42.0],
-                    "Done editing",
-                    Action::FinishNameEdit,
-                    true,
+            if self.offline && !single {
+                let count = format!("{}/16 characters", offline_name.chars().count());
+                ui.text_clipped(
+                    Face::Regular,
+                    12.0,
+                    body,
+                    top + field_h + 8.0,
+                    width,
+                    theme.text_muted,
+                    &count,
                 );
-                return;
             }
-            button(
-                ui,
-                targets,
-                [x + 20.0, footer_y, w - 40.0, 42.0],
-                "Use offline account",
-                Action::SelectOffline,
-                true,
-            );
-            button(
-                ui,
-                targets,
-                [x + 20.0, footer_y - 48.0, w - 40.0, 36.0],
-                "Back to accounts",
-                Action::Account,
-                false,
-            );
-            return;
-        }
-
-        // Microsoft
-        let card_h = 84.0;
-        let card = [x + 20.0, content_y, w - 40.0, card_h];
-        ui.rounded(card[0], card[1], card[2], card[3], 16.0, login_surface());
-        ui.border(card[0], card[1], card[2], card[3], 16.0, login_border());
-        let display_name = self.profile.as_deref().unwrap_or(offline_name);
-        ui.avatar_head_2d(card[0] + 14.0, card[1] + 14.0, 56.0, display_name);
-        let name_x = card[0] + 84.0;
-        let fitted = ui.fit_text(Face::SemiBold, 17.0, display_name, card[2] - 100.0);
-        ui.text(
-            Face::SemiBold,
-            17.0,
-            name_x,
-            card[1] + 14.0,
-            login_text(),
-            &fitted,
-        );
-        let status = self.status(offline_name);
-        let fitted = ui.fit_text(Face::Regular, 12.5, &status, card[2] - 100.0);
-        ui.text(
-            Face::Regular,
-            12.5,
-            name_x,
-            card[1] + 40.0,
-            if self.signed_in {
-                login_accent()
+            let (label, action) = if editing_now {
+                ("Done editing", Action::FinishNameEdit)
+            } else if self.offline {
+                ("Use offline account", Action::SelectOffline)
             } else {
-                login_muted()
-            },
-            &fitted,
-        );
-        ui.text(
-            Face::Regular,
-            11.0,
-            name_x,
-            card[1] + 60.0,
-            login_muted(),
-            if self.signed_in {
-                "Microsoft · Connected"
-            } else {
-                "Microsoft · Not connected"
-            },
-        );
-
-        let mut row_y = content_y + card_h + 12.0;
-        if let Some(SignInState::Code(code)) = &self.state {
-            let code_h = 84.0;
-            ui.rounded(
-                x + 20.0,
-                row_y,
-                w - 40.0,
-                code_h,
-                14.0,
-                login_surface_high(),
-            );
-            ui.border(x + 20.0, row_y, w - 40.0, code_h, 14.0, login_border());
-            ui.text(
-                Face::Regular,
-                11.0,
-                x + 34.0,
-                row_y + 12.0,
-                login_muted(),
-                "SIGN-IN CODE",
-            );
-            ui.text(
-                Face::SemiBold,
-                28.0,
-                x + 34.0,
-                row_y + 30.0,
-                login_text(),
-                &code.user_code,
-            );
-            row_y += code_h + 10.0;
-            let half = (w - 52.0) * 0.5;
-            button(
-                ui,
-                targets,
-                [x + 20.0, row_y, half, 38.0],
-                "Copy code",
-                Action::CopyLoginCode,
-                false,
-            );
-            button(
-                ui,
-                targets,
-                [x + 32.0 + half, row_y, half, 38.0],
-                "Open browser",
-                Action::LoginLink,
-                false,
-            );
-            row_y += 46.0;
-        } else {
-            let text = if self.signed_in {
-                "Your account is saved on this device. Sessions renew automatically."
-            } else {
-                "You sign in inside Microsoft's browser; this app never sees your password."
+                (
+                    if self.pending() {
+                        "Signing in..."
+                    } else {
+                        "Sign in to Ely.by"
+                    },
+                    Action::SubmitEly,
+                )
             };
-            row_y = paragraph(ui, x + 20.0, row_y, w - 40.0, text, login_muted(), 2) + 8.0;
+            button(
+                ui,
+                targets,
+                [body, footer, width, 42.0],
+                label,
+                action,
+                true,
+            );
+            return;
         }
+
+        // Keep the code and the actions visible together. The browser action also
+        // copies the code; a separate Copy button supports a different device.
+        let secondary = footer - 48.0;
+        let half = (width - gap) * 0.5;
+        let code = if let Some(SignInState::Code(value)) = &self.state {
+            Some(value)
+        } else {
+            None
+        };
         let message = if matches!(&self.state, Some(SignInState::Starting)) {
             "Requesting a sign-in code..."
         } else {
             self.message.as_str()
         };
-        if !message.is_empty() {
-            row_y = paragraph(ui, x + 20.0, row_y, w - 40.0, message, login_text(), 2) + 4.0;
+        let review = message.contains("not approved by Mojang");
+        let mut row_y = top;
+        if let Some(code) = code {
+            ui.text_clipped(
+                Face::SemiBold,
+                24.0,
+                body,
+                row_y + 3.0,
+                width,
+                theme.text_primary,
+                &code.user_code,
+            );
+            row_y += 40.0;
+        } else {
+            let name = self.profile.as_deref().unwrap_or(offline_name);
+            let status = self.status(offline_name);
+            ui.avatar_head_2d(body, top + 3.0, 34.0, name);
+            ui.text_clipped(
+                Face::Medium,
+                14.0,
+                body + 44.0,
+                top + 9.0,
+                width - 44.0,
+                theme.text_primary,
+                &status,
+            );
+            row_y += 44.0;
         }
-        if self.message.contains("not approved by Mojang") && row_y + 30.0 < footer_y - 54.0 {
+        let end = secondary - if review { 44.0 } else { 4.0 };
+        let lines = ((end - row_y) / 18.0).floor().max(0.0) as usize;
+        if lines > 0 {
+            let detail = if !message.is_empty() {
+                message
+            } else if code.is_some() {
+                "Enter this code in your browser."
+            } else if self.signed_in {
+                "Your account is saved on this device."
+            } else {
+                "Sign in on the Microsoft website."
+            };
+            paragraph(
+                ui,
+                body,
+                row_y,
+                width,
+                detail,
+                theme.text_muted,
+                lines.min(3),
+            );
+        }
+        if review {
             button(
                 ui,
                 targets,
-                [x + 20.0, row_y, w - 40.0, 30.0],
+                [body, end, width, 38.0],
                 "Request Minecraft API approval",
                 Action::ReviewApp,
                 false,
             );
         }
-        let (label, action) = if matches!(&self.state, Some(SignInState::Code(_))) {
+        let (label, action) = if code.is_some() {
             ("Copy code and open browser", Action::LoginLink)
         } else if self.pending() {
             ("Restart browser sign-in", Action::SignIn)
@@ -928,18 +782,22 @@ impl Login {
         button(
             ui,
             targets,
-            [x + 20.0, footer_y, w - 40.0, 42.0],
+            [body, footer, width, 42.0],
             label,
             action,
             true,
         );
-        let half = (w - 52.0) * 0.5;
+        let (first_label, first_action) = if code.is_some() {
+            ("Copy code", Action::CopyLoginCode)
+        } else {
+            ("Device code", Action::DeviceSignIn)
+        };
         button(
             ui,
             targets,
-            [x + 20.0, footer_y - 48.0, half, 38.0],
-            "Device code",
-            Action::DeviceSignIn,
+            [body, secondary, half, 42.0],
+            first_label,
+            first_action,
             false,
         );
         let (second_label, second_action) = if self.pending() {
@@ -952,7 +810,7 @@ impl Login {
         button(
             ui,
             targets,
-            [x + 32.0 + half, footer_y - 48.0, half, 38.0],
+            [body + half + gap, secondary, half, 42.0],
             second_label,
             second_action,
             false,
@@ -974,7 +832,15 @@ fn paragraph(ui: &mut Ui, x: f32, y: f32, w: f32, text: &str, tone: u32, max_lin
     let mut row = 0usize;
     for word in text.split_whitespace() {
         if !line.is_empty() && line.len() + word.len() + 1 > limit {
-            ui.text(Face::Regular, 12.5, x, y + row as f32 * 18.0, tone, &line);
+            ui.text_clipped(
+                Face::Regular,
+                12.5,
+                x,
+                y + row as f32 * 18.0,
+                w,
+                tone,
+                &line,
+            );
             row += 1;
             line.clear();
             if row >= max_lines {
@@ -987,7 +853,15 @@ fn paragraph(ui: &mut Ui, x: f32, y: f32, w: f32, text: &str, tone: u32, max_lin
         line.push_str(word);
     }
     if row < max_lines && !line.is_empty() {
-        ui.text(Face::Regular, 12.5, x, y + row as f32 * 18.0, tone, &line);
+        ui.text_clipped(
+            Face::Regular,
+            12.5,
+            x,
+            y + row as f32 * 18.0,
+            w,
+            tone,
+            &line,
+        );
         row += 1;
     }
     y + row as f32 * 18.0

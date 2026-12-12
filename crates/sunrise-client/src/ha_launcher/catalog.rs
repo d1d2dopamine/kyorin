@@ -121,8 +121,10 @@ pub struct Config {
     pub experimental_leaf_culling: bool,
     #[serde(default)]
     pub disable_launcher_animations: bool,
+    // Older builds saved mute_launcher_sounds=false even without a user choice.
+    // The single launch cue is opt-in on both fresh installs and upgrades.
     #[serde(default)]
-    pub mute_launcher_sounds: bool,
+    pub launch_sound_enabled: bool,
     #[serde(default)]
     pub launcher_haptics: bool,
     #[serde(default)]

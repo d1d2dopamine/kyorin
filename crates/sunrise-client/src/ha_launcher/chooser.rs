@@ -17,6 +17,7 @@ pub(super) enum Kind {
     UiScale,
     ControlProfile,
     WorldBackup,
+    Backups,
 }
 pub(super) struct Chooser {
     title: &'static str,
@@ -181,7 +182,7 @@ impl Launcher {
                             if id == 0 {
                                 "Default profile".into()
                             } else {
-                                "Separate saves, mods and packs".into()
+                                "Local profile".into()
                             },
                             Action::ChooseProfile(id),
                             id == c.profile,
@@ -191,14 +192,14 @@ impl Launcher {
                 if let Some(id) = next {
                     choices.push((
                         "Create profile".into(),
-                        format!("Create Profile {}", id + 1),
+                        format!("New profile {}", id + 1),
                         Action::ChooseProfile(id),
                         false,
                     ));
                 }
                 (
                     "Choose profile",
-                    "Each profile keeps its own game settings and saves.",
+                    "Separate saves and settings",
                     choices,
                 )
             }
@@ -274,6 +275,16 @@ impl Launcher {
                     choices,
                 )
             }
+            Kind::Backups => (
+                "Backups",
+                "Worlds and settings for this profile",
+                vec![
+                    ("Export world".into(), "Choose a saved world".into(), Action::BackupWorldChooser, false),
+                    ("Import world".into(), "Open a ZIP file".into(), Action::ImportWorldZip, false),
+                    ("Back up settings".into(), "Includes control layouts".into(), Action::BackupConfigZip, false),
+                    ("Restore settings".into(), "Open a backup ZIP".into(), Action::RestoreConfigZip, false),
+                ],
+            ),
             Kind::WorldBackup => {
                 let game_home = c.game_home(&self.home);
                 self.worlds_cache = crate::ha_launcher::kyorin_tools::list_worlds(&game_home);
@@ -400,7 +411,7 @@ impl Chooser {
             self.help,
         );
         if let Some(device) = &self.device {
-            ui.hint_line(32.0, 70.0 + slide, w - 64.0, device, theme.accent_text);
+            ui.hint_line(32.0, 70.0 + slide, w - 64.0, device, theme.text_primary);
         }
         let [top, bottom, max_scroll] = self.viewport(h);
         self.scroll = self.scroll.clamp(0.0, max_scroll);
@@ -411,32 +422,16 @@ impl Chooser {
                 continue;
             }
             if *selected {
-                ui.fill(32.0, y, w - 64.0, 72.0, theme.surface_selected);
+                ui.fill(32.0, y + 9.0, 3.0, 54.0, theme.accent);
             }
             ui.fill(32.0, y + 72.0, w - 64.0, 1.0, theme.border);
-            ui.stroke_rounded(
-                48.0,
-                y + 26.0,
-                22.0,
-                22.0,
-                11.0,
-                1.8,
-                if *selected {
-                    theme.accent
-                } else {
-                    theme.text_muted
-                },
-            );
-            if *selected {
-                ui.rounded(53.0, y + 31.0, 12.0, 12.0, 6.0, theme.accent);
-            }
             let delete = self.deletes.get(i).copied().flatten();
-            let text_w = w - 130.0 - if delete.is_some() { 110.0 } else { 0.0 };
+            let text_w = w - 94.0 - if delete.is_some() { 80.0 } else { 0.0 };
             ui.text_clipped(
                 Face::SemiBold,
                 16.0,
-                84.0,
-                y + 11.0,
+                48.0,
+                y + if detail.is_empty() { 24.0 } else { 11.0 },
                 text_w,
                 theme.text_primary,
                 label,
@@ -444,7 +439,7 @@ impl Chooser {
             ui.text_clipped(
                 Face::Regular,
                 13.0,
-                84.0,
+                48.0,
                 y + 40.0,
                 text_w,
                 theme.text_muted,
@@ -455,9 +450,8 @@ impl Chooser {
             }
             // After the card's own target: the last one under a finger wins.
             if let Some(delete) = delete {
-                let r = [w - 48.0 - 96.0, y + 17.0, 96.0, 40.0];
-                ui.rounded(r[0], r[1], r[2], r[3], 10.0, with_alpha(theme.danger, 0.16));
-                ui.border(r[0], r[1], r[2], r[3], 10.0, theme.danger);
+                let r = [w - 104.0, y + 14.0, 72.0, 44.0];
+                ui.rounded(r[0], r[1], r[2], r[3], 5.0, with_alpha(theme.danger, 0.10));
                 ui.centered_fit(Face::Medium, 14.0, r, theme.danger, "Delete");
                 if let Some(c) = ui.clip_rect(r) {
                     targets.push((c, delete));
