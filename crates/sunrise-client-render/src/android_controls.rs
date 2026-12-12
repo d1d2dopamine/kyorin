@@ -1152,13 +1152,10 @@ impl TouchControls {
     }
     /// Coordinates are fractions of the drawable surface. Returns a look delta.
     pub fn update(&mut self, id: u64, point: [f32; 2], started: bool, ended: bool) -> [f32; 2] {
-        if ended || started {
+        if started {
             self.pending_button_drag.remove(&id);
         }
         if self.custom_update(id, point, started, ended) {
-            if started && matches!(self.fingers.get(&id), Some((Role::CustomLook, _))) {
-                self.pending_button_drag.insert(id);
-            }
             return [0.0; 2];
         }
         if let Some((finger, start, since)) = self.stop_tap
@@ -1174,11 +1171,7 @@ impl TouchControls {
             }
         }
         if ended {
-            self.passthrough_fingers.remove(&id);
-            let removed = self.fingers.remove(&id);
-            if matches!(removed, Some((Role::Zoom, _))) {
-                self.zoom_held = self.fingers.values().any(|(r, _)| matches!(r, Role::Zoom));
-            }
+            let removed = self.release_finger(id);
             if let Some((
                 Role::Look {
                     start,
@@ -1542,6 +1535,16 @@ impl TouchControls {
             return delta;
         }
         [0.0; 2]
+    }
+    // A swipeable custom key can receive the final lift instead of the original control.
+    fn release_finger(&mut self, id: u64) -> Option<(Role, [f32; 2])> {
+        self.passthrough_fingers.remove(&id);
+        self.pending_button_drag.remove(&id);
+        let removed = self.fingers.remove(&id);
+        if matches!(removed, Some((Role::Zoom, _))) {
+            self.zoom_held = self.fingers.values().any(|(r, _)| matches!(r, Role::Zoom));
+        }
+        removed
     }
     pub fn clear(&mut self) {
         self.cancel_editor_gesture();

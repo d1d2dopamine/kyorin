@@ -317,17 +317,12 @@ impl TouchControls {
         if let Some(key) = self.custom_fingers.get(&id).cloned() {
             if ended {
                 self.custom_fingers.remove(&id);
-                self.fingers.remove(&id);
+                self.release_finger(id);
                 self.release_custom_key(key);
                 return true;
             }
-            // If this custom button has Pass-through enabled in gameplay, let TouchControls::update
-            // also compute camera look delta for this finger!
-            let passthrough = !self.in_menu
-                && self
-                    .fingers
-                    .get(&id)
-                    .is_some_and(|(r, _)| matches!(r, Role::CustomLook));
+            let role = self.fingers.get(&id).map(|(role, _)| *role);
+            let passthrough = !self.in_menu && matches!(role, Some(Role::CustomLook));
             // A finger that slides off its button onto another swipeable one lets go of the first
             // and presses the second, as a finger from outside does. Before, a held finger kept
             // its first button whatever it slid onto (#1173, #554: swiping from a hotbar + Use
@@ -355,12 +350,14 @@ impl TouchControls {
                     self.clicked = true;
                 }
             }
-            return !passthrough;
+            // An action already held when the swipe began still owns its camera drag.
+            return self.in_menu || matches!(role, None | Some(Role::Ignore | Role::Move(_)));
         }
-        // Swipeable custom buttons activate when a moving finger slides over them.
+        // Late motion after cancellation cannot start a key without a fresh contact.
         if !started
             && !ended
-            && !matches!(self.fingers.get(&id), Some((Role::CustomLook, _)))
+            && let Some((role, _)) = self.fingers.get(&id)
+            && !matches!(role, Role::CustomLook | Role::Ignore)
             && let Some(index) = self.custom_at(point)
         {
             let placement = self.custom_placement(index);
@@ -385,6 +382,18 @@ impl TouchControls {
                         }
                     }
                     self.clicked = true;
+                    // A pending world tap must not mature into mining under the new key.
+                    if matches!(
+                        role,
+                        Role::Look {
+                            dragged: false,
+                            committed: false,
+                            ..
+                        }
+                    ) {
+                        self.capture_custom_button(id, point, placement.passthrough);
+                        return true;
+                    }
                 }
             }
         }
@@ -424,14 +433,19 @@ impl TouchControls {
                     }
                 }
             }
-            if placement.passthrough && !self.in_menu {
-                self.fingers.insert(id, (Role::CustomLook, point));
-            } else {
-                self.fingers.insert(id, (Role::Ignore, point));
-            }
+            self.capture_custom_button(id, point, placement.passthrough);
             return true;
         }
         false
+    }
+    fn capture_custom_button(&mut self, id: u64, point: [f32; 2], passthrough: bool) {
+        let role = if passthrough && !self.in_menu {
+            self.pending_button_drag.insert(id);
+            Role::CustomLook
+        } else {
+            Role::Ignore
+        };
+        self.fingers.insert(id, (role, point));
     }
     /// Lets go of `key`, which a finger stopped holding, and of the second and third keys of the
     /// buttons it is the key of: unless another finger still holds it or it is latched.
@@ -686,6 +700,38 @@ mod tests {
         assert!(up.contains(&("key.keyboard.x".into(), false)));
         assert!(up.contains(&("key.mouse.left".into(), false)));
         assert_eq!(t.settings.custom_buttons[0].layouts[0].size, stored);
+    }
+    #[test]
+    fn swiping_onto_a_key_releases_zoom_and_ignores_stale_motion() {
+        let mut t = TouchControls::default();
+        t.viewport(1280, 720);
+        t.settings.mode = Mode::Tap;
+        let mut key = CustomButton::new("key.keyboard.z".into(), 0);
+        key.layouts[Mode::Tap.index()].swipeable = true;
+        t.settings.custom_buttons = vec![key];
+        let p = t.custom_placement(0).center;
+        let [x, y, w, h] = t.zoom_button_rect().unwrap();
+        let zoom = [x + w / 2., y + h / 2.];
+        t.update(1, zoom, true, false);
+        assert!(t.zoom_held);
+        t.update(1, p, false, false);
+        assert_eq!(t.key_events(), [("key.keyboard.z".into(), true)]);
+        t.update(1, p, false, true);
+        assert_eq!(t.key_events(), [("key.keyboard.z".into(), false)]);
+        assert!(!t.zoom_held);
+        assert!(!t.passthrough_fingers.contains(&1));
+
+        let [x, y, w, _] = t.custom_placement(0).rect(t.aspect());
+        t.update(1, [x + w / 2., y - 0.002], true, false);
+        t.update(1, [x + w / 2., y + 0.002], false, false);
+        assert_eq!(t.key_events(), [("key.keyboard.z".into(), true)]);
+        assert_eq!(t.poll_state(), PadState::default());
+        assert_eq!(t.aim, None);
+        t.clear();
+        assert_eq!(t.key_events(), [("key.keyboard.z".into(), false)]);
+        t.update(1, p, false, false);
+        assert!(t.key_events().is_empty());
+        assert!(!t.owns_pointer(1));
     }
     #[test]
     fn a_held_finger_slides_onto_the_next_swipeable_button() {
