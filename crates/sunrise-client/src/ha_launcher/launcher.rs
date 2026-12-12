@@ -123,8 +123,7 @@ impl Launcher {
                 &output,
             )
         {
-            let game_home = self.catalog.config.game_home(&self.home);
-            let _ = tc.settings.save_to(&game_home.join("sunrise-touch.json"));
+            // Naming a draft or closing the keyboard is not an explicit layout save.
             if crate::ha_launcher::client::touch_ui::output_dismisses(&output) {
                 crate::ha_launcher::platform::hide();
             }
