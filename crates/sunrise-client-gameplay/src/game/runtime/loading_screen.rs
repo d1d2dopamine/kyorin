@@ -547,6 +547,20 @@ impl Loading {
                 event_loop.set_control_flow(ControlFlow::WaitUntil(next));
                 return;
             }
+            // The import inbox and workers still need polling. A static retry
+            // page does not need another GPU submission on each poll.
+            #[cfg(target_os = "android")]
+            if !self.imports.animating()
+                && !self.menu.options_open
+                && !self.menu_touch_editing()
+                && let Some(failure) = &self.failure
+                && self
+                    .setup
+                    .unchanged_setup_error(failure, &self.vanilla_root)
+            {
+                event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + frame));
+                return;
+            }
             if let Some(w) = &self.window {
                 w.request_redraw();
             }
@@ -636,6 +650,8 @@ impl Loading {
             return;
         };
         let mut batch = HudBatch::new(size, self.settings.gui_scale_inputs());
+        #[cfg(target_os = "android")]
+        self.setup.invalidate_setup_error();
         if onboarding || (console && self.setup.onboarding_pending()) {
             self.draw_setup(&mut batch, "");
         } else if self.failure.is_some() && self.menu.options_open {
@@ -685,6 +701,10 @@ impl Loading {
         } else {
             false
         };
+        #[cfg(target_os = "android")]
+        if !drawn {
+            self.setup.invalidate_setup_error();
+        }
         if drawn && self.gui.is_some() && self.menu.pending.is_none() {
             self.title_drawn = true;
         }

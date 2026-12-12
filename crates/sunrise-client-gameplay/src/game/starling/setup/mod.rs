@@ -131,6 +131,9 @@ enum Action {
 /// `Loading` with an empty one.
 #[derive(Default)]
 pub struct Setup {
+    /// Only an unchanged, successfully displayed error can skip the next timed redraw.
+    #[cfg(target_os = "android")]
+    painted_error: Cell<Option<Step>>,
     /// The saved sign-in renewed, once.
     resumed: bool,
     /// The Starling folder's setting opened, waiting for the player to come back from it.
@@ -208,6 +211,24 @@ impl Setup {
         return self.onboarding.as_ref().is_some_and(|setup| setup.chosen);
         #[cfg(not(target_os = "android"))]
         false
+    }
+
+    #[cfg(target_os = "android")]
+    pub(super) fn unchanged_setup_error(&self, failure: &str, root: &std::path::Path) -> bool {
+        let Some(last) = self.painted_error.take() else {
+            return false;
+        };
+        let current = step(self, failure, root.join("sunrise-resources.json").is_file());
+        if current != last {
+            return false;
+        }
+        self.painted_error.set(Some(last));
+        true
+    }
+
+    #[cfg(target_os = "android")]
+    pub(super) fn invalidate_setup_error(&self) {
+        self.painted_error.set(None);
     }
 
     /// How soon the screen draws again: often while the water or the settings show.
@@ -1017,6 +1038,13 @@ impl Loading {
         // The inbox's banner over it all, since the setup polls the inbox too: what its file
         // picker, or Horizon Android's folder, added.
         self.imports.draw(atlas, batch);
+        #[cfg(target_os = "android")]
+        if self.gui.is_some()
+            && !self.imports.animating()
+            && matches!(step, Step::Failed(_) | Step::SignInFailed(_))
+        {
+            self.setup.painted_error.set(Some(step));
+        }
     }
 
     pub(super) fn setup_key_event(&mut self, event: &winit::event::KeyEvent) -> bool {
