@@ -22,6 +22,37 @@ pub(super) fn reset_kit_sources(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Only replace an ordinary game-resource directory, never a world, profile,
+/// or a link into a different tree. Missing paths are safe to create.
+pub(crate) fn checked_resource_dir(path: &Path) -> Result<bool, String> {
+    match fs::symlink_metadata(path) {
+        Ok(info) if info.is_dir() => {
+            for marker in [
+                "level.dat",
+                "level.dat_old",
+                "saves",
+                "profiles",
+                "android-launcher.json",
+            ] {
+                if path
+                    .join(marker)
+                    .try_exists()
+                    .map_err(|e| format!("Cannot check for player data: {e}"))?
+                {
+                    return Err(
+                        "This folder contains a world or profile. Setup stopped to protect it."
+                            .into(),
+                    );
+                }
+            }
+            Ok(true)
+        }
+        Ok(_) => Err("A file or link blocks the game folder. Nothing was replaced.".to_owned()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("Cannot inspect the game folder: {e}")),
+    }
+}
+
 /// Cold start, before workers can publish a replacement. A stop between
 /// renames leaves no live folder. Never promote staging or follow a link.
 pub(super) fn restore_interrupted(resources: &Path) -> Result<bool, String> {
@@ -38,6 +69,7 @@ pub(super) fn restore_interrupted(resources: &Path) -> Result<bool, String> {
         {
             continue;
         }
+        checked_resource_dir(&path)?;
         if previous.replace(path).is_some() {
             return Err("Two resource backups found. Neither was moved.".into());
         }
@@ -62,6 +94,9 @@ pub(super) fn activate(made: &Path, destination: &Path) -> Result<(), String> {
         .ok_or("Resource folder has no name")?
         .to_string_lossy();
     let backup = parent.join(format!(".{name}.starling-previous"));
+    checked_resource_dir(made)?;
+    checked_resource_dir(destination)?;
+    checked_resource_dir(&backup)?;
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     // Recover a stop between moving the old folder and publishing the new one.
     if backup.exists() && !destination.exists() {
@@ -155,6 +190,43 @@ mod tests {
         for name in [".resources.starling-previous", "resources.old"] {
             assert!(dir.join(name).join("sunrise-resources.json").is_file());
         }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn activation_never_replaces_a_world_or_profile() {
+        for name in ["resources", ".resources.starling-previous", "made"] {
+            for marker in [
+                "level.dat",
+                "level.dat_old",
+                "saves",
+                "profiles",
+                "android-launcher.json",
+            ] {
+                let dir = root();
+                let made = dir.join("made");
+                let target = dir.join("resources");
+                let protected = dir.join(name);
+                fs::create_dir_all(&made).unwrap();
+                fs::create_dir_all(&protected).unwrap();
+                fs::write(protected.join(marker), b"keep").unwrap();
+                fs::write(protected.join("sunrise-resources.json"), b"mixed").unwrap();
+                assert!(activate(&made, &target).is_err(), "{name}/{marker}");
+                assert_eq!(fs::read(protected.join(marker)).unwrap(), b"keep");
+                fs::remove_dir_all(dir).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn cold_start_leaves_a_world_with_a_manifest_where_it_was() {
+        let dir = root();
+        let old = dir.join("resources.old");
+        fs::create_dir(&old).unwrap();
+        fs::write(old.join("level.dat"), b"world").unwrap();
+        fs::write(old.join("sunrise-resources.json"), b"mixed").unwrap();
+        assert!(restore_interrupted(&dir.join("resources")).is_err());
+        assert_eq!(fs::read(old.join("level.dat")).unwrap(), b"world");
         fs::remove_dir_all(dir).unwrap();
     }
 

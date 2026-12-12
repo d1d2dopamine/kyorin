@@ -326,40 +326,15 @@ fn install_resources(path: &Path, prefix: &str, resources: &Path) -> Result<bool
     // The launcher can import again before the game's cold-start recovery runs.
     // Restore the last published copy even if the new zip turns out to be invalid.
     let old = sibling(resources, ".old");
-    let existing_dir = |path: &Path| match fs::symlink_metadata(path) {
-        Ok(info) if info.is_dir() => {
-            for marker in [
-                "level.dat",
-                "level.dat_old",
-                "saves",
-                "profiles",
-                "android-launcher.json",
-            ] {
-                if path
-                    .join(marker)
-                    .try_exists()
-                    .map_err(|e| format!("Cannot check for player data: {e}"))?
-                {
-                    return Err(
-                        "This folder contains a world or profile. Import stopped to protect it."
-                            .into(),
-                    );
-                }
-            }
-            Ok(true)
-        }
-        Ok(_) => Err("A file or link blocks the game folder. Nothing was replaced.".to_owned()),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(format!("Cannot inspect the game folder: {e}")),
-    };
+    use crate::preparer::checked_resource_dir;
     let has_manifest = |path: &Path| {
         fs::symlink_metadata(path.join("sunrise-resources.json")).is_ok_and(|m| m.is_file())
     };
     let staged = sibling(resources, ".new");
-    existing_dir(&staged)?;
-    existing_dir(&sibling(&staged, ".part"))?;
-    let live = existing_dir(resources)?;
-    let backup = existing_dir(&old)?;
+    checked_resource_dir(&staged)?;
+    checked_resource_dir(&sibling(&staged, ".part"))?;
+    let live = checked_resource_dir(resources)?;
+    let backup = checked_resource_dir(&old)?;
     if backup {
         if !has_manifest(&old) || (live && !has_manifest(resources)) {
             return Err(

@@ -5,6 +5,7 @@
 //! game's resources folder; the runtime goes once it is done.
 #[path = "preparer_install.rs"]
 mod install;
+pub(crate) use install::checked_resource_dir;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Instant;
@@ -47,6 +48,10 @@ pub fn set_aside_stale(resources: &Path) -> bool {
     }
     let manifest = resources.join("sunrise-resources.json");
     if !manifest.is_file() {
+        return false;
+    }
+    if let Err(error) = install::checked_resource_dir(resources) {
+        log::warn!("Kyorin: {error}");
         return false;
     }
     let made_by = std::fs::read(resources.join(sunrise_prepare::STAMP))
