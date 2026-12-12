@@ -122,7 +122,7 @@ impl crate::game::ClientGame<'_> {
             offer.started = true;
             let private =
                 sunrise_client::logging::game_home() == sunrise_client::logging::private_home();
-            if private && !declined().exists() {
+            if private && crate::android::shared_folder_supported() && !declined().exists() {
                 offer.stage = Some(if crate::android::file_access_allowed() {
                     Stage::Restart
                 } else {
@@ -149,6 +149,9 @@ impl crate::game::ClientGame<'_> {
     /// A folder button while the game folder is still in the app's private files, which no file
     /// manager opens: the offer again, turned down or not.
     pub(super) fn ask_files_offer(&mut self) {
+        if !crate::android::shared_folder_supported() {
+            return;
+        }
         let _ = std::fs::remove_file(declined());
         let offer = &mut self.client.files_offer;
         offer.stage = Some(if crate::android::file_access_allowed() {

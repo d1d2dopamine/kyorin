@@ -352,7 +352,11 @@ fn account_step(setup: &Setup, state: State) -> Step {
 fn folder_offer(setup: &Setup) -> Option<super::files_offer::Stage> {
     use super::files_offer::{Stage, declined};
     let private = sunrise_client::logging::game_home() == sunrise_client::logging::private_home();
-    if !private || setup.folder_later || declined().exists() {
+    if !private
+        || setup.folder_later
+        || !crate::android::shared_folder_supported()
+        || declined().exists()
+    {
         return None;
     }
     Some(if crate::android::file_access_allowed() {

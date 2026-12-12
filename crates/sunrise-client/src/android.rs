@@ -510,6 +510,19 @@ fn open_link(url: &str) -> bool {
     .unwrap_or(false)
 }
 
+/// Channel policy cannot change while the activity is running. Unlike the permission
+/// itself, it need not cross JNI again on subsequent setup frames.
+pub fn shared_folder_supported() -> bool {
+    static SUPPORTED: OnceLock<bool> = OnceLock::new();
+    *SUPPORTED.get_or_init(|| {
+        with_activity(|env, activity| {
+            env.call_method(activity, "sharedFolderSupported", "()Z", &[])?
+                .z()
+        })
+        .unwrap_or(false)
+    })
+}
+
 /// Whether the player has allowed the Starling folder in shared storage (now: they may have just
 /// come back from the setting).
 pub fn file_access_allowed() -> bool {

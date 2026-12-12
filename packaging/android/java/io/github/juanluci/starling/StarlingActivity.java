@@ -813,6 +813,11 @@ public class StarlingActivity extends NativeActivity {
         return names.toString();
     }
 
+    /** A private-only channel must not prompt for a permission it cannot use. */
+    public boolean sharedFolderSupported() {
+        return GameFolder.sharedName(getPackageName()) != null;
+    }
+
     /** Whether the player allowed the Starling folder (they may have just come back from it). */
     public boolean fileAccessAllowed() {
         return sharedFolder(this) != null;
@@ -823,7 +828,7 @@ public class StarlingActivity extends NativeActivity {
      * icon bring the player back to the game, not to the setting.
      */
     public void openFileAccessSettings() {
-        if (GameFolder.sharedName(getPackageName()) == null) {
+        if (!sharedFolderSupported()) {
             return;
         }
         if (Build.VERSION.SDK_INT < 30) {
@@ -922,7 +927,7 @@ public class StarlingActivity extends NativeActivity {
 
     /** Whether Horizon Android is on the phone, so its worlds can come over (the setup asks). */
     public boolean sunriseAndroidInstalled() {
-        return GameFolder.sharedName(getPackageName()) != null && SunriseImport.installed(this);
+        return sharedFolderSupported() && SunriseImport.installed(this);
     }
 
     /**
