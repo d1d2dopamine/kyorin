@@ -151,14 +151,16 @@ impl Form {
     }
     pub fn poll(&mut self) -> bool {
         #[cfg(target_os = "android")]
-        for event in sunrise_client::android::take_mirror_events() {
+        for (generation, event) in sunrise_client::android::take_mirror_events() {
             use sunrise_client::android::MirrorEvent;
+            if self.focus.is_none() || generation != self.generation {
+                continue;
+            }
             match event {
                 MirrorEvent::Edit {
                     text,
                     cursor,
                     anchor,
-                    generation,
                 } => self.replace(&text, cursor, anchor, generation),
                 MirrorEvent::Action => {
                     self.hide();

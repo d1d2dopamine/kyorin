@@ -950,13 +950,11 @@ pub fn vibrate(millis: u32) {
 /// What the keyboard's editor (TextMirror.java) did, for the game thread to apply in order
 /// (game/touch/text_mirror.rs).
 pub enum MirrorEvent {
-    /// The whole text after an edit, the cursor and the selection's other end in characters,
-    /// and the game's update the edit was made on.
+    /// The whole text after an edit, the cursor and the selection's other end in characters.
     Edit {
         text: String,
         cursor: usize,
         anchor: usize,
-        generation: i32,
     },
     /// The keyboard's action key (Send, Done...).
     Action,
@@ -964,43 +962,46 @@ pub enum MirrorEvent {
     Key(i32),
 }
 
-/// The editor's events, from the UI thread, until the game's next frame.
-static MIRROR_EVENTS: std::sync::Mutex<Vec<MirrorEvent>> = std::sync::Mutex::new(Vec::new());
+/// The editor update seen by the UI thread and the event made on it. A command can
+/// arrive after the game has already reopened the very same field.
+static MIRROR_EVENTS: std::sync::Mutex<Vec<(i32, MirrorEvent)>> = std::sync::Mutex::new(Vec::new());
 
-fn mirror_event(event: MirrorEvent) {
+fn mirror_event(generation: i32, event: MirrorEvent) {
     let mut events = MIRROR_EVENTS.lock().unwrap_or_else(|e| e.into_inner());
-    // Each edit holds the whole text: of a run of them, the last is enough.
+    // Coalesce whole-text edits only within the same editor update.
     if matches!(event, MirrorEvent::Edit { .. })
-        && matches!(events.last(), Some(MirrorEvent::Edit { .. }))
+        && matches!(events.last(), Some((g, MirrorEvent::Edit { .. })) if *g == generation)
     {
         events.pop();
     }
-    events.push(event);
+    events.push((generation, event));
 }
 
-/// The editor's events since the last call.
-pub fn take_mirror_events() -> Vec<MirrorEvent> {
+/// The editor's events since the last call, each with its update number.
+pub fn take_mirror_events() -> Vec<(i32, MirrorEvent)> {
     std::mem::take(&mut *MIRROR_EVENTS.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
 /// `TextMirror.onMirrorEdit`, called on the UI thread.
 pub fn mirror_edit(text: String, cursor: i32, anchor: i32, generation: i32) {
-    mirror_event(MirrorEvent::Edit {
-        text,
-        cursor: cursor.max(0) as usize,
-        anchor: anchor.max(0) as usize,
+    mirror_event(
         generation,
-    });
+        MirrorEvent::Edit {
+            text,
+            cursor: cursor.max(0) as usize,
+            anchor: anchor.max(0) as usize,
+        },
+    );
 }
 
 /// `TextMirror.onMirrorAction`, called on the UI thread.
-pub fn mirror_action() {
-    mirror_event(MirrorEvent::Action);
+pub fn mirror_action(generation: i32) {
+    mirror_event(generation, MirrorEvent::Action);
 }
 
 /// `TextMirror.onMirrorKey`, called on the UI thread.
-pub fn mirror_key(code: i32) {
-    mirror_event(MirrorEvent::Key(code));
+pub fn mirror_key(code: i32, generation: i32) {
+    mirror_event(generation, MirrorEvent::Key(code));
 }
 
 /// The text field in the keyboard's editor: shown, focused and the keyboard up

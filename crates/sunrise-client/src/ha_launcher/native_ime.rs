@@ -70,13 +70,13 @@ pub fn text() -> Option<String> {
     if !e.active {
         return None;
     }
-    for event in crate::android::take_mirror_events() {
+    for (generation, event) in crate::android::take_mirror_events() {
         use crate::android::MirrorEvent as E;
+        if generation != e.generation {
+            continue;
+        }
         match event {
-            E::Edit {
-                text, generation, ..
-            } if generation == e.generation => e.text = text,
-            E::Edit { .. } => {}
+            E::Edit { text, .. } => e.text = text,
             E::Action => e.keys.push(Key::Enter),
             // KEYCODE_BACK and KEYCODE_DEL with nothing left to delete.
             E::Key(4 | 111) => e.keys.push(Key::Back),

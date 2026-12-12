@@ -34,6 +34,8 @@ final class TextMirror extends EditText {
     static final int MULTILINE = 2;
     /** Password: no suggestions, personalized learning or extracted plaintext editor. */
     static final int PASSWORD = 4;
+    /** Chat's TextField and packet limit count UTF-16 units, not code points. */
+    static final int UTF16_LIMIT = 8;
 
     /**
      * The text after an edit, the cursor and the selection's other end (in code points), and the
@@ -42,15 +44,15 @@ final class TextMirror extends EditText {
     private static native void onMirrorEdit(String text, int cursor, int anchor, int generation);
 
     /** The keyboard's action key (Send, Done, Next...): the field's Enter. */
-    private static native void onMirrorAction();
+    private static native void onMirrorAction(int generation);
 
     /** A key for the game, KeyEvent.KEYCODE_*. */
-    private static native void onMirrorKey(int keyCode);
+    private static native void onMirrorKey(int keyCode, int generation);
 
     private final InputMethodManager keyboard;
     /** The flags last set (the keyboard's kind of text), -1 before the first. */
     private int flags = -1;
-    /** The game field's maximum length in code points, 0 for none (the Limit filter). */
+    /** The game field's limit, 0 for none (the Limit filter). */
     private int maxLength;
     /** The game's last update, which the edits after it say they saw. */
     private int generation;
@@ -100,7 +102,7 @@ final class TextMirror extends EditText {
                     return false;
                 }
                 flush();
-                onMirrorAction();
+                onMirrorAction(generation);
                 return true;
             }
         });
@@ -133,7 +135,7 @@ final class TextMirror extends EditText {
 
     /**
      * The game's field as it is now: its text, the cursor and the selection's other end in code
-     * points (-1 to keep the editor's own), its maximum length in code points (0 for none) and the
+     * points (-1 to keep the editor's own), its maximum length (0 for none) and the
      * flags. `generation` numbers it, and the edits after it say they saw it. Edits not yet sent
      * go first: the game keeps them over its own change.
      */
@@ -278,9 +280,9 @@ final class TextMirror extends EditText {
             case KeyEvent.KEYCODE_ENTER:
             case KeyEvent.KEYCODE_NUMPAD_ENTER:
                 if ((flags & MULTILINE) == 0) {
-                    if (down) {
+                    if (down && event.getRepeatCount() == 0) {
                         flush();
-                        onMirrorAction();
+                        onMirrorAction(generation);
                     }
                     return true;
                 }
@@ -305,7 +307,7 @@ final class TextMirror extends EditText {
         if (game) {
             if (down) {
                 flush();
-                onMirrorKey(code);
+                onMirrorKey(code, generation);
             }
             return true;
         }
@@ -313,13 +315,23 @@ final class TextMirror extends EditText {
         return true;
     }
 
-    /** The game field's maximum length in code points (InputFilter.LengthFilter counts UTF-16). */
+    /** Match the field's limit before replacing text so a paste cannot cut off the suffix. */
     private final class Limit implements InputFilter {
         @Override
         public CharSequence filter(CharSequence source, int start, int end, Spanned dest,
                 int dstart, int dend) {
             if (muted || maxLength <= 0) {
                 return null;
+            }
+            if ((flags & UTF16_LIMIT) != 0) {
+                int room = maxLength - (dest.length() - (dend - dstart));
+                if (end - start <= room) {
+                    return null;
+                }
+                if (room > 0 && Character.isHighSurrogate(source.charAt(start + room - 1))) {
+                    room--;
+                }
+                return room > 0 ? source.subSequence(start, start + room) : "";
             }
             int kept = Character.codePointCount(dest, 0, dest.length())
                     - Character.codePointCount(dest, dstart, dend);

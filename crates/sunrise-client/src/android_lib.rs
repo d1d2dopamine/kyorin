@@ -306,8 +306,9 @@ extern "system" fn Java_io_github_juanluci_starling_TextMirror_onMirrorEdit(
 extern "system" fn Java_io_github_juanluci_starling_TextMirror_onMirrorAction(
     _env: *mut std::ffi::c_void,
     _class: *mut std::ffi::c_void,
+    generation: i32,
 ) {
-    sunrise_client::android::mirror_action();
+    sunrise_client::android::mirror_action(generation);
 }
 
 /// `TextMirror.onMirrorKey`, called on the UI thread.
@@ -316,8 +317,9 @@ extern "system" fn Java_io_github_juanluci_starling_TextMirror_onMirrorKey(
     _env: *mut std::ffi::c_void,
     _class: *mut std::ffi::c_void,
     code: i32,
+    generation: i32,
 ) {
-    sunrise_client::android::mirror_key(code);
+    sunrise_client::android::mirror_key(code, generation);
 }
 
 /// `StarlingActivity.onPointerCaptureLost`, called on the UI thread.

@@ -34,16 +34,14 @@ pub fn poll() -> Vec<Output> {
         return Vec::new();
     }
     let mut out = Vec::new();
-    for event in crate::android::take_mirror_events() {
+    for (generation, event) in crate::android::take_mirror_events() {
         use crate::android::MirrorEvent as E;
+        let mut m = MIRROR.lock().unwrap_or_else(|e| e.into_inner());
+        if !m.active || generation != m.generation {
+            continue;
+        }
         match event {
-            E::Edit {
-                text, generation, ..
-            } => {
-                let mut m = MIRROR.lock().unwrap_or_else(|e| e.into_inner());
-                if generation != m.generation {
-                    continue;
-                }
+            E::Edit { text, .. } => {
                 let common = m
                     .text
                     .chars()

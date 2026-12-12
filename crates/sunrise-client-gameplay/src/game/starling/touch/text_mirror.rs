@@ -21,6 +21,7 @@ use winit::keyboard::KeyCode;
 const SUGGEST: i32 = 1;
 const MULTILINE: i32 = 2;
 const PASSWORD: i32 = 4;
+const UTF16_LIMIT: i32 = 8;
 const SEARCH: i32 = 3 << 8;
 const SEND: i32 = 4 << 8;
 const NEXT: i32 = 5 << 8;
@@ -35,7 +36,7 @@ pub(super) struct Field {
     /// The cursor and the selection's other end, in characters; None where the field has none
     /// (it types at its end).
     selection: Option<(usize, usize)>,
-    /// The most characters it takes, 0 where only its width limits it.
+    /// Code points (UTF-16 units with UTF16_LIMIT), 0 where only width limits it.
     max: usize,
     flags: i32,
 }
@@ -136,7 +137,9 @@ impl Mirror {
     /// An edit the editor made on the update `generation` saw: whether it is for `field`, the
     /// field shown now (older ones were for the one before).
     fn takes(&self, generation: i32, field: Option<FieldId>) -> bool {
-        field.is_some() && field == self.field && generation >= self.field_generation
+        field.is_some()
+            && field == self.field
+            && (self.field_generation..=self.generation).contains(&generation)
     }
 
     /// The editor holds `text` after an edit made on the latest update: what it holds now. An
@@ -277,7 +280,7 @@ impl crate::game::ClientGame<'_> {
                     &input.value,
                     selection,
                     input.max_length,
-                    flags,
+                    flags | UTF16_LIMIT,
                 )
             }
             "sign" => {
@@ -593,11 +596,10 @@ impl crate::game::ClientGame<'_> {
             .edited(generation, text, cursor, anchor);
     }
 
-    fn mirror_command_target(&mut self) -> bool {
-        let Some(id) = self.client.touch.mirror.shown.as_ref().map(|f| f.id) else {
-            return false;
-        };
-        self.mirror_field().is_some_and(|field| field.id == id)
+    fn mirror_command_target(&mut self, generation: i32) -> bool {
+        let field = self.mirror_field().map(|f| f.id);
+        let mirror = &self.client.touch.mirror;
+        mirror.shown.is_some() && mirror.takes(generation, field)
     }
 
     /// The keyboard on Android, each frame once `keyboard` (wanted, the window focused) is
@@ -605,17 +607,16 @@ impl crate::game::ClientGame<'_> {
     /// own changes or put away; or NativeActivity's keyboard for a field it cannot read.
     #[cfg(target_os = "android")]
     pub(in crate::game) fn android_keyboard(&mut self, keyboard: bool, mut accept_commands: bool) {
-        for event in crate::android::take_mirror_events() {
+        for (generation, event) in crate::android::take_mirror_events() {
             match event {
                 crate::android::MirrorEvent::Edit {
                     text,
                     cursor,
                     anchor,
-                    generation,
                 } => self.mirror_edit(&text, cursor, anchor, generation),
                 // Late edits still belong to their original field, but never send a
                 // command to a replacement field or past an explicit Back.
-                _ if !accept_commands || !self.mirror_command_target() => {}
+                _ if !accept_commands || !self.mirror_command_target(generation) => {}
                 crate::android::MirrorEvent::Action => {
                     self.mirror_action();
                     accept_commands = false;
@@ -747,6 +748,24 @@ mod tests {
             m.sync(Some(kept.clone())),
             Some(Push::Update(kept, 2, 2, 3))
         );
+    }
+
+    #[test]
+    fn reopening_the_same_field_rejects_the_previous_keyboards_events() {
+        let mut m = Mirror::default();
+        let draft = field(0, "Привет hello e\u{301} 👩‍💻", Some((2, 6)));
+        m.sync(Some(draft.clone()));
+        let previous = m.generation;
+        assert_eq!(m.sync(None), Some(Push::Hide));
+        // A last edit flushed by Back still belongs to this draft until it reopens.
+        assert!(m.takes(previous, Some(draft.id)));
+        assert_eq!(
+            m.sync(Some(draft.clone())),
+            Some(Push::Show(draft.clone(), 2, 6, previous + 1))
+        );
+        assert!(!m.takes(previous, Some(draft.id)));
+        assert!(m.takes(m.generation, Some(draft.id)));
+        assert!(!m.takes(m.generation + 1, Some(draft.id)));
     }
 
     #[test]
