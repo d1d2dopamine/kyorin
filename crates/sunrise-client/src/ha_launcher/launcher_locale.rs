@@ -34,7 +34,7 @@ pub fn tr(label: &str) -> &str {
         "Library" => "Библиотека",
         "Skins" => "Скины",
         "Settings" => "Настройки",
-        "Edit HUD" => "Настроить HUD",
+        "Edit HUD" => "Правка HUD",
         "Starting Minecraft…" => "Запуск Minecraft…",
         "Opening setup…" => "Открываем установку…",
         "Sign in to play" => "Войдите, чтобы играть",
