@@ -249,6 +249,7 @@ pub(super) enum Action {
     Profile,
     Logs,
     RecordPerformance,
+    DiagnosticDetails,
     ExportPerformance,
     ExportDiagnostics,
     Benchmark,
@@ -4708,61 +4709,109 @@ impl Launcher {
             }
             SettingsCategory::Diagnostics => {
                 let c = &self.catalog.config;
-                let count = 9;
-                let max_scroll = (count as f32 * step_y - (list_bottom - list_top)).max(0.0);
-                self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
-                self.list_view = Some([list_top, list_bottom, max_scroll]);
-
-                let start = crate::lang::get("kyorin.benchmark.start");
-                let saved = crate::lang::get("kyorin.benchmark.saved");
-                let quick = crate::lang::get("starling.diagnostics.export");
-                let rows: [(&str, &str, SettingControl<'_>); 9] = [
+                let ru = is_ru();
+                let text = |en, ru_label| if ru { ru_label } else { en };
+                // The recorder lives in the game process. This switch schedules it, not a live session.
+                let pending = c.record_performance || c.device.gpu_profile;
+                let mut rows = vec![
                     (
-                        &start,
-                        "5 scenes, 4 min 45 sec",
-                        SettingControl::Button("Benchmark", Action::Benchmark, true),
-                    ),
-                    (
-                        &saved,
-                        "Save, share or delete a report",
-                        SettingControl::Button("ZIP", Action::SavedBenchmarks, false),
-                    ),
-                    (
-                        &quick,
-                        "Logs + hardware",
-                        SettingControl::Button("Export ZIP", Action::ExportDiagnostics, false),
-                    ),
-                    (
-                        "Troubleshooting",
-                        "Live engine summary, shader/Vulkan health check, crash logs & ZIP bundle export",
-                        SettingControl::SectionHeader("", Icon::Terminal),
-                    ),
-                    (
-                        "Last report",
-                        "View device settings and the latest error",
-                        SettingControl::Button("View Summary", Action::Logs, true),
-                    ),
-                    (
-                        "Recordings and worlds",
-                        "JSONL frame-time recorder and direct access to profile world saves",
-                        SettingControl::SectionHeader("Telemetry & Saves", Icon::Folder),
-                    ),
-                    (
-                        "Record gameplay performance",
-                        "Captures frame-time and chunk-build telemetry during Play (up to 30 min)",
+                        if c.device.gpu_profile && !c.record_performance {
+                            text("GPU recording on", "Запись через GPU")
+                        } else if pending {
+                            text("Recording on next Play", "Запись при запуске игры")
+                        } else {
+                            text("Record on Play", "Запись при запуске")
+                        },
+                        if c.device.gpu_profile {
+                            text(
+                                "GPU profiling also starts recording",
+                                "Профиль GPU тоже включает запись",
+                            )
+                        } else {
+                            text(
+                                "Stop and save in Game → Diagnostics",
+                                "В игре: Диагностика → Стоп и ZIP",
+                            )
+                        },
                         SettingControl::Toggle(c.record_performance, Action::RecordPerformance),
                     ),
                     (
-                        "Performance data",
-                        "Share or inspect recorded frame telemetry in Android Files",
-                        SettingControl::Button("Export JSONL", Action::ExportPerformance, false),
+                        text("Reports on this device", "Отчёты на устройстве"),
+                        text(
+                            "Logs and available recordings",
+                            "Журналы и доступные записи",
+                        ),
+                        SettingControl::Button(
+                            if self.diagnostic_export.is_some() {
+                                text("Preparing…", "Подготовка…")
+                            } else {
+                                text("Export ZIP", "Экспорт ZIP")
+                            },
+                            Action::ExportDiagnostics,
+                            false,
+                        ),
                     ),
                     (
-                        "World files",
-                        "Open worlds folder in system Files to back up or copy saves",
-                        SettingControl::Button("World Files", Action::WorldFiles, false),
+                        text("Benchmark", "Бенчмарк"),
+                        text("5 scenes, 4 min 45 sec", "5 сцен, 4 мин 45 с"),
+                        SettingControl::Button(
+                            text("Run test", "Начать тест"),
+                            Action::Benchmark,
+                            false,
+                        ),
+                    ),
+                    (
+                        text("Saved tests", "Сохранённые тесты"),
+                        text("Share or delete a report", "Отправить или удалить отчёт"),
+                        SettingControl::Button(
+                            text("Results", "Результаты"),
+                            Action::SavedBenchmarks,
+                            false,
+                        ),
+                    ),
+                    (
+                        text("Logs and files", "Журналы и файлы"),
+                        text(
+                            "Extra profiling can slow the game",
+                            "Профилирование замедляет игру",
+                        ),
+                        SettingControl::Button(
+                            if self.diagnostic_details {
+                                text("Hide", "Скрыть")
+                            } else {
+                                text("Details", "Подробнее")
+                            },
+                            Action::DiagnosticDetails,
+                            false,
+                        ),
                     ),
                 ];
+                if self.diagnostic_details {
+                    rows.extend([
+                        (
+                            text("Last report", "Последний отчёт"),
+                            text("Device settings and errors", "Устройство и ошибки"),
+                            SettingControl::Button(text("Summary", "Сводка"), Action::Logs, false),
+                        ),
+                        (
+                            text("Frame timings", "Время кадров"),
+                            text("Inspect the raw recording", "Исходная запись"),
+                            SettingControl::Button("JSONL", Action::ExportPerformance, false),
+                        ),
+                        (
+                            text("World files", "Файлы миров"),
+                            text("Copy or back up saves", "Копировать сохранения"),
+                            SettingControl::Button(
+                                text("Files", "Файлы"),
+                                Action::WorldFiles,
+                                false,
+                            ),
+                        ),
+                    ]);
+                }
+                let max_scroll = (rows.len() as f32 * step_y - (list_bottom - list_top)).max(0.0);
+                self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
+                self.list_view = Some([list_top, list_bottom, max_scroll]);
 
                 ui.set_clip(Some([
                     content_x - 2.0,
@@ -5818,8 +5867,12 @@ impl Launcher {
                 let home = self.home.clone();
                 let (sender, receiver) = mpsc::channel();
                 self.diagnostic_export = Some(receiver);
-                self.catalog.status =
-                    "Preparing local diagnostic ZIP. No upload; review before sharing.".into();
+                self.catalog.status = if is_ru() {
+                    "Создаём ZIP на устройстве…"
+                } else {
+                    "Preparing ZIP on this device…"
+                }
+                .into();
                 std::thread::spawn(move || {
                     let result = crate::ha_launcher::diagnostics::export(&home).map(|p| {
                         p.file_name()
@@ -5831,15 +5884,22 @@ impl Launcher {
                 });
             }
             Some(Action::ExportDiagnostics) => {}
+            Some(Action::DiagnosticDetails) => {
+                self.diagnostic_details = !self.diagnostic_details;
+            }
             Some(Action::RecordPerformance) => {
                 self.catalog.config.record_performance = !self.catalog.config.record_performance;
                 if !self.catalog.config.record_performance {
                     crate::ha_launcher::performance::stop();
                 }
                 self.catalog.config.save(&self.home)?;
-                self.catalog.status = if self.catalog.config.record_performance {
-                    "Recording starts on Play. Detailed timings add overhead. Return here to save the report."
-                } else { "Performance recording off." }.into();
+                self.catalog.status = match (is_ru(), self.catalog.config.record_performance) {
+                    (true, true) => "После запуска: Диагностика → Стоп и ZIP.",
+                    (false, true) => "After Play, open Diagnostics to stop and save.",
+                    (true, false) => "Автозапись выключена. Проверьте также GPU.",
+                    (false, false) => "Auto-record off. Check GPU profiling too.",
+                }
+                .into();
             }
             Some(Action::ExportPerformance) => {
                 self.catalog.status = match crate::ha_launcher::performance::export(&self.home) {

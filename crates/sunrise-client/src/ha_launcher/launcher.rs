@@ -73,6 +73,7 @@ pub(super) struct Launcher {
     pub(super) launching: bool,
     pub(super) launch_pending_tick: bool,
     pub(super) benchmark_pending: bool,
+    diagnostic_details: bool,
     pub(super) diagnostics_modal_open: bool,
     focus: Option<usize>,
     diagnostic_export: Option<mpsc::Receiver<std::result::Result<String, String>>>,
@@ -268,6 +269,7 @@ impl Launcher {
             launch_pending_tick: false,
             benchmark_pending: false,
             diagnostics_modal_open: false,
+            diagnostic_details: false,
             focus: None,
             diagnostic_export: None,
             dirty: true,
@@ -824,12 +826,23 @@ impl ApplicationHandler for Launcher {
                 Ok(name) => {
                     // The share sheet, as the game's Diagnostics opens it: the report is in the
                     // app's own files, which the player can't reach otherwise.
-                    let _ = crate::android::share_diagnostic(&name);
-                    format!(
-                        "Saved {name} in Reports. Review the ZIP before sharing; nothing was uploaded."
-                    )
+                    let shared = crate::android::share_diagnostic(&name);
+                    match (crate::ha_launcher::launcher_locale::is_ru(), shared) {
+                        (true, true) => "ZIP создан. Выберите, куда его отправить.",
+                        (true, false) => "ZIP создан, но меню отправки не открылось.",
+                        (false, true) => "ZIP created. Choose where to share it.",
+                        (false, false) => "ZIP created, but the share menu did not open.",
+                    }
+                    .into()
                 }
-                Err(error) => format!("Diagnostic export failed: {error}"),
+                Err(error) => {
+                    log::warn!("Diagnostic export failed: {error}");
+                    if crate::ha_launcher::launcher_locale::is_ru() {
+                        "Не удалось создать ZIP. Проверьте свободное место.".into()
+                    } else {
+                        "Couldn't create the ZIP. Check available storage.".into()
+                    }
+                }
             };
         }
         if let Some(result) = task_result::take(&mut self.backup_export) {
