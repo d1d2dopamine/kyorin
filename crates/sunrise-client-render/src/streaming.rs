@@ -690,11 +690,7 @@ impl MeshStreamer {
         // mesh: drop its entry so the result is stale, and leave the section
         // dirty for the next job. The alternative is drawing the pre-edit
         // border face the edit was meant to hide.
-        for ((x, z), sections) in world.dirty_sections.columns() {
-            for sy in sections.iter() {
-                self.meshing.remove(&(x, sy as i32, z));
-            }
-        }
+        invalidate_dirty_meshes(&mut self.meshing, &world.dirty_sections);
         let mut uploads = Vec::new();
         let mut stale = Vec::new();
         let mut drain = MeshDrain {
@@ -1054,6 +1050,28 @@ impl Drop for MeshStreamer {
     }
 }
 
+/// A camera cut can dirty every section of hundreds of columns. Walk the
+/// in-flight table instead when even the column count exceeds its capacity.
+/// For a local edit, probe only the affected keys and leave spare buckets alone.
+fn invalidate_dirty_meshes(
+    meshing: &mut FxHashMap<(i32, i32, i32), u64>,
+    dirty: &sunrise_level::world::DirtySections,
+) {
+    if meshing.is_empty() || dirty.is_empty() {
+        return;
+    }
+    let columns = dirty.columns();
+    if columns.size_hint().0 > meshing.capacity() {
+        meshing.retain(|key, _| !dirty.contains(key));
+    } else {
+        for ((x, z), sections) in columns {
+            for sy in sections.iter() {
+                meshing.remove(&(x, sy as i32, z));
+            }
+        }
+    }
+}
+
 /// Drops the pending sections (`meshing`, `compile_started`, `waiting`) of
 /// the `gone` columns: one pass over each store when that is cheaper than a
 /// lookup per section of every column (a far teleport at render distance 32
@@ -1173,6 +1191,30 @@ mod tests {
         assert!(pool.put(huge).is_some());
         assert!(pool.meshes.is_empty());
         assert_eq!(pool.bytes, 0);
+    }
+
+    #[test]
+    fn dirty_mesh_invalidation_keeps_clean_heights_and_sequences() {
+        for columns in [1, 512] {
+            let mut dirty = sunrise_level::world::DirtySections::default();
+            for x in 0..columns {
+                dirty.insert_mesh((x, 0, -x));
+                dirty.insert_mesh((x, 253, -x));
+            }
+            let mut jobs: FxHashMap<_, u64> = [
+                ((0, 0, 0), 11),
+                ((0, 253, 0), 12),
+                ((0, 1, 0), 13),
+                ((-1, 0, 1), 14),
+            ]
+            .into_iter()
+            .collect();
+            invalidate_dirty_meshes(&mut jobs, &dirty);
+            assert_eq!(jobs.len(), 2);
+            assert_eq!(jobs[&(0, 1, 0)], 13);
+            assert_eq!(jobs[&(-1, 0, 1)], 14);
+            assert_eq!(dirty.len(), columns as usize * 2);
+        }
     }
 
     /// Whether the forgotten columns are few (looked up by key) or many
