@@ -382,6 +382,8 @@ pub(super) enum Action {
     SetInstalledFilter(crate::ha_launcher::catalog::InstalledFilter),
     CycleInstalledSort,
     ExportLocal(usize),
+    FmLocations,
+    FmActions,
     FmNavigateRoot(&'static str),
     FmBreadcrumb(usize),
     FmBack,
@@ -2290,201 +2292,85 @@ impl Launcher {
         }
 
         // ---- Sub-View 2: Integrated Mini File Manager (`InstalledSubTab::FileManager`) ----
-        // Row 1: Back, Forward, Up + Clickable Breadcrumb Trail + Import & New Folder CTAs
-        let nav_y = 106.0 + slide_y;
-        let nav_btn_w = 32.0;
-        let has_back = !self.catalog.fm_back_stack.is_empty();
-        let has_fwd = !self.catalog.fm_forward_stack.is_empty();
-        let has_up = !self.catalog.fm_current_dir.is_empty();
+        // A single, fixed toolbar leaves the first file reachable on short phones.
+        // History, shortcuts and selection actions live in touch-sized choosers.
+        let nav_y = 100.0 + slide_y;
+        let selected = self.catalog.fm_selected.len();
+        let tools_w = if compact { 84.0 } else { 110.0 };
+        let import_w = if selected > 0 {
+            100.0
+        } else if compact {
+            74.0
+        } else {
+            90.0
+        };
+        let dir_w = content_w - tools_w - import_w - 12.0;
+        let location = [content_x, nav_y, dir_w, 44.0];
+        let folder = self.catalog.fm_current_dir.rsplit('/').next().unwrap_or("");
+        let profile;
+        let title = if folder.is_empty() {
+            profile = format!(
+                "{} {}",
+                tr("Profile"),
+                u64::from(self.catalog.config.profile) + 1
+            );
+            profile.as_str()
+        } else {
+            folder
+        };
+        ui.text_clipped(
+            Face::SemiBold,
+            15.0,
+            content_x,
+            nav_y + 11.0,
+            dir_w - 22.0,
+            my3_text(),
+            title,
+        );
+        let chevron_x = (ui.measure(Face::SemiBold, 15.0, title) + 6.0).min(dir_w - 16.0);
+        ui.icon(
+            Icon::ChevronDown,
+            content_x + chevron_x,
+            nav_y + 15.0,
+            14.0,
+            my3_accent(),
+        );
+        self.targets.push((location, Action::FmLocations));
+        let tools_x = content_x + content_w - tools_w;
+        let clear_label;
+        let (label, action) = if selected == 0 {
+            ("Import", Action::FmImportHere)
+        } else {
+            clear_label = format!("{} ({selected})", tr("Clear"));
+            (clear_label.as_str(), Action::FmClearSelection)
+        };
         button(
             ui,
             &mut self.targets,
-            [content_x, nav_y, nav_btn_w, 30.0],
-            "←",
-            Action::FmBack,
-            has_back,
+            [tools_x - 6.0 - import_w, nav_y, import_w, 44.0],
+            label,
+            action,
+            selected == 0,
         );
         button(
             ui,
             &mut self.targets,
-            [content_x + 36.0, nav_y, nav_btn_w, 30.0],
-            "→",
-            Action::FmForward,
-            has_fwd,
-        );
-        button(
-            ui,
-            &mut self.targets,
-            [content_x + 72.0, nav_y, nav_btn_w, 30.0],
-            "↑",
-            Action::FmUp,
-            has_up,
+            [tools_x, nav_y, tools_w, 44.0],
+            "More v",
+            Action::FmActions,
+            selected > 0,
         );
 
-        let right_cta_w = (content_w - 110.0).min(if compact { 148.0 } else { 172.0 });
-        let imp_btn_w = (right_cta_w - 6.0) * 0.48;
-        let new_folder_w = right_cta_w - 6.0 - imp_btn_w;
-        button(
-            ui,
-            &mut self.targets,
-            [content_x + content_w - right_cta_w, nav_y, imp_btn_w, 30.0],
-            "Import",
-            Action::FmImportHere,
-            true,
-        );
-        button(
-            ui,
-            &mut self.targets,
-            [
-                content_x + content_w - new_folder_w,
-                nav_y,
-                new_folder_w,
-                30.0,
-            ],
-            "+ Folder",
-            Action::FmOpenNewFolder,
-            false,
-        );
-
-        // Keep navigation pinned while short screens scroll the tools with the files.
-        let top = nav_y + 34.0;
-        let bottom = h - 42.0;
-        let separate_path = content_w < 364.0;
-        let stacked = content_w < 390.0;
-        let cols = if content_w < 480.0 { 4 } else { 8 };
-        let row_h = if stacked { 92.0 } else { 52.0 };
-        let step = 40.0;
-        let root_dirs = crate::ha_launcher::document_store::FM_ROOT_DIRS;
-        let root_h = root_dirs.len().div_ceil(cols) as f32 * step;
-        let path_h = if separate_path { 34.0 } else { 0.0 };
-        let entry_offset = path_h + root_h + 8usize.div_ceil(cols) as f32 * step;
-        let total_h = entry_offset + self.catalog.fm_entries.len().max(1) as f32 * row_h;
+        let top = nav_y + 48.0;
+        let status = self.error.as_deref().unwrap_or(&self.catalog.status);
+        let bottom = h - if status.is_empty() { 4.0 } else { 42.0 };
+        let row_h = 54.0;
+        let total_h = self.catalog.fm_entries.len().max(1) as f32 * row_h;
         let max_scroll = (total_h - (bottom - top)).max(0.0);
         self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
         self.list_view = Some([top, bottom, max_scroll]);
-        let clip = [content_x, top, content_w, (bottom - top).max(1.0)];
-        let origin = top - self.catalog.scroll;
-        let (bc_x, bc_w, nav_y) = if separate_path {
-            ui.set_clip(Some(clip));
-            (content_x, content_w, origin)
-        } else {
-            (content_x + 110.0, content_w - right_cta_w - 118.0, nav_y)
-        };
-        let mut cur_bx = bc_x + 6.0;
-        let root_lbl = format!("P{}", self.catalog.config.profile + 1);
-        let root_bw = (ui.measure(Face::SemiBold, 11.5, &root_lbl) + 12.0).min(bc_w - 10.0);
-        let root_br = [cur_bx, nav_y + 4.0, root_bw, 22.0];
-        ui.centered_fit(Face::SemiBold, 11.0, root_br, my3_accent(), &root_lbl);
-        if separate_path {
-            self.list_targets.push((root_br, Action::FmBreadcrumb(0)));
-        }
-        if let Some(c) = ui.clip_rect(root_br) {
-            self.targets.push((c, Action::FmBreadcrumb(0)));
-        }
-        cur_bx += root_bw + 4.0;
-
-        if !self.catalog.fm_current_dir.is_empty() {
-            let parts: Vec<&str> = self
-                .catalog
-                .fm_current_dir
-                .split('/')
-                .filter(|s| !s.is_empty())
-                .collect();
-            for (idx, seg) in parts.iter().enumerate() {
-                if cur_bx + 28.0 > bc_x + bc_w {
-                    break;
-                }
-                ui.text(Face::Regular, 11.0, cur_bx, nav_y + 7.0, my3_muted(), "/");
-                cur_bx += 8.0;
-                let avail = (bc_x + bc_w - 6.0 - cur_bx).max(24.0);
-                let fit_seg = ui.fit_text(Face::Medium, 11.0, seg, (avail - 10.0).max(16.0));
-                let seg_w = (ui.measure(Face::Medium, 11.0, &fit_seg) + 10.0).min(avail);
-                let seg_r = [cur_bx, nav_y + 4.0, seg_w, 22.0];
-                let is_last = idx + 1 == parts.len();
-                ui.centered_fit(
-                    Face::Medium,
-                    11.0,
-                    seg_r,
-                    if is_last { my3_text() } else { my3_muted() },
-                    &fit_seg,
-                );
-                if separate_path {
-                    self.list_targets
-                        .push((seg_r, Action::FmBreadcrumb(idx + 1)));
-                }
-                if let Some(c) = ui.clip_rect(seg_r) {
-                    self.targets.push((c, Action::FmBreadcrumb(idx + 1)));
-                }
-                cur_bx += seg_w + 4.0;
-            }
-        }
-
-        ui.set_clip(Some(clip));
-        let root_y = origin + path_h;
-        let gap = 4.0;
-        let cell_w = (content_w + gap) / cols as f32 - gap;
-        let cell = |i: usize, y: f32| {
-            [
-                content_x + (i % cols) as f32 * (cell_w + gap),
-                y + (i / cols) as f32 * step,
-                cell_w,
-                step - gap,
-            ]
-        };
-        for (i, (rel, label)) in root_dirs.iter().enumerate() {
-            let rect = cell(i, root_y);
-            self.list_targets.push((rect, Action::FmNavigateRoot(rel)));
-            let active = self.catalog.fm_current_dir == *rel
-                || (!rel.is_empty()
-                    && self
-                        .catalog
-                        .fm_current_dir
-                        .strip_prefix(*rel)
-                        .is_some_and(|rest| rest.starts_with('/')));
-            button(
-                ui,
-                &mut self.targets,
-                rect,
-                label,
-                Action::FmNavigateRoot(rel),
-                active,
-            );
-        }
-
-        // Row 3: Multi-Select & Clipboard Action Toolbar
-        let tool_y = root_y + root_h;
-        let sel_count = self.catalog.fm_selected.len();
-        let clip_count = self
-            .catalog
-            .fm_clipboard
-            .as_ref()
-            .map_or(0, |(v, _)| v.len());
-        let paste_label = if clip_count > 0 {
-            format!("Paste ({clip_count})")
-        } else {
-            "Paste".into()
-        };
-        let del_label = if sel_count > 0 {
-            format!("Delete ({sel_count})")
-        } else {
-            "Delete".into()
-        };
-        let tools: [(&str, Action, bool); 8] = [
-            ("All", Action::FmSelectAll, false),
-            ("Clear", Action::FmClearSelection, false),
-            ("Copy", Action::FmCopy, sel_count > 0),
-            ("Cut", Action::FmCut, sel_count > 0),
-            (&paste_label, Action::FmPaste, clip_count > 0),
-            ("Rename", Action::FmOpenRenameSelected, sel_count == 1),
-            ("Export", Action::FmExportSelected, sel_count > 0),
-            (&del_label, Action::FmRequestDeleteSelected, sel_count > 0),
-        ];
-        for (i, (lbl, act, hi)) in tools.into_iter().enumerate() {
-            let rect = cell(i, tool_y);
-            self.list_targets.push((rect, act));
-            button(ui, &mut self.targets, rect, lbl, act, hi);
-        }
-        let start = origin + entry_offset;
+        let start = top - self.catalog.scroll;
+        ui.set_clip(Some([content_x, top, content_w, (bottom - top).max(1.0)]));
         if self.catalog.fm_entries.is_empty() {
             ui.text_clipped(
                 Face::Medium,
@@ -2502,33 +2388,14 @@ impl Launcher {
             let card_h = row_h - 4.0;
             let entry = &self.catalog.fm_entries[idx];
             let selected = self.catalog.fm_selected.contains(&entry.rel_path);
-            let check_r = [content_x, y + 2.0, 40.0, 42.0];
-            let actions_w = if stacked {
-                content_w
-            } else if compact {
-                178.0
-            } else {
-                220.0
-            };
-            let open_w = if stacked {
-                content_w - 40.0
-            } else {
-                content_w - 44.0 - actions_w
-            };
-            let open_r = [content_x + 40.0, y, open_w, 44.0];
-            let btn_w = (actions_w - 8.0) / 3.0;
-            let ay = y + if stacked { 46.0 } else { 4.0 };
-            let info_r = [content_x + content_w - actions_w, ay, btn_w, 40.0];
-            let ren_r = [info_r[0] + btn_w + 4.0, ay, btn_w, 40.0];
-            let del_r = [ren_r[0] + btn_w + 4.0, ay, btn_w, 40.0];
-
-            self.list_targets.push((open_r, Action::FmOpenEntry(idx)));
+            let check_r = [content_x, y, 44.0, card_h];
+            let details_w = if compact { 84.0 } else { 106.0 };
+            let open_r = [content_x + 44.0, y, content_w - 48.0 - details_w, card_h];
+            let info_r = [content_x + content_w - details_w, y + 3.0, details_w, 44.0];
             self.list_targets
                 .push((check_r, Action::FmToggleSelect(idx)));
+            self.list_targets.push((open_r, Action::FmOpenEntry(idx)));
             self.list_targets.push((info_r, Action::FmOpenDetails(idx)));
-            self.list_targets.push((ren_r, Action::FmOpenRename(idx)));
-            self.list_targets
-                .push((del_r, Action::FmRequestDeleteSingle(idx)));
 
             if y + card_h < top || y > bottom {
                 continue;
@@ -2537,7 +2404,7 @@ impl Launcher {
                 ui.fill(content_x, y, content_w, card_h, my3_nav_active());
             }
             ui.fill(content_x, y + card_h, content_w, 1.0, my3_border());
-            ui.m3_checkbox(content_x + 11.0, y + 13.0, 20.0, selected, "");
+            ui.m3_checkbox(content_x + 12.0, y + 15.0, 20.0, selected, "");
             if let Some(c) = ui.clip_rect(check_r) {
                 self.targets.push((c, Action::FmToggleSelect(idx)));
             }
@@ -2565,8 +2432,8 @@ impl Launcher {
                 },
             );
 
-            let tx = content_x + 78.0;
-            let max_tw = open_w - 42.0;
+            let tx = content_x + 69.0;
+            let max_tw = open_r[2] - 29.0;
             ui.text_clipped(
                 Face::SemiBold,
                 13.5,
@@ -2577,7 +2444,7 @@ impl Launcher {
                 &entry.name,
             );
             let meta_line = if entry.is_dir {
-                format!("Folder · {} items", entry.size_bytes)
+                format!("{} · {}: {}", tr("Folder"), tr("Items"), entry.size_bytes)
             } else {
                 format!(
                     "{}  •  {}  •  {}",
@@ -2605,22 +2472,6 @@ impl Launcher {
                 info_r,
                 "Details",
                 Action::FmOpenDetails(idx),
-                false,
-            );
-            button(
-                ui,
-                &mut self.targets,
-                ren_r,
-                "Rename",
-                Action::FmOpenRename(idx),
-                false,
-            );
-            button(
-                ui,
-                &mut self.targets,
-                del_r,
-                "Delete",
-                Action::FmRequestDeleteSingle(idx),
                 false,
             );
         }
@@ -6147,10 +5998,14 @@ impl Launcher {
                     };
                 }
             }
+            Some(Action::FmLocations) => self.open_chooser(chooser::Kind::FileLocations),
+            Some(Action::FmActions) => self.open_chooser(chooser::Kind::FileActions),
             Some(Action::FmNavigateRoot(rel)) => {
+                self.chooser = None;
                 self.catalog.fm_navigate(&self.home, (*rel).to_owned());
             }
             Some(Action::FmBreadcrumb(depth)) => {
+                self.chooser = None;
                 if depth == 0 {
                     self.catalog.fm_navigate(&self.home, String::new());
                 } else {
@@ -6166,12 +6021,15 @@ impl Launcher {
                 }
             }
             Some(Action::FmBack) => {
+                self.chooser = None;
                 let _ = self.catalog.fm_back(&self.home);
             }
             Some(Action::FmForward) => {
+                self.chooser = None;
                 let _ = self.catalog.fm_forward(&self.home);
             }
             Some(Action::FmUp) => {
+                self.chooser = None;
                 self.catalog.fm_up(&self.home);
             }
             Some(Action::FmOpenEntry(idx)) => {
@@ -6203,20 +6061,25 @@ impl Launcher {
                 }
             }
             Some(Action::FmSelectAll) => {
+                self.chooser = None;
                 for entry in &self.catalog.fm_entries {
                     self.catalog.fm_selected.insert(entry.rel_path.clone());
                 }
             }
             Some(Action::FmClearSelection) => {
+                self.chooser = None;
                 self.catalog.fm_selected.clear();
             }
             Some(Action::FmCopy) => {
+                self.chooser = None;
                 self.catalog.fm_copy_or_cut(&self.home, false);
             }
             Some(Action::FmCut) => {
+                self.chooser = None;
                 self.catalog.fm_copy_or_cut(&self.home, true);
             }
             Some(Action::FmPaste) => {
+                self.chooser = None;
                 self.catalog.fm_paste_here(&self.home);
             }
             Some(Action::FmImportHere) => {
@@ -6235,6 +6098,7 @@ impl Launcher {
                 }
             }
             Some(Action::FmOpenNewFolder) => {
+                self.chooser = None;
                 self.catalog.fm_input_text = "New Folder".into();
                 self.catalog.fm_modal = Some(crate::ha_launcher::catalog::FmModal::NewFolder);
                 self.catalog.editing = Some("fm_new_folder");
@@ -6261,6 +6125,7 @@ impl Launcher {
                 }
             }
             Some(Action::FmOpenRenameSelected) => {
+                self.chooser = None;
                 if let Some(rel) = self.catalog.fm_selected.iter().next().cloned() {
                     if crate::ha_launcher::document_store::is_protected_root_folder(&rel) {
                         self.catalog.status =
@@ -6295,6 +6160,7 @@ impl Launcher {
                 }
             }
             Some(Action::FmRequestDeleteSelected) => {
+                self.chooser = None;
                 if self.catalog.fm_selected.is_empty() {
                     self.catalog.status = "Select one or more items to delete.".into();
                 } else {
@@ -6358,6 +6224,7 @@ impl Launcher {
                 }
             }
             Some(Action::FmExportSelected) => {
+                self.chooser = None;
                 if let Some(rel) = self.catalog.fm_selected.iter().next().cloned() {
                     let game_home = self.catalog.config.game_home(&self.home);
                     match crate::ha_launcher::document_store::resolve_fm_path(

@@ -11,6 +11,8 @@ use crate::ha_launcher::client::ui_theme::{Face, Ui, color::with_alpha};
 pub(super) enum Kind {
     Display(DisplayOption),
     WorkerLimit,
+    FileLocations,
+    FileActions,
     Renderer,
     RenderScale,
     Profile,
@@ -57,6 +59,73 @@ impl Launcher {
                         .map(|(code,label)| (label.into(),String::new(),Action::ChooseLauncherLanguage(code),code==current))
                         .collect(),
                 )
+            }
+            Kind::FileLocations => {
+                let current = &self.catalog.fm_current_dir;
+                let mut choices = vec![(
+                    format!("{} {}", tr("Profile"), u64::from(c.profile) + 1),
+                    String::new(),
+                    Action::FmNavigateRoot(""),
+                    current.is_empty(),
+                )];
+                if !current.is_empty() {
+                    choices.push((tr("Parent folder").into(), String::new(), Action::FmUp, false));
+                }
+                if !self.catalog.fm_back_stack.is_empty() {
+                    choices.push((tr("Back").into(), String::new(), Action::FmBack, false));
+                }
+                if !self.catalog.fm_forward_stack.is_empty() {
+                    choices.push((tr("Forward").into(), String::new(), Action::FmForward, false));
+                }
+                // The current folder already appears on the toolbar.
+                let ancestors = current.rsplit_once('/').map_or("", |(path, _)| path);
+                for (i, part) in ancestors.split('/').filter(|part| !part.is_empty()).enumerate() {
+                    choices.push((format!("/ {part}"), String::new(), Action::FmBreadcrumb(i + 1), false));
+                }
+                for &(rel, label) in crate::ha_launcher::document_store::FM_ROOT_DIRS {
+                    if !rel.is_empty() {
+                        choices.push((tr(label).into(), String::new(), Action::FmNavigateRoot(rel), current == rel));
+                    }
+                }
+                (tr("Folders"), tr("Choose a folder for this profile."), choices)
+            }
+            Kind::FileActions => {
+                let count = self.catalog.fm_selected.len();
+                let editable = self.catalog.fm_selected.iter().filter(|path| {
+                    !crate::ha_launcher::document_store::is_protected_root_folder(path)
+                }).count();
+                let mut choices = Vec::new();
+                let mut add = |name: &str, action| {
+                    choices.push((tr(name).to_owned(), String::new(), action, false));
+                };
+                if count > 0 {
+                    add("Copy files", Action::FmCopy);
+                    if editable == count {
+                        add("Cut", Action::FmCut);
+                    }
+                    // Android opens just one item in Files, never the whole selection.
+                    if count == 1 {
+                        add("Export", Action::FmExportSelected);
+                        if editable == 1 {
+                            add("Rename", Action::FmOpenRenameSelected);
+                        }
+                    }
+                } else {
+                    add("Create New Folder", Action::FmOpenNewFolder);
+                }
+                if let Some((files, _)) = &self.catalog.fm_clipboard
+                    && !files.is_empty()
+                {
+                    add(&format!("{} ({})", tr("Paste"), files.len()), Action::FmPaste);
+                }
+                if count < self.catalog.fm_entries.len() {
+                    add("Select all", Action::FmSelectAll);
+                }
+                if editable > 0 {
+                    add(&format!("{} ({editable})", tr("Delete")), Action::FmRequestDeleteSelected);
+                }
+                let hint = if count == 0 { "Tick files to see more actions." } else { "Applies to the selected items." };
+                (tr("File actions"), tr(hint), choices)
             }
             Kind::Display(option) => {
                 let current = option.value(&c.game_settings(&self.home));
@@ -398,11 +467,15 @@ impl Chooser {
         ]
     }
     fn row_metrics(&self) -> (f32, f32, f32) {
-        if self
-            .choices
-            .first()
-            .is_some_and(|c| matches!(c.2, Action::ChooseLauncherLanguage(_)))
-        {
+        if self.choices.first().is_some_and(|c| {
+            matches!(
+                c.2,
+                Action::ChooseLauncherLanguage(_)
+                    | Action::FmNavigateRoot(_)
+                    | Action::FmCopy
+                    | Action::FmOpenNewFolder
+            )
+        }) {
             (72.0, 43.0, 42.0)
         } else if self
             .choices
