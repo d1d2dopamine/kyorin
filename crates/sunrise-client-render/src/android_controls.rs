@@ -1417,17 +1417,26 @@ impl TouchControls {
             return [0.0; 2];
         }
         let aspect = self.aspect();
-        let passthrough_at_point = self.passthrough_fingers.contains(&id)
-            || self
-                .control_at(point)
-                .is_some_and(|c| self.placement(c).passthrough);
+        // Camera and joystick drags already own the finger. Only a
+        // button can use the control under it to pass motion through.
+        let owner = self.fingers.get(&id).map(|(role, _)| role);
+        let passthrough_at_point = matches!(owner, Some(Role::Button(_) | Role::Shield))
+            && (self.passthrough_fingers.contains(&id)
+                || self
+                    .control_at(point)
+                    .is_some_and(|c| self.placement(c).passthrough));
         let attack_look =
             self.settings.attack_button_look && self.crosshair() && !self.inventory_mode;
-        let move_radius = (self.placement(Control::Move).size / 2.0).max(0.01);
-        let auto_sprint_lock = self.settings.mode != Mode::Dpad
+        let move_radius = (matches!(owner, Some(Role::Move(_)))
+            && self.settings.mode != Mode::Dpad
             && self.settings.sprint_with_joystick
-            && self.settings.auto_sprint_lock;
-        let vertical_slide = (self.vertical_movement || self.swimming) && !self.inventory_mode;
+            && self.settings.auto_sprint_lock)
+            .then(|| (self.placement(Control::Move).size / 2.0).max(0.01));
+        let vertical_slide = matches!(
+            owner,
+            Some(Role::Button(Button::South | Button::RightStick))
+        ) && (self.vertical_movement || self.swimming)
+            && !self.inventory_mode;
         let jump_rect = vertical_slide.then(|| self.placement(Control::Jump).rect(aspect));
         let sneak_rect = vertical_slide.then(|| self.placement(Control::Sneak).rect(aspect));
         let camera_only = self.crosshair() && !self.settings.crosshair_gestures;
@@ -1445,9 +1454,7 @@ impl TouchControls {
                     _ => {}
                 }
             }
-            if let Role::Move(anchor) = *role
-                && auto_sprint_lock
-            {
+            if let (Role::Move(anchor), Some(move_radius)) = (*role, move_radius) {
                 let dy = (anchor[1] - point[1]) / move_radius;
                 let dx = (point[0] - anchor[0]) * aspect / move_radius;
                 if point[1] <= gestures::lock_line(anchor[1], self.move_start_y, move_radius)

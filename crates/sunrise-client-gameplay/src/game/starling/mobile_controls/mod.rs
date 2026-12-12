@@ -886,16 +886,12 @@ impl crate::game::ClientGame<'_> {
         // The controls drawn over a container take their touches: every one with the inventory
         // controls on, and else the ones the MCPE style shows there anyway, Sneak (Shift-click)
         // and Inventory (#168, #235: the Shift button was drawn and a tap went through it).
-        let shown_over_container = self.client.mobile.controls.settings.inventory_controls
-            || self.client.mobile.controls.control_at(n).is_some_and(|c| {
-                matches!(
-                    c,
-                    sunrise_client::android_controls::Control::Sneak
-                        | sunrise_client::android_controls::Control::Inventory
-                )
-            });
-        let inventory_control = shown_over_container
-            && matches!(self.client.screen, Screen::Inventory | Screen::Creative)
+        let inventory_control = matches!(self.client.screen, Screen::Inventory | Screen::Creative)
+            && (self.client.mobile.controls.settings.inventory_controls
+                || self.client.mobile.controls.control_at(n).is_some_and(|c| {
+                    use sunrise_client::android_controls::Control;
+                    matches!(c, Control::Sneak | Control::Inventory)
+                }))
             && (self.client.mobile.controls.owns_pointer(t.id)
                 || (t.phase == TouchPhase::Started
                     && self.client.mobile.controls.control_at_point(n)));
@@ -3191,14 +3187,20 @@ mod menu_button_drag_tests {
 /// phone with a camera cutout after sync 7, with no cause found in the code. Each side logs once
 /// per change, so the log shows what differs between the two.
 fn note_hub_layout(side: &'static str, scale: f32, insets: [f32; 4], width: f32, offset: f32) {
-    static LAST: std::sync::Mutex<[Option<String>; 2]> = std::sync::Mutex::new([None, None]);
-    let line = format!("scale {scale} insets {insets:?} width {width} utility offset {offset}");
+    // Compare before formatting: this runs on every draw and touch. Keep
+    // signed zeros distinct and all NaNs equal, like the log text.
+    static LAST: std::sync::Mutex<[Option<[u32; 7]>; 2]> = std::sync::Mutex::new([None, None]);
+    let [left, top, right, bottom] = insets;
+    let key = [scale, left, top, right, bottom, width, offset]
+        .map(|v| if v.is_nan() { f32::NAN } else { v }.to_bits());
     let slot = usize::from(side == "hit");
     let mut last = LAST
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if last[slot].as_deref() != Some(line.as_str()) {
-        log::info!("Sunrise: touch hub {side}: {line}");
-        last[slot] = Some(line);
+    if last[slot] != Some(key) {
+        log::info!(
+            "Sunrise: touch hub {side}: scale {scale} insets {insets:?} width {width} utility offset {offset}"
+        );
+        last[slot] = Some(key);
     }
 }
