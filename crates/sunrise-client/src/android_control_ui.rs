@@ -8334,7 +8334,8 @@ mod tests {
     #[test]
     fn hud_edits_wait_for_save_and_recover_from_a_failed_activation() {
         use crate::android_controls::{CustomButton, Placement, Settings, TouchControls};
-        let home = std::env::temp_dir().join(format!("kyorin-hud-edit-{}", std::process::id()));
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().to_path_buf();
         let mut tc = TouchControls::default();
         tc.viewport(640, 360);
         let mut key = CustomButton::new("key.mouse.left".into(), 0);
@@ -8378,7 +8379,6 @@ mod tests {
         );
         assert_ne!(tc.settings.preset_id, meta.id);
         assert_eq!(std::fs::read(&preset).unwrap(), original);
-        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

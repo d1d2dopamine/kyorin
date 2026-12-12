@@ -1157,6 +1157,8 @@ impl Settings {
         std::fs::write(&temp, serde_json::to_vec_pretty(self)?)?;
         std::fs::rename(temp, path)
     }
+    const PRESET_ID_LEN: usize = 40;
+
     pub fn sanitize_profile_name(name: &str) -> String {
         let cleaned: String = name
             .trim()
@@ -1171,10 +1173,22 @@ impl Settings {
             .collect();
         let trimmed = cleaned.trim_matches('-');
         if trimmed.is_empty() {
-            "default".into()
-        } else {
-            trimmed.chars().take(40).collect()
+            return "default".into();
         }
+        // Older versions appended a suffix after truncation. Preserve those existing
+        // filenames so selecting a copy cannot silently load its original.
+        if trimmed.len() > Self::PRESET_ID_LEN
+            && let Some((base, suffix)) = trimmed.rsplit_once('-')
+            && base.len() <= Self::PRESET_ID_LEN
+            && (suffix == "copy"
+                || (suffix.len() <= 3 && matches!(suffix.parse::<u16>(), Ok(2..=999))))
+        {
+            return trimmed.to_owned();
+        }
+        // The slug above is ASCII. Truncation can leave a new trailing separator.
+        trimmed[..trimmed.len().min(Self::PRESET_ID_LEN)]
+            .trim_end_matches('-')
+            .to_owned()
     }
 
     /// Ensures the independent storage directory for `style` (`controls/mcpe` or
@@ -1337,13 +1351,37 @@ impl Settings {
         if !dir.join(format!("{base}.json")).exists() {
             return base;
         }
+        // Leave space for the suffix *inside* the persisted ID. Otherwise the
+        // next sanitize() can truncate the number and redirect saves to the base.
+        let numbered = |suffix: &str| {
+            let prefix = &base[..base.len().min(Self::PRESET_ID_LEN - suffix.len() - 1)];
+            format!("{}-{suffix}", prefix.trim_end_matches('-'))
+        };
         for index in 2..=999 {
-            let candidate = format!("{base}-{index}");
+            let candidate = numbered(&index.to_string());
             if !dir.join(format!("{candidate}.json")).exists() {
                 return candidate;
             }
         }
-        format!("{base}-copy")
+        numbered("copy")
+    }
+
+    fn new_preset_id(
+        game_home: &std::path::Path,
+        style: ControlStyle,
+        name: &str,
+    ) -> std::io::Result<String> {
+        let id = Self::allocate_unique_preset_id(game_home, style, name);
+        if Self::system_dir(game_home, style)
+            .join(format!("{id}.json"))
+            .try_exists()?
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "Choose a different preset name",
+            ));
+        }
+        Ok(id)
     }
 
     /// Duplicates any preset in `style` (including `"default"`) into a brand-new independent preset
@@ -1369,7 +1407,7 @@ impl Settings {
             trimmed_desc.chars().take(120).collect()
         };
         let mut duplicated = Self::load_preset(game_home, style, source_id);
-        let new_id = Self::allocate_unique_preset_id(game_home, style, &display_name);
+        let new_id = Self::new_preset_id(game_home, style, &display_name)?;
         duplicated.control_style = style;
         duplicated.preset_id = new_id.clone();
         duplicated.active_profile = new_id.clone();
@@ -1673,7 +1711,7 @@ impl Settings {
             ));
         }
         let style = self.control_style;
-        let new_id = Self::allocate_unique_preset_id(game_home, style, trimmed_name);
+        let new_id = Self::new_preset_id(game_home, style, trimmed_name)?;
         let shown: String = trimmed_name.chars().take(44).collect();
         let display_name = Self::unique_preset_name(game_home, style, &shown);
         let display_desc: String = if description.trim().is_empty() {
@@ -2667,6 +2705,31 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn copied_long_preset_keeps_its_own_id_when_saved_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let mut settings = Settings::default();
+        let name = "a".repeat(40);
+        let first = settings.save_new_preset(home, &name, "First").unwrap();
+        let second = settings.save_new_preset(home, &name, "Second").unwrap();
+        assert_ne!(first.id, second.id);
+        assert!(second.id.len() <= 40);
+        assert_eq!(settings.preset_id, second.id);
+        settings.preset_description = "Changed".into();
+        settings.save_replace_preset(home).unwrap();
+        let load = |id: &str| Settings::load_preset(home, first.system, id);
+        assert_eq!(load(&first.id).preset_description, "First");
+        assert_eq!(load(&second.id).preset_description, "Changed");
+
+        // A pre-fix duplicate has a 40-character base followed by its number.
+        let old_id = format!("{}-2", first.id);
+        let path = Settings::system_dir(home, first.system).join(format!("{old_id}.json"));
+        settings.save_to(&path).unwrap();
+        assert_eq!(load(&old_id).preset_id, old_id);
+        assert_eq!(load(&old_id).preset_description, "Changed");
     }
 
     #[test]
