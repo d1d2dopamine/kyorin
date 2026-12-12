@@ -208,6 +208,42 @@ fn kib_field(text: &str, name: &str) -> Option<u64> {
         .and_then(|n| n.parse().ok())
 }
 
+/// One-shot Play card read. Do not start the gameplay sampler or substitute
+/// a skin, SoC or charger reading for an unavailable battery zone.
+pub fn launcher_battery_c(root: &Path) -> Option<f32> {
+    fs::read_dir(root).ok()?.flatten().find_map(|entry| {
+        if !entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with("thermal_zone")
+        {
+            return None;
+        }
+        let path = entry.path();
+        let kind = fs::read_to_string(path.join("type")).ok()?;
+        let kind = kind.trim().to_ascii_lowercase();
+        let name = kind
+            .trim_end_matches(|c: char| c.is_ascii_digit())
+            .trim_end_matches(['-', '_']);
+        let mut parts = name.split(['-', '_']);
+        if !matches!(parts.next(), Some("batt" | "battery" | "bms"))
+            || !matches!(parts.next(), None | Some("temp" | "therm" | "temperature"))
+            || parts.next().is_some()
+        {
+            return None;
+        }
+        // Some devices expose degrees directly; Linux thermal zones normally
+        // use millidegrees. Preserve the launcher's existing plausibility range.
+        let raw: f32 = fs::read_to_string(path.join("temp"))
+            .ok()?
+            .trim()
+            .parse()
+            .ok()?;
+        let c = if raw > 1000.0 { raw / 1000.0 } else { raw };
+        (10.0..=115.0).contains(&c).then_some(c)
+    })
+}
+
 /// The thermal zones that read as the CPU, the GPU and the battery, by their type names
 /// (Qualcomm's `cpu-1-0`, `cpuss-0`, `gpuss-0`, `battery`; others' `cpu_therm`, `gpu`...).
 #[derive(Default)]
@@ -337,6 +373,44 @@ mod tests {
             Some("process 2 MiB")
         );
         assert_eq!(memory_text("Name:\tsunrise\n", meminfo), None);
+    }
+
+    #[test]
+    fn launcher_only_uses_readable_battery_zones() {
+        let root = std::env::temp_dir().join(format!("kyorin-battery-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let zone = |index, kind: &str, value: Option<&str>| {
+            let path = root.join(format!("thermal_zone{index}"));
+            fs::create_dir_all(&path).unwrap();
+            fs::write(path.join("type"), kind).unwrap();
+            if let Some(value) = value {
+                fs::write(path.join("temp"), value).unwrap();
+            }
+        };
+        zone(0, "cpu", Some("malformed"));
+        zone(1, "skin", Some("37000"));
+        zone(2, "soc", Some("85000"));
+        zone(3, "battery-charger", Some("48000"));
+        zone(4, "battery", None);
+        zone(5, "battery", Some("bad"));
+        for invalid in ["NaN", "inf", "0", "-273000", "140000"] {
+            zone(6, "batt", Some(invalid));
+            assert_eq!(launcher_battery_c(&root), None);
+        }
+        for kind in [
+            "battery",
+            " BATT\n",
+            "bms",
+            "batt_therm",
+            "Battery-temp-0",
+            "batt0",
+        ] {
+            zone(6, kind, Some("33100\n"));
+            assert_eq!(launcher_battery_c(&root), Some(33.1), "{kind}");
+        }
+        zone(6, "battery", Some("33.5"));
+        assert_eq!(launcher_battery_c(&root), Some(33.5));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

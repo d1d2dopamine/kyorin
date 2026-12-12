@@ -641,33 +641,7 @@ fn read_meminfo_gb() -> Option<(f32, f32)> {
 }
 
 fn read_battery_temp_c() -> Option<f32> {
-    let entries = fs::read_dir("/sys/class/thermal").ok()?;
-    let mut fallback: Option<f32> = None;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = path.file_name()?.to_string_lossy();
-        if !name.starts_with("thermal_zone") {
-            continue;
-        }
-        let kind = fs::read_to_string(path.join("type"))
-            .unwrap_or_default()
-            .trim()
-            .to_ascii_lowercase();
-        let raw: f32 = fs::read_to_string(path.join("temp"))
-            .ok()
-            .and_then(|s| s.trim().parse().ok())?;
-        let c = if raw > 1000.0 { raw / 1000.0 } else { raw };
-        if !(10.0..=115.0).contains(&c) {
-            continue;
-        }
-        if kind.contains("battery") || kind.contains("bms") {
-            return Some(c);
-        }
-        if fallback.is_none() && (kind.contains("soc") || kind.contains("skin")) {
-            fallback = Some(c);
-        }
-    }
-    fallback
+    sunrise_client_render::system_stats::launcher_battery_c(Path::new("/sys/class/thermal"))
 }
 
 /// Compact 1-line device health string for the Kyorin Launcher home card.
