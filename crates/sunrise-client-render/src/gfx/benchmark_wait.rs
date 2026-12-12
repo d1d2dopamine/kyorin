@@ -7,7 +7,7 @@ pub struct WaitPhases {
     landing_wall_ms: f32,
     queue_wait_ms: f32,
     acquire_wall_ms: f32,
-    async_submit: bool,
+    pub async_submit: bool,
     present_wall_ms: Option<f32>,
 }
 

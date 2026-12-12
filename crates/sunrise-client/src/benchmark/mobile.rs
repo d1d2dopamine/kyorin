@@ -60,6 +60,7 @@ struct SlowInterval {
     frame_index: usize,
     frame_ms: f32,
     previous: Option<PreviousRedraw>,
+    async_submit_after: Option<bool>,
 }
 
 #[derive(Default)]
@@ -122,6 +123,7 @@ impl Capture {
             frame_index,
             frame_ms: frame.frame_ms,
             previous,
+            async_submit_after: phases.map(|p| p.async_submit),
         });
         true
     }
@@ -192,7 +194,7 @@ impl Capture {
             "source_dirty":option_env!("SUNRISE_ANDROID_BUILD_DIRTY"),"device":device,"graphics":graphics,
             "seed":super::SEED,"duration_ms":elapsed_ms,"planned_duration_ms":DURATION_MS,"stages":stages,"overall":metrics(&self.frames),
             "slow_intervals":self.slow_intervals,
-            "renderer_wait_note":"renderer_wait_phases splits renderer_wait_ms, not extra time. Landing includes previous submission, device polling and preparation. Queue counts separately recorded submit-thread waits. Acquire and present are wall scopes, not pure GPU times. async_submit means handed to the submit thread; its present is unmeasured (null). No isolated poll or submit duration.",
+            "renderer_wait_note":"renderer_wait_phases splits renderer_wait_ms, not extra time. Landing includes previous submission, device polling and preparation. Queue counts separately recorded submit-thread waits. Acquire and present are wall scopes, not pure GPU times. async_submit means handed to the submit thread; its present is unmeasured (null). No isolated poll or submit duration. async_submit_after is the path of frame_index, rendered after the interval. Compare with previous.renderer_wait_phases.async_submit only when both are known. A change does not explain the stall.",
             "interval_note":"Up to 16 longest intervals above 33.33 ms. frame_index is zero-based in frames.jsonl. frame_ms ends at redraw entry; t_ms and cpu_ms are sampled after rendering. previous is the preceding same-stage redraw if matched, otherwise null. cpu_ms is wall time minus renderer_wait_ms. update_wall_ms and tick_wall_ms are wall phases within that redraw. interval_thread_cpu_ms measures redraw-thread CPU between redraw starts, including work outside those phases. It can overlap renderer waits; do not sum these fields or infer the cause of a stall.",
             "thermal_comparison":comparison,"note":"GPU timestamps can lag; null means unavailable. Temperatures are sampled, not measured per frame. Delta also reflects terrain cache and other changes. latest.log records only benchmark stage timings and frame counts."}),
         )
