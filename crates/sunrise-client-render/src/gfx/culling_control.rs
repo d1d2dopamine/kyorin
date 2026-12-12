@@ -100,7 +100,7 @@ impl Renderer {
         if self.gpu_culling.is_some() {
             return Ok(());
         }
-        if let Some(why) = self.gpu_culling_offer.reason() {
+        if let Some(why) = self.gpu_culling_offer().reason() {
             return Err(why.into());
         }
         let test = self
@@ -242,11 +242,12 @@ impl Renderer {
     /// GPU culling offered or not from now on, here and in the settings' switch.
     pub(super) fn offer_gpu_culling(&mut self, offer: crate::graphics::GpuCullingOffer) {
         self.gpu_culling_offer = offer;
-        crate::graphics::offer_gpu_culling(offer);
+        crate::graphics::offer_gpu_culling(self.gpu_culling_offer());
     }
     /// Whether GPU culling is offered here, and why not (the status's `gpu_culling_offer`).
     pub fn gpu_culling_offer(&self) -> crate::graphics::GpuCullingOffer {
         self.gpu_culling_offer
+            .for_draws(!cfg!(target_os = "android") || self.multi_draw)
     }
     /// Debug builds: GPU culling's records are the sections' as they are now,
     /// compaction's moves included: each section it keeps a record of

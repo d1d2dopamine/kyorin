@@ -65,6 +65,28 @@ pub(super) fn migrate(text: &str) -> Option<String> {
     Some(out)
 }
 
+/// Replace only the failed Auto choice, not a graphics snapshot that may
+/// predate another settings store's latest save.
+pub(super) fn rollback(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 96);
+    for line in text.split_inclusive('\n') {
+        let key = line.split_once(':').map(|(key, _)| key.trim());
+        if !matches!(
+            key,
+            Some("gpuCulling" | "gpuCullingMode" | "gpuCullingWritten" | MARKER)
+        ) {
+            out.push_str(line);
+        }
+    }
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push_str("gpuCullingMode:false\ngpuCulling:false\ngpuCullingWritten:false\n");
+    out.push_str(MARKER);
+    out.push_str(":true\n");
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -86,6 +108,22 @@ mod tests {
         }
         let manual = format!("{LEGACY}{GPU}{MARKER}:true");
         assert_eq!(migrate(&manual), None);
+    }
+
+    #[test]
+    fn rollback_marks_the_profile_even_if_it_started_without_a_file() {
+        for text in [
+            "",
+            LEGACY,
+            "gpuCullingMode:auto\nmod:entry",
+            "kyorinCullingV1:true\n",
+        ] {
+            let saved = rollback(text);
+            assert!(saved.contains(GPU));
+            assert_eq!(saved.matches(MARKER).count(), 1);
+            assert!(migrate(&saved).is_none());
+            assert_eq!(rollback(&saved), saved);
+        }
     }
 
     #[test]

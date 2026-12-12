@@ -674,6 +674,16 @@ pub enum GpuCullingOffer {
     Offered = 4,
 }
 impl GpuCullingOffer {
+    /// Android may switch indirect draws after renderer creation. A direct
+    /// draw preference can hide a capability, never override a failed probe.
+    pub(crate) fn for_draws(self, indirect: bool) -> Self {
+        if self == Self::Offered && !indirect {
+            Self::Unsupported
+        } else {
+            self
+        }
+    }
+
     /// The greyed switch's tooltip; `None` where it is offered.
     pub fn reason(self) -> Option<&'static str> {
         match self {
@@ -1465,6 +1475,24 @@ impl Graphics {
         text += &self.blue_map.serialize();
         text
     }
+    /// A failed Android Auto trial must not be repeated after a restart.
+    /// Keep explicit choices and settings changed on disk since startup.
+    #[cfg(any(target_os = "android", test))]
+    pub fn disable_lost_gpu_auto(&mut self, dir: &Path) -> std::io::Result<()> {
+        if self.gpu_culling != GpuCullingMode::Auto {
+            return Ok(());
+        }
+        self.gpu_culling = GpuCullingMode::Off;
+        let path = dir.join(FILE);
+        let text = match fs::read_to_string(&path) {
+            Ok(text) if Self::parse(&text).gpu_culling != GpuCullingMode::Auto => return Ok(()),
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(e),
+        };
+        sunrise_hooks::settings::engine::replace(&path, &mobile_culling::rollback(&text))
+    }
+
     /// The settings stores of this file follow these lines (`sunrise_hooks::settings`).
     pub fn save(&self, dir: &Path) {
         use sunrise_hooks::settings::engine;
@@ -2203,6 +2231,49 @@ mod tests {
             Some("auto"),
         );
         assert_eq!(read(&there), GpuCullingMode::Auto);
+    }
+
+    #[test]
+    fn changing_draw_mode_never_revives_a_failed_gpu_probe() {
+        use GpuCullingOffer::*;
+        assert_eq!(Offered.for_draws(false), Unsupported);
+        assert_eq!(Offered.for_draws(true), Offered);
+        for refusal in [Unsupported, DeviceLost, OutOfMemory, Software, Dx12] {
+            assert_eq!(refusal.for_draws(true), refusal);
+            assert_eq!(refusal.for_draws(false), refusal);
+        }
+    }
+
+    #[test]
+    fn lost_auto_is_off_after_restart_but_explicit_choices_survive() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+        for mode in GpuCullingMode::ALL {
+            let mut g = Graphics {
+                gpu_culling: mode,
+                ..Graphics::default()
+            };
+            let text = format!("{}mod:key:value\n", g.serialize());
+            fs::write(&path, &text).unwrap();
+            g.disable_lost_gpu_auto(dir.path()).unwrap();
+            let saved = fs::read_to_string(&path).unwrap();
+            if mode == GpuCullingMode::Auto {
+                assert_eq!(g.gpu_culling, GpuCullingMode::Off);
+                assert_eq!(Graphics::parse(&saved).gpu_culling, GpuCullingMode::Off);
+                assert!(saved.contains("mod:key:value\n"));
+                assert!(mobile_culling::migrate(&saved).is_none());
+            } else {
+                assert_eq!(saved, text);
+                assert_eq!(g.gpu_culling, mode);
+            }
+        }
+        let mut g = Graphics {
+            gpu_culling: GpuCullingMode::Auto,
+            ..Graphics::default()
+        };
+        fs::write(&path, "gpuCullingMode:true\n").unwrap();
+        g.disable_lost_gpu_auto(dir.path()).unwrap();
+        assert_eq!(fs::read_to_string(path).unwrap(), "gpuCullingMode:true\n");
     }
 
     #[test]

@@ -940,6 +940,13 @@ impl crate::game::ClientGame<'_> {
                     && s.sunrise.frame_generation != sunrise_client::graphics::FrameGeneration::Off,
             );
             r.set_hdr_lighting(s.sunrise.hdr_lighting);
+            #[cfg(target_os = "android")]
+            {
+                r.set_indirect_draws(s.sunrise.android_multi_draw);
+                if !r.indirect_draws() && self.client.gpu_culling_auto.on() {
+                    self.client.gpu_culling_auto.reset();
+                }
+            }
             // Where it is offered (`Renderer::gpu_culling_offer`); unchanged, it does nothing.
             // Auto has it on while its measurements say so (`GpuCullingAuto`), and starts over
             // when the choice is another one.
@@ -952,8 +959,6 @@ impl crate::game::ClientGame<'_> {
                 self.client.gpu_culling_auto.reset();
             }
             let _ = r.set_gpu_culling(gpu_culling);
-            #[cfg(target_os = "android")]
-            r.set_indirect_draws(s.sunrise.android_multi_draw);
             r.update_output(
                 &s.sunrise,
                 &sunrise_gameplay_common::game::options_path()

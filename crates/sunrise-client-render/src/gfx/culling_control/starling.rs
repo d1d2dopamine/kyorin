@@ -80,7 +80,18 @@ impl Renderer {
     /// Switches per-section draws between indirect multi-draws, where the device takes them,
     /// and one call per section, for A/B checks.
     pub fn set_indirect_draws(&mut self, on: bool) {
-        self.multi_draw = on && self.indirect_capable;
+        let enabled = on && self.indirect_capable;
+        if self.multi_draw == enabled {
+            return;
+        }
+        self.multi_draw = enabled;
+        #[cfg(target_os = "android")]
+        {
+            if !enabled {
+                let _ = self.set_gpu_culling(false);
+            }
+            crate::graphics::offer_gpu_culling(self.gpu_culling_offer());
+        }
     }
 
     /// Whether frames that may take it draw the sky after solid terrain (`late_sky`).

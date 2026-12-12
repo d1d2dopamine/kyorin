@@ -4089,6 +4089,24 @@ impl crate::game::ClientGame<'_> {
         {
             return Ok(());
         }
+        // Save a failed Auto trial even when a second loss precludes recovery.
+        #[cfg(target_os = "android")]
+        if self
+            .client
+            .renderer
+            .0
+            .as_deref()
+            .is_some_and(Renderer::gpu_frame)
+            && self.client.settings.sunrise.gpu_culling
+                == sunrise_client::graphics::GpuCullingMode::Auto
+        {
+            self.client.gpu_culling_auto.reset();
+            if let Some(dir) = Self::options_path().parent()
+                && let Err(e) = self.client.settings.sunrise.disable_lost_gpu_auto(dir)
+            {
+                log::warn!("Kyorin: could not persist GPU culling fallback: {e}");
+            }
+        }
         let now = Instant::now();
         if self
             .client

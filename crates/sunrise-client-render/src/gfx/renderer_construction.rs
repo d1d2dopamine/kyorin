@@ -2260,7 +2260,8 @@ impl Renderer {
             .features()
             .contains(wgpu::Features::INDIRECT_FIRST_INSTANCE)
             && indirect_execution;
-        let multi_draw = indirect_capable && indirect_draws_wanted();
+        let multi_draw =
+            indirect_capable && (indirect_draws_wanted() || settings.android_multi_draw);
         let batchable = translucent_batchable(&adapter.get_info(), indirect_capable);
         crate::graphics::offer_translucent_batching(batchable);
         let translucent_batching = batchable && translucent_batching;
@@ -2271,7 +2272,8 @@ impl Renderer {
                 device.features(),
                 adapter.get_downlevel_capabilities().flags,
                 &device.limits(),
-                multi_draw,
+                // Probe hardware once. Android's preference can change during play.
+                indirect_capable,
                 flat.as_ref().map(|f| f.min_sections),
             ),
             flat.is_some(),
@@ -2282,7 +2284,8 @@ impl Renderer {
         } else {
             gpu_culling_offer
         };
-        crate::graphics::offer_gpu_culling(gpu_culling_offer);
+        let current_offer = gpu_culling_offer.for_draws(multi_draw);
+        crate::graphics::offer_gpu_culling(current_offer);
         // A new renderer runs no shader pack: the game loads the picked one on its
         // first world frame (`shader_pack`: the picked pack draws flat, a `shaders/`
         // pack or one of Sunrise's own with `[shadow]`), and the frames before it, the
@@ -2454,7 +2457,7 @@ impl Renderer {
                 "pipelines ready (multi-draw {}, occlusion culling {}, GPU culling {}, GPU timer {}){}",
                 on_off(multi_draw),
                 on_off(cull_on),
-                if gpu_culling_offer == crate::graphics::GpuCullingOffer::Offered {
+                if current_offer == crate::graphics::GpuCullingOffer::Offered {
                     "available"
                 } else {
                     "unavailable"
