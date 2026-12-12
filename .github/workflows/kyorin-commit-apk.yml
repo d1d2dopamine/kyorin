@@ -1,0 +1,103 @@
+name: Kyorin commit APK
+
+on:
+  push:
+    branches:
+      - kyorin
+      - 'perf/**'
+      - 'roadmap/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    if: github.event.deleted != true
+    runs-on: ubuntu-latest
+    outputs:
+      commits: ${{ steps.select.outputs.commits }}
+    steps:
+      - id: select
+        name: Select commits to build
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+
+          with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
+              payload = json.load(event)
+          head = os.environ["GITHUB_SHA"]
+          # A new ref can include unrelated ancestors. Build its tip; on
+          # subsequent pushes build each incoming commit, even in a batch.
+          if os.environ["GITHUB_EVENT_NAME"] == "push" and not payload["created"]:
+              commits = list(dict.fromkeys(commit["id"] for commit in payload["commits"]))
+          else:
+              commits = [head]
+          if not commits or head not in commits or any(not re.fullmatch(r"[a-f0-9]{40}", sha) for sha in commits):
+              raise SystemExit("Expected the push payload to contain valid commit SHAs, including its tip")
+          if len(commits) > 256:
+              raise SystemExit("GitHub Actions allows 256 matrix jobs; publish smaller batches")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              print("commits=" + json.dumps(commits, separators=(",", ":")), file=out)
+          PY
+
+  build-apk:
+    name: APK arm64 (${{ matrix.commit }})
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        commit: ${{ fromJSON(needs.plan.outputs.commits) }}
+    env:
+      CARGO_BUILD_JOBS: 3
+      KYORIN_CHANNEL: dev
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.commit }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Install Android SDK and NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            'build-tools;35.0.0' 'platforms;android-36' 'ndk;28.2.13676358' > /dev/null
+
+      - name: Install pinned Rust toolchain and cargo-ndk
+        run: |
+          bash tools/ci/rustup_install.sh --profile minimal --component rust-src --target aarch64-linux-android
+          cargo install cargo-ndk --version 3.5.4 --locked
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: kyorin-per-commit-arm64-quick
+          save-if: ${{ github.ref == 'refs/heads/kyorin' && github.sha == matrix.commit }}
+
+      - name: Test Android settings and frame pacing
+        run: |
+          python3 packaging/android/test_kyorin.py
+          rustc --edition 2024 --test crates/sunrise-client/src/mobile_performance.rs -o "$RUNNER_TEMP/mobile-tests"
+          "$RUNNER_TEMP/mobile-tests"
+
+      - name: Build test APK without release credentials
+        run: python3 packaging/android/build_apk.py --abi arm64-v8a --profile quick --dev
+
+      - name: Upload APK for this commit
+        uses: actions/upload-artifact@v4
+        with:
+          name: kyorin-apk-arm64-v8a-${{ matrix.commit }}
+          path: target/android/kyorin-*.apk
+          if-no-files-found: error
+          retention-days: 7
