@@ -9,7 +9,7 @@
 //! `perf`), so a look at the numbers does not cost the game a share of a core for good.
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -65,39 +65,42 @@ pub fn thermal_name(status: i32) -> &'static str {
 #[derive(Default)]
 pub struct Sampler {
     latest: Arc<Mutex<SystemSample>>,
-    /// Someone read a sample since the thread last looked.
-    wanted: Arc<AtomicBool>,
-    started: OnceLock<()>,
+    // One queued request covers every frame until the worker takes it.
+    requests: OnceLock<Option<SyncSender<()>>>,
 }
 
 impl Sampler {
-    /// The last sample (all unknown until the first second has passed).
+    /// Return the cached sample immediately. Unknown until the first read finishes.
     pub fn latest(&self) -> SystemSample {
-        self.wanted.store(true, Ordering::Relaxed);
-        self.started.get_or_init(|| {
-            let (latest, wanted) = (self.latest.clone(), self.wanted.clone());
-            let _ = std::thread::Builder::new()
+        if let Some(requests) = self.requests.get_or_init(|| {
+            let latest = self.latest.clone();
+            let (send, receive) = sync_channel(1);
+            std::thread::Builder::new()
                 .name("sunrise-stats".into())
                 .spawn(move || {
                     let zones = Zones::find(Path::new("/sys/class/thermal"));
                     let cpus = fastest_core(Path::new("/sys/devices/system/cpu"));
-                    let mut last: Option<Instant> = None;
-                    loop {
-                        // Asked for within the last second or so: at most a sample a second.
-                        if last.is_none_or(|t| t.elapsed() >= Duration::from_secs(1))
-                            && wanted.swap(false, Ordering::Relaxed)
-                        {
-                            let mut sample = sample(&zones, cpus.as_deref());
-                            last = Some(Instant::now());
-                            sample.sampled_at = last;
-                            if let Ok(mut l) = latest.lock() {
-                                *l = sample;
-                            }
+                    // No periodic wakeups when nobody wants stats. Dropping
+                    // the Sampler closes the channel and releases the worker.
+                    while receive.recv().is_ok() {
+                        // A pending request can outlive the sender.
+                        if Arc::strong_count(&latest) == 1 {
+                            break;
                         }
-                        std::thread::sleep(Duration::from_millis(250));
+                        let mut sample = sample(&zones, cpus.as_deref());
+                        sample.sampled_at = Some(Instant::now());
+                        if let Ok(mut l) = latest.lock() {
+                            *l = sample;
+                        }
+                        std::thread::sleep(Duration::from_secs(1));
                     }
-                });
-        });
+                })
+                .ok()
+                .map(|_| send)
+        }) {
+            // A full channel means the next pass is already requested.
+            let _ = requests.try_send(());
+        }
         self.latest.lock().map(|l| l.clone()).unwrap_or_default()
     }
 }
@@ -286,6 +289,26 @@ mod tests {
         assert_eq!(Tier::of(11 * GIB / 2, 2850), Tier::Mid);
         assert_eq!(Tier::of(15 * GIB / 4, 3187), Tier::Low);
         assert_eq!(Tier::of(11 * GIB / 2, 2200), Tier::Low);
+    }
+
+    #[test]
+    fn requests_coalesce_resume_and_disconnect_on_drop() {
+        use std::sync::mpsc::TryRecvError;
+        // Hold the worker end here so requests cannot race a real worker.
+        let (send, receive) = sync_channel(1);
+        let sampler = Sampler {
+            requests: OnceLock::from(Some(send)),
+            ..Sampler::default()
+        };
+        for _ in 0..5000 {
+            let _ = sampler.latest();
+        }
+        assert_eq!(receive.try_recv(), Ok(()));
+        assert_eq!(receive.try_recv(), Err(TryRecvError::Empty));
+        let _ = sampler.latest();
+        assert_eq!(receive.try_recv(), Ok(()));
+        drop(sampler);
+        assert_eq!(receive.try_recv(), Err(TryRecvError::Disconnected));
     }
 
     #[test]

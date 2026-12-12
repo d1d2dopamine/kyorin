@@ -6,6 +6,8 @@ extern crate self as sunrise_client_render;
 
 #[path = "../../crates/sunrise-client-render/src/gfx/benchmark_wait.rs"]
 mod benchmark_wait;
+#[path = "../../crates/sunrise-client-render/src/system_stats.rs"]
+mod system_stats;
 mod gfx {
     pub use crate::benchmark_wait::WaitPhases;
 }
