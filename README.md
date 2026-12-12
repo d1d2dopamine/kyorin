@@ -37,7 +37,7 @@ In **Settings → Diagnostics**, tap **Run test** next to **Benchmark**. The tes
 
 To record a slowdown in your own world, turn on **Record on Play** before launching the game. Reproduce the slowdown, then choose **Options → Diagnostics → Stop and save ZIP** in the game. The launcher’s **Export ZIP** collects existing reports. See [Android diagnostics](docs/android-diagnostics.md) for details.
 
-See the [changelog](CHANGELOG.md) for what changed on this branch.
+See the [changelog](CHANGELOG.md) for what changed and the [mobile design notes](docs/mobile-design-notes.md) for open questions.
 
 ## Credits and license
 
