@@ -1887,6 +1887,7 @@ pub(crate) enum Act {
     DiagnosticsExport,
     DiagnosticsOpen,
     DiagnosticsRecord,
+    DiagnosticsDetails,
     DiagnosticsGpu,
     PerfLab(u8),
     Calibrate(u8),
@@ -2273,6 +2274,9 @@ pub struct OptionsUi {
     pub calibration_window: Option<crate::hdr_calibration::WindowState>,
     /// The AI Agent page's status lines (set by the game while it shows).
     pub agent_status: Vec<String>,
+    pub diagnostics_elapsed: Option<u64>,
+    pub diagnostics_exporting: bool,
+    diagnostics_details: bool,
     pub diagnostics_status: Vec<String>,
     pub benchmark_details: bool,
     /// Starling's performance test on the Diagnostics page (game/starling/perf_lab.rs): its
@@ -2401,6 +2405,9 @@ impl Default for OptionsUi {
             calibration: None,
             calibration_window: None,
             agent_status: Vec::new(),
+            diagnostics_elapsed: None,
+            diagnostics_exporting: false,
+            diagnostics_details: false,
             diagnostics_status: Vec::new(),
             benchmark_details: false,
             perf_lab: Vec::new(),
@@ -3284,7 +3291,23 @@ impl OptionsUi {
     fn list_rows(&self, s: &Settings) -> Vec<Row> {
         match self.page() {
             Page::Diagnostics => {
-                let mut rows = vec![
+                let control = |key: &str, action| {
+                    Row::Buttons(button(0.0, 0.0, 310.0, tr(key), action), None)
+                };
+                let mut rows = Vec::new();
+                if self.diagnostics_exporting {
+                    rows.push(Row::Paragraph(lang::get("starling.diagnostics.exporting")));
+                } else if let Some(seconds) = self.diagnostics_elapsed {
+                    let clock = format!("{}:{:02}", seconds / 60, seconds % 60);
+                    rows.push(Row::Paragraph(lang::tr("kyorin.diag.elapsed", &[&clock])));
+                    rows.push(control("kyorin.diag.stop", Act::DiagnosticsExport));
+                } else {
+                    rows.push(control("kyorin.diag.start", Act::DiagnosticsRecord));
+                }
+                if let Some(status) = self.diagnostics_status.first() {
+                    rows.push(Row::Paragraph(status.clone()));
+                }
+                rows.extend([
                     #[cfg(target_os = "android")]
                     Row::Buttons(
                         button(0.0, 0.0, 310.0, tr("kyorin.benchmark.start"), Act::DiagnosticsBenchmark),
@@ -3295,65 +3318,43 @@ impl OptionsUi {
                         button(0.0, 0.0, 310.0, tr("kyorin.benchmark.saved"), Act::DiagnosticsRuns),
                         None,
                     ),
-                    #[cfg(target_os = "android")]
-                    Row::Buttons(
-                        button(
-                            0.0,
-                            0.0,
-                            310.0,
-                            tr(if self.benchmark_details {
-                                "kyorin.benchmark.details_on"
-                            } else {
-                                "kyorin.benchmark.details_off"
-                            }),
-                            Act::DiagnosticsBenchmarkDetails,
-                        ),
-                        None,
+                    control(
+                        if self.diagnostics_details {
+                            "kyorin.diag.less"
+                        } else {
+                            "kyorin.diag.more"
+                        },
+                        Act::DiagnosticsDetails,
                     ),
-                    Row::Buttons(
-                        button(
-                            0.0,
-                            0.0,
-                            310.0,
-                            tr("starling.diagnostics.export"),
-                            Act::DiagnosticsExport,
-                        ),
-                        None,
-                    ),
-                    Row::Paragraph(lang::get("starling.diagnostics.notice")),
-                    Row::Paragraph(lang::get("starling.diagnostics.overhead")),
-                    Row::Buttons(
-                        button(
-                            0.0,
-                            0.0,
-                            310.0,
-                            tr("starling.diagnostics.record"),
-                            Act::DiagnosticsRecord,
-                        ),
-                        None,
-                    ),
-                    Row::Buttons(
-                        button(
-                            0.0,
-                            0.0,
-                            310.0,
-                            tr("starling.diagnostics.gpu"),
-                            Act::DiagnosticsGpu,
-                        ),
-                        None,
-                    ),
-                    Row::Buttons(
-                        button(
-                            0.0,
-                            0.0,
-                            310.0,
-                            tr("starling.diagnostics.open"),
-                            Act::DiagnosticsOpen,
-                        ),
-                        None,
-                    ),
-                ];
-                rows.extend(self.diagnostics_status.iter().cloned().map(Row::Paragraph));
+                ]);
+                if !self.diagnostics_details {
+                    return rows;
+                }
+                #[cfg(target_os = "android")]
+                rows.push(control(
+                    if self.benchmark_details {
+                        "kyorin.benchmark.details_on"
+                    } else {
+                        "kyorin.benchmark.details_off"
+                    },
+                    Act::DiagnosticsBenchmarkDetails,
+                ));
+                rows.push(Row::Paragraph(lang::get("kyorin.diag.cost")));
+                if !self.diagnostics_exporting {
+                    rows.push(control("starling.diagnostics.gpu", Act::DiagnosticsGpu));
+                    if self.diagnostics_elapsed.is_none() {
+                        rows.push(control("kyorin.diag.logs", Act::DiagnosticsExport));
+                    }
+                    rows.push(control("starling.diagnostics.open", Act::DiagnosticsOpen));
+                }
+                rows.push(Row::Paragraph(lang::get("starling.diagnostics.notice")));
+                rows.extend(
+                    self.diagnostics_status
+                        .iter()
+                        .skip(1)
+                        .cloned()
+                        .map(Row::Paragraph),
+                );
                 if !self.perf_lab.is_empty() {
                     rows.push(Row::Paragraph(lang::get("starling.perf.title")));
                     rows.push(Row::Paragraph(lang::get("starling.perf.about")));
@@ -4923,6 +4924,9 @@ impl OptionsUi {
                         Act::DiagnosticsExport => events.push(Event::DiagnosticsExport),
                         Act::DiagnosticsOpen => events.push(Event::DiagnosticsOpen),
                         Act::DiagnosticsRecord => events.push(Event::DiagnosticsRecord),
+                        Act::DiagnosticsDetails => {
+                            self.diagnostics_details = !self.diagnostics_details
+                        }
                         Act::DiagnosticsGpu => events.push(Event::DiagnosticsGpu),
                         Act::PerfLab(i) => events.push(Event::PerfLab(*i)),
                         Act::Calibrate(i) => events.push(Event::Calibrate(*i)),
@@ -6281,6 +6285,9 @@ impl OptionsUi {
                         Act::DiagnosticsExport => events.push(Event::DiagnosticsExport),
                         Act::DiagnosticsOpen => events.push(Event::DiagnosticsOpen),
                         Act::DiagnosticsRecord => events.push(Event::DiagnosticsRecord),
+                        Act::DiagnosticsDetails => {
+                            self.diagnostics_details = !self.diagnostics_details
+                        }
                         Act::DiagnosticsGpu => events.push(Event::DiagnosticsGpu),
                         Act::PerfLab(i) => events.push(Event::PerfLab(i)),
                         Act::Calibrate(i) => events.push(Event::Calibrate(i)),

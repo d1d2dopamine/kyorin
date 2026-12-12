@@ -700,14 +700,7 @@ impl Loading {
                 Event::DiagnosticsExport => super::diagnostics::export_diagnostics(),
                 Event::DiagnosticsOpen => super::diagnostics::open_diagnostics(),
                 Event::DiagnosticsRecord => {
-                    if crate::performance::active() {
-                        crate::performance::stop();
-                    } else if let Err(error) = crate::performance::start(
-                        &sunrise_client::logging::private_home(),
-                        serde_json::json!({"phase":"setup"}),
-                    ) {
-                        log::warn!("Cannot start performance recording: {error}");
-                    }
+                    super::diagnostics::start_recording(serde_json::json!({"phase":"setup"}));
                 }
                 Event::DiagnosticsGpu => crate::performance::configure_gpu_profile(
                     !crate::performance::gpu_profile(),
@@ -1556,6 +1549,8 @@ impl Loading {
 
     pub fn draw_menu(&mut self, batch: &mut HudBatch) {
         self.menu.options.diagnostics_status = super::diagnostics::status();
+        self.menu.options.diagnostics_elapsed = crate::performance::elapsed_secs();
+        self.menu.options.diagnostics_exporting = super::diagnostics::exporting();
         #[cfg(target_os = "android")]
         {
             self.menu.options.benchmark_details =

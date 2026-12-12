@@ -63,7 +63,10 @@ impl crate::game::ClientGame<'_> {
     }
 
     pub(super) fn poll_diagnostics(&mut self) {
-        self.client.chat_ui.options.diagnostics_status = status();
+        let options = &mut self.client.chat_ui.options;
+        options.diagnostics_status = status();
+        options.diagnostics_elapsed = crate::performance::elapsed_secs();
+        options.diagnostics_exporting = exporting();
         #[cfg(target_os = "android")]
         {
             self.client.chat_ui.options.benchmark_details =
@@ -84,17 +87,8 @@ impl crate::game::ClientGame<'_> {
         self.client.chat_ui.options.perf_lab_notes = notes;
     }
 
-    pub(super) fn toggle_diagnostic_recording(&mut self) {
-        if crate::performance::active() {
-            crate::performance::stop();
-        } else {
-            let metadata = self.diagnostic_context();
-            if let Err(error) = crate::performance::start(&logging::private_home(), metadata) {
-                log::warn!("Cannot start performance recording: {error}");
-                *NOTICE.lock().unwrap_or_else(|e| e.into_inner()) =
-                    Some("starling.diagnostics.failed");
-            }
-        }
+    pub(super) fn start_diagnostic_recording(&mut self) {
+        start_recording(self.diagnostic_context());
     }
 
     pub(super) fn toggle_diagnostic_gpu(&mut self) {
@@ -113,21 +107,47 @@ impl crate::game::ClientGame<'_> {
         open_diagnostics();
     }
 }
+pub(super) fn exporting() -> bool {
+    EXPORTING.load(Ordering::Acquire)
+}
+
+pub(super) fn start_recording(metadata: Value) {
+    if exporting() || crate::performance::active() {
+        return;
+    }
+    *NOTICE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    if let Err(error) = crate::performance::start(&logging::private_home(), metadata) {
+        log::warn!("Cannot start performance recording: {error}");
+        benchmark_notice("starling.diagnostics.failed");
+    }
+}
+
 pub(super) fn export_diagnostics() {
     if EXPORTING.swap(true, Ordering::Relaxed) {
         return;
     }
+    *NOTICE.lock().unwrap_or_else(|e| e.into_inner()) = None;
     let home = logging::private_home();
     if let Err(error) = std::thread::Builder::new()
         .name("Diagnostic export".into())
         .spawn(move || {
+            // Drain the writer before collecting the ZIP, off the UI thread.
+            if crate::performance::active() {
+                crate::performance::stop();
+                if crate::performance::failure().is_some() {
+                    benchmark_notice("kyorin.diag.failed");
+                    EXPORTING.store(false, Ordering::Release);
+                    return;
+                }
+            }
             logging::flush();
             let result = crate::diagnostics::export(&home);
             *EXPORTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
-            EXPORTING.store(false, Ordering::Relaxed);
+            EXPORTING.store(false, Ordering::Release);
         })
     {
         EXPORTING.store(false, Ordering::Relaxed);
+        benchmark_notice("starling.diagnostics.failed");
         log::warn!("Cannot start diagnostic export: {error}");
     }
 }
@@ -166,11 +186,6 @@ pub(super) fn status() -> Vec<String> {
         } else {
             "starling.diagnostics.clean"
         }),
-        lang::get(if crate::performance::active() {
-            "starling.diagnostics.recording"
-        } else {
-            "starling.diagnostics.stopped"
-        }),
     ];
     lines.push(lang::get(if crate::performance::gpu_profile() {
         "starling.diagnostics.gpu_on"
@@ -197,11 +212,21 @@ pub(super) fn status() -> Vec<String> {
             }
         }
     }
-    if EXPORTING.load(Ordering::Relaxed) {
-        lines.push(lang::get("starling.diagnostics.exporting"));
-    } else if let Some(key) = *NOTICE.lock().unwrap_or_else(|e| e.into_inner()) {
-        lines.push(lang::get(key));
-    }
+    let notice = *NOTICE.lock().unwrap_or_else(|e| e.into_inner());
+    let key = if let Some(reason) = crate::performance::failure() {
+        if reason.contains("before any samples") {
+            "kyorin.diag.empty"
+        } else {
+            "kyorin.diag.failed"
+        }
+    } else if let Some(key) = notice {
+        key
+    } else if crate::performance::active() {
+        "kyorin.diag.live"
+    } else {
+        "kyorin.diag.idle"
+    };
+    lines.insert(0, lang::get(key));
     lines
 }
 
