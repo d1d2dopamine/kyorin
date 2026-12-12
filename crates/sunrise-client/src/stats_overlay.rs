@@ -55,10 +55,20 @@ impl Frames {
         let n = self.frames.len() as f32;
         let avg = |f: fn(&(f32, f32, f32)) -> f32| self.frames.iter().map(f).sum::<f32>() / n;
         let frame_ms = avg(|f| f.0);
-        let mut sorted: Vec<f32> = self.window.iter().copied().collect();
-        sorted.sort_by(f32::total_cmp);
-        let slowest = sorted.len().div_ceil(100);
-        let slow = sorted[sorted.len() - slowest..].iter().sum::<f32>() / slowest as f32;
+        let mut times = [0.0; LOW_WINDOW];
+        let samples = &mut times[..self.window.len()];
+        let (a, b) = self.window.as_slices();
+        samples[..a.len()].copy_from_slice(a);
+        samples[a.len()..].copy_from_slice(b);
+        let slowest = samples.len().div_ceil(100);
+        let cut = samples.len() - slowest;
+        // A steady run can already be in order. Otherwise only sort the slow
+        // tail: its original ascending sum keeps the displayed result identical.
+        if !samples.is_sorted_by(|a, b| a.total_cmp(b).is_le()) {
+            samples.select_nth_unstable_by(cut, f32::total_cmp);
+            samples[cut..].sort_unstable_by(f32::total_cmp);
+        }
+        let slow = samples[cut..].iter().sum::<f32>() / slowest as f32;
         Some(FrameSummary {
             fps: 1000.0 / frame_ms.max(0.001),
             frame_ms,
@@ -280,6 +290,35 @@ impl StatsView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_percent_low_matches_full_sort_across_window_boundaries() {
+        let mut frames = Frames::default();
+        assert_eq!(frames.summary(), None);
+        for i in 1..=3 * LOW_WINDOW {
+            let frame = if i % 233 == 0 {
+                44.75
+            } else {
+                10.0 + (i * 37 % 100) as f32 * 0.125
+            };
+            frames.record(frame, 1.0, None);
+            if !matches!(
+                i,
+                1 | 99 | 100 | 101 | 1199 | 1200 | 1201 | 2049 | 3001 | 3600
+            ) {
+                continue;
+            }
+            let mut reference: Vec<_> = frames.window.iter().copied().collect();
+            reference.sort_by(f32::total_cmp);
+            let k = reference.len().div_ceil(100);
+            let slow = reference[reference.len() - k..].iter().sum::<f32>() / k as f32;
+            assert_eq!(
+                frames.summary().unwrap().low_1pct_fps.to_bits(),
+                (1000.0 / slow.max(0.001)).to_bits(),
+                "frame {i}"
+            );
+        }
+    }
 
     #[test]
     fn unknown_numbers_read_as_dashes_and_known_ones_in_units() {
