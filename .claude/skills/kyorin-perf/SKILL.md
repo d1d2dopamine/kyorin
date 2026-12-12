@@ -1,6 +1,6 @@
 ---
 name: kyorin-perf
-description: Diagnose Kyorin Android frame-pacing and far-terrain CPU problems from Starling or Kyorin diagnostics ZIPs. Use for slow frames, LOD worker spikes or before/after checks of render changes.
+description: Diagnose Kyorin Android frame-pacing and far-terrain CPU problems from Kyorin diagnostics or benchmark ZIPs. Use for slow frames, LOD worker spikes or before/after checks of render changes.
 ---
 
 # Kyorin frame triage
@@ -9,7 +9,7 @@ Run `python3 .claude/skills/kyorin-perf/scripts/profile.py before.zip after.zip`
 
 ## Five-stage Android benchmark
 
-From Launcher or title → Diagnostics, run Benchmark and compare two exported ZIPs with the same command. The reader never needs the log. Compare matching builds/settings on one phone, account for frame caps and battery mode, and report unknown GPU samples as unavailable. One run lasts 285 seconds after world entry. Verify cancellation leaves no report and never modifies a player world.
+After installation, choose Benchmark on the launcher home page or Options → Diagnostics → Run Benchmark on the title screen. Use Saved benchmarks → Save ZIP for each run. Compare two exported ZIPs with the command above, not the separate Quick diagnostics archive. The reader never needs the log. Compare matching builds/settings on one phone, account for frame caps and battery mode, and report unknown GPU samples as unavailable. The target duration is 285 seconds after world entry. Check `duration_ms` for the actual finish. Verify cancellation leaves no report and never modifies a player world.
 
 The first 45 seconds repeat at 240 s. Compare the two seconds after each camera cut (15 vs 255, 30 vs 270) separately from sustained flight. If tails shrink on repetition while draw counts match, check cold chunk work in a windowed capture; if not, check CPU/GPU pacing. A warm-minus-cold delta alone cannot distinguish throttling from cached terrain, weather transitions or changed rendering scale.
 

@@ -1,8 +1,9 @@
-# Starling performance: what was measured, what was ruled out, what is left
+# Android performance measurements from October 2026
 
-Notes from a session of measurements on 2026-10-28, for whoever looks for a way to make Starling (the
-Android port, branch `android`) draw faster. Read this before measuring again: it says what the numbers
-are, which ideas they already ruled out, and how to build and try a change on the phone in minutes.
+For a current Kyorin run, use [Benchmark](android-diagnostics.md#run-benchmark).
+The measurements below are from **Starling 0.1.2** on 2026-10-28. They describe
+one phone and an earlier renderer, not expected frame rates or default settings
+for Kyorin.
 
 ## The phone and how the numbers were taken
 
@@ -103,23 +104,3 @@ Nothing there cuts the terrain's GPU work (no LOD rings, no merged faces). What 
   mesh uploads have a per-frame budget (2 to 8 ms, 8 MiB; `gfx/upload_budget.rs`, commit 4f9f4f8e).
 - An experimental OpenGL ES backend for old phones (compatibility, not speed); no ADPF and no
   `ANativeWindow_setFrameRate`.
-
-## How to try a change on the phone
-
-- **A test APK that installs over the release** (keeps the phone's data):
-  `gh workflow run android.yml --repo starling-client/starling --ref starling -f release_key=true`. It signs
-  with the release key and builds with the fast profile, does not publish, and the artifact is kept one
-  day (`gh run download <id> -R starling-client/starling -n starling-apk`). About 11 minutes. Only the
-  `starling` branch and v* tags reach the key's `release` environment: a branch of its own is tried as a
-  Starling Preview (any push or `workflow_dispatch`), which installs beside the release.
-- **adb**: wireless debugging, the phone at home on 192.168.1.x (its address changes; the port too, the
-  owner reads it off Developer options); `adb connect <ip>:<port>`, `adb install -r <apk>`. Xiaomi's
-  "Install via USB" sometimes refuses an install without asking (`INSTALL_FAILED_USER_RESTRICTED`):
-  try again, or push the APK to `/sdcard/Download` for the owner to open. Warn the owner before
-  installing anything; the phone is theirs and in use.
-- **Logs**: `/storage/emulated/0/Starling/logs/latest.log` (and `previous.log`) over adb.
-- **Measuring**: the same place, the same direction, the same settings, a screenshot of the overlay
-  before and after; one change at a time. The island shots above are at a river with a small wooded
-  island in a world the owner has.
-- The Azure build VM (`starling-build`) builds and checks in a few minutes (`try_ref.sh`, see the
-  project notes); deallocate it after use.

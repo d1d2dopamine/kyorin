@@ -1,11 +1,11 @@
-# Contributing to Starling
+# Contributing to Kyorin
 
-Thanks for helping. Starling is the Android port of [Sunrise](https://github.com/ludovic111/sunrise), Minecraft: Java Edition 26.3 rewritten in Rust. This page is the short version of how we work.
+Kyorin is an Android fork of [Starling](https://github.com/starling-client/starling), built on [Sunrise](https://github.com/ludovic111/sunrise), a Rust implementation of Minecraft: Java Edition 26.3. See the [Kyorin roadmap](docs/kyorin-roadmap.md) for current priorities.
 
 ## Where a change goes
 
 - **The game itself** (gameplay, world generation, rendering shared with the desktop, menus) belongs upstream, in Sunrise, where it is checked against vanilla. Follow [Sunrise's contributing guide](https://github.com/ludovic111/sunrise/blob/main/CONTRIBUTING.md): vanilla is the specification, and gameplay changes come with a parity harness.
-- **The Android app** belongs here: the packaging (`packaging/android/`), the app's entry (`crates/sunrise-client/src/android_lib.rs`), touch controls (`touch.rs`, `game/touch.rs`), the Starling folder and imports (`import.rs`, `game/imports.rs`, `game/files_offer.rs`) and anything that only matters on a phone.
+- **The Android app** belongs here: the packaging (`packaging/android/`), the app's entry (`crates/sunrise-client/src/android_lib.rs`), touch controls (`touch.rs`, `game/touch.rs`), the `Kyorin` folder and imports (`import.rs`, `game/imports.rs`, `game/files_offer.rs`) and anything that only matters on a phone.
 
 **Mod-related pull requests come here too.** Sunrise is where the mod API is built: the mod API, native hooks and
 events for mods, native mods, content mods (`.smod`), mixins, `cargo sunrise-mod`, `sunrise-mods`, mod
@@ -34,7 +34,7 @@ python packaging/android/build_apk.py            # build the library, then the A
 python packaging/android/build_apk.py --install  # and install it over adb
 ```
 
-The APK carries no game files. On its first start the app signs in, downloads them from Mojang for an account that owns the game and prepares them on the phone; to skip that while testing, prepare the resources from your own copy of Minecraft 26.3 as described in [Build from source](README.md#build-from-source), zip them as a `.starling` file and open it with the app. The setup's hand-drawn skin comes from `python packaging/lowbudget/make.py` (Pillow): run it after changing `hand.py`, `make.py` or `strings.json`, and commit `pack/` with them.
+The APK carries no game files. On its first start the app signs in, downloads them from Mojang for an account that owns the game and prepares them on the phone; to skip that while testing, prepare the resources from your own copy of Minecraft 26.3 as described in [Run from a checkout](docs/native-client.md#run-from-a-checkout), zip them as a `.starling` file and open it with the app. The setup's hand-drawn skin comes from `python packaging/lowbudget/make.py` (Pillow): run it after changing `hand.py`, `make.py` or `strings.json`, and commit `pack/` with them.
 
 ## Test on a phone
 
@@ -42,7 +42,12 @@ Say what you checked on a real device, and on which one. A `sunrise-args.txt` in
 
 ## Only original code, or code whose license allows it
 
-Starling is MIT, as Sunrise is. Its code is written from Minecraft 26.3 itself and from public documentation. Another project's source may also be read and used, **only when that project's license allows it**:
+See [LICENSE](LICENSE) for the PolyForm Shield License 1.0.0 and Sunrise Additional Terms 1.0.
+The existing Horizon and ari fork code at `de8b4e2526` retains its [MIT license](LICENSES/MIT-Horizon.txt)
+or the applicable [third-party license](THIRD_PARTY_NOTICES.md). Later [imports](LICENSES/IMPORTS)
+retain their own licenses. The repository is not MIT-only.
+
+For new contributions, use another project's source **only when its license allows it**:
 
 - **Allowed:** MIT, MIT-0, BSD-2-Clause, BSD-3-Clause, 0BSD, ISC, zlib, Apache-2.0, Unlicense, and the CC0-1.0 public-domain dedication. That code may be read, copied or adapted.
 - **Java's own library is GPL too.** OpenJDK's source (`java.lang.Math`, `StrictMath`, `FdLibm`, `HashMap`, the sorts, `Double.toString`, HotSpot's intrinsics...) is GPL-2.0, so it is off limits like the rest. Reproduce Java's behaviour from its API documentation (the Javadoc) and from what a JVM returns, or from a permissive original such as Sun's fdlibm C sources (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)); see #6741.

@@ -1,4 +1,4 @@
-# Sunrise extras
+# Kyorin extras
 
 Optional conveniences built into the client: dynamic lights, your own name tag, hiding block-break particles, auto-reconnect,
 Mouse Tweaks-style inventory controls, inventory sorting, a smooth chat and a music page. **Every one is off by default**: a fresh
@@ -17,7 +17,7 @@ again restores vanilla's behaviour completely.
 | Game glue (input hooks, per-frame update) | `crates/sunrise-client-gameplay/src/game/interface/extras.rs`; each extra's own glue in a child module, `crates/sunrise-client-gameplay/src/game/interface/extras/` |
 | Mouse Tweaks-style controls, sorting | built-in mod `extras/mods/inventory/` (`sunrise_inventory`, off by default, toggled from the launcher's Sunrise Extras menu) |
 | The music page's rows, and the pools it filters | `options_ui.rs` (`Page::Music`), `crates/sunrise-client/src/music.rs` (`track_groups`, `MusicManager::set_off`), `sound_events.rs` (`sound_except`) |
-| The settings page | `extras_ui.rs`, shown as **Options → Sunrise Settings... → Gameplay** (`sunrise_ui.rs`); dynamic lights and hiding block-break particles are on its Quality page instead (`graphics_ui.rs`), the shader pack key on its Shaders page, No AI on its AI Agent page (Tools) |
+| The settings page | `extras_ui.rs`, shown as **Options → Kyorin Settings... → Gameplay** (`sunrise_ui.rs`); dynamic lights and hiding block-break particles are on its Quality page instead (`graphics_ui.rs`), the shader pack key on its Shaders page, No AI on its AI Agent page (Tools) |
 
 The settings are grouped by extra, under a header each, one to a row, and the strip
 under the list says what the row in focus or under the pointer does. An
@@ -33,8 +33,8 @@ extras stay out of the way of other input and options work.
 `sunrise-graphics.txt`. `options.txt` is untouched, so a vanilla client can share
 the folder. Unknown or broken lines fall back to the defaults.
 
-Extras' keys (the sort key) are Sunrise settings stored in that file and bound on
-Sunrise Settings' Gameplay page, not in vanilla's Key Binds screen: Sunrise has no Sunrise category
+Extra key bindings, such as the sort key, are Kyorin settings stored in that file and bound on
+Kyorin Settings' Gameplay page, not in vanilla's Key Binds screen: there is no separate category for these keys
 in Controls, and adding one would put a non-vanilla mapping into `options.txt`.
 
 ## The extras
@@ -121,7 +121,7 @@ in-game Mods screen.
   hundreds of blocks at once) then can't stop the pause menu's clicks.
 - Vanilla 26.3 gives all 247 to whatever starts first
   (`Library.acquireChannel` returns null once the pool is full); with the
-  extra off Sunrise does exactly that. Below 231 sounds at once nothing
+  extra off Kyorin does exactly that. Below 231 sounds at once nothing
   changes either way. Streaming sounds (music, records) are untouched
   (`sound_engine.rs`, `listener_reserve`). Client-only.
 
@@ -165,7 +165,7 @@ and screens behave identically to vanilla 26.3.
 
 ### Shader pack key (`shaderPackKey`, `K` by default; `lastShaderPack`, none picked)
 
-- The key on Sunrise Settings' Shaders page for the shader pack pick: press it and the running pack turns off, press it again and
+- The key on Kyorin Settings' Shaders page for the shader pack pick: press it and the running pack turns off, press it again and
   the same pack runs again. Click the row, then press a key to rebind it (Escape unbinds); it is not a vanilla
   key binding, so it never collides with one.
 - Turning off writes the pick to `lastShaderPack`, so the pack stays off across restarts until the key is

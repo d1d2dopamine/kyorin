@@ -1,11 +1,11 @@
-# Native mods on Starling
+# Native mods in Kyorin
 
 Sunrise's native mods ([native-mods.md](native-mods.md)) are horizon-mixins bundles: Rust that hooks the game's own
 functions and is compiled into the game. On a computer the launcher downloads Rust and builds the game with them. A
-phone cannot build the game (Rust and the NDK are gigabytes, and the build takes hours on a phone), so Starling's build
+phone cannot build the game (Rust and the NDK are gigabytes, and the build takes hours on a phone), so a remote build
 service does it and the phone swaps in the result:
 
-1. **The mod.** The player opens an `.hnmod` with Starling (`import.rs`), which puts it in `sunrise-native-mods/`.
+1. **The mod.** The player opens an `.hnmod` with Kyorin (`import.rs`), which puts it in `sunrise-native-mods/`.
 2. **Compile.** The top of the Mods page says which game runs (the APK's own, or a build with which mods, compiled
    when), what the next start runs, and whether the native mods turned on are the ones in it; when they are not, it has
    Compile and Use GitHub (slower) (`game/native_builds.rs`). After a warning, the game sends the folder's mods that
@@ -47,7 +47,7 @@ without native mods" stops using one. Nothing is installed: the APK stays the re
    - a named hook the new catalog lacks comes from Starling 0.8.0's (`native-hooks-0.8.json`), pointed at where its
      function is now;
    - a binding to `batch` becomes `draw`, Sunrise's name in its drawing hooks, and one to parameters a hook no longer
-     has goes to the old hook Starling keeps as `<name>_old`;
+     has goes to the old hook Kyorin keeps as `<name>_old`;
    - the old hooks (`native_frame`, `native_hud`, `native_key`, `native_wheel`, `native_tick`, `native_commands`,
      `native_mods`, `native_settings`, `native_destroy_block`, ...) are kept in `game/starling/native_compat.rs` and
      called where their successors are, with the old helpers (`native_on`, `native_setting`, `native_playing`, ...) on
@@ -66,7 +66,7 @@ the app holds the permission and asks the player, and the mod stays as its maker
 mod's source with `native_mod_permissions.py` and writes what it needs in `build.json` (the mod's `permissions`, and
 all of them at the top). Today that is `microphone`: capturing sound through cpal (`build_input_stream`,
 `default_input_device`...), AAudio, Oboe, OpenSL ES or Android's `AudioRecord`. Once a build with such a mod shows its
-first frame, Starling says which mod wants what, then hands it to Android's own question (StarlingActivity
+first frame, Kyorin says which mod wants what, then hands it to Android's own question (StarlingActivity
 `askModPermissions`); Not now is remembered for that build. The manifest declares `RECORD_AUDIO` for this, and nothing
 asks for it without such a mod.
 

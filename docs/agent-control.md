@@ -19,12 +19,12 @@ The command lists are generated, so they can't drift:
 
 | Surface | Where | Transport |
 | --- | --- | --- |
-| Game control socket | `sunrise-client --control` / `--control-socket PATH`, or Agent Control on in Sunrise Settings > AI Agent (`crates/sunrise-client/src/control.rs`; commands in `src/game/runtime/control.rs`, `agent.rs`, `ui_control.rs`, `saves_control.rs` and friends) | text line in, one JSON line out; Unix socket, or localhost TCP and a token where there is none |
+| Game control socket | `sunrise-client --control` / `--control-socket PATH`, or Agent Control on in Kyorin Settings > AI Agent (`crates/sunrise-client/src/control.rs`; commands in `src/game/runtime/control.rs`, `agent.rs`, `ui_control.rs`, `saves_control.rs` and friends) | text line in, one JSON line out; Unix socket, or localhost TCP and a token where there is none |
 | `sunrise-ctl` | `crates/sunrise-client/src/bin/sunrise-ctl/` | CLI over the socket; one table of commands (`commands.rs`) gives the help, the argument checks, the MCP tools and the reference |
 | `sunrise-ctl mcp` | same | MCP over stdio, one tool per command of the table |
 | Launcher CLI | `https://github.com/sunrise-org/sunrise-launcher/blob/main/src/cli.rs` | `sunrise-launcher <command> [--json]` |
 | Launcher MCP | `https://github.com/sunrise-org/sunrise-launcher/blob/main/src/mcp.rs`, `cli_tools.rs`, `game_tools.rs` | `sunrise-launcher mcp` (stdio): every CLI command as a tool, the session tools, and the game's tools as `game_*` |
-| Connecting | `https://github.com/sunrise-org/sunrise-launcher/blob/main/src/agents.rs`, `agents_page.rs`; `src/game/runtime/agent_settings.rs` | `sunrise-launcher agent-config`; Settings > AI in the launcher; Sunrise Settings > AI Agent in the game |
+| Connecting | `https://github.com/sunrise-org/sunrise-launcher/blob/main/src/agents.rs`, `agents_page.rs`; `src/game/runtime/agent_settings.rs` | `sunrise-launcher agent-config`; Settings > AI in the launcher; Kyorin Settings > AI Agent in the game |
 | No AI | `crates/sunrise-core/src/no_ai.rs` | `noAi:true` in `<game home>/sunrise-extras.txt`, read by every surface |
 
 ## One MCP server for everything
@@ -138,8 +138,8 @@ passes on without checking it).
 | Open to LAN | Pause > Open to LAN | yes | yes | `lan open\|close\|status` |
 | Play with Friends: host, stop, status | Pause | yes | yes | `friends host\|stop\|status` |
 | Vanilla options, every page | Options | yes | yes | `options-get`, `options-set` (all of options.txt, typed) |
-| Sunrise Settings: its graphics pages, Gameplay (the extras), Tools (AI Agent), Extras (registered settings pages); Controller (Controls) | Sunrise Settings, Controls | yes | yes | `options sunrise\|graphics\|extras\|agent...`, then `ui`/`click`/`set` |
-| Agent control on or off, status, connection details | Sunrise Settings > Tools > AI Agent | yes | yes | `options agent`, or `options sunrise`, the Tools tab (`tools`), then its row (`ai-agent`) |
+| Kyorin Settings: its graphics pages, Gameplay (the extras), Tools (AI Agent), Extras (registered settings pages); Controller (Controls) | Kyorin Settings, Controls | yes | yes | `options sunrise\|graphics\|extras\|agent...`, then `ui`/`click`/`set` |
+| Agent control on or off, status, connection details | Kyorin Settings > Tools > AI Agent | yes | yes | `options agent`, or `options sunrise`, the Tools tab (`tools`), then its row (`ai-agent`) |
 | Key binds | Controls > Key Binds | yes | yes | `options-set key_key.jump key.keyboard.j` |
 | Resource packs | Options > Resource Packs | yes | yes | `options packs`, then `ui` rows and `click`; `options-set resourcePacks` |
 | Chat and commands | Chat | yes | yes | `chat`, `command`, `messages`, `chat-log` |
@@ -171,12 +171,12 @@ its working directory, which is that folder. `sunrise_core::no_ai` reads and wri
   never on;
 - `REFUSAL` is the one line every surface prints.
 
-The switch is in three places: Settings > AI in the launcher, Sunrise Settings in the game
+The switch is in three places: Settings > AI in the launcher, Kyorin Settings in the game
 (`Item::NoAi`), and `sunrise-launcher no-ai on|off`. When it is on:
 
 | Surface | What happens |
 | --- | --- |
-| Game | opens no control socket, even with `--control` (it logs the refusal); Sunrise Settings' AI Agent page shows No AI alone; turning it on in a running game closes the socket at once |
+| Game | opens no control socket, even with `--control` (it logs the refusal); Kyorin Settings' AI Agent page shows No AI alone; turning it on in a running game closes the socket at once |
 | `sunrise-ctl` | every command refuses: exit status 4, `{"error": REFUSAL, "kind": "denied"}` |
 | `sunrise-ctl mcp` | refuses to start (exit 4, REFUSAL on stderr); a session already running refuses each call |
 | `sunrise-launcher mcp` | refuses to start; a running session answers each `tools/call` with error -32000 and REFUSAL |
@@ -199,7 +199,7 @@ turn the switch off.
   - **Test the connection** (`agents::self_test`) starts `<exe> mcp`, lists its tools and says
     how many answered.
   - `sunrise-launcher agent-config [--client ID] [--json] [--test]` prints the same thing.
-- **Game, Sunrise Settings > Tools > AI Agent:**
+- **Game, Kyorin Settings > Tools > AI Agent:**
   - **Agent Control** (`agentControl` in sunrise-extras.txt, off by default) opens the default
     endpoint (`$SUNRISE_CONTROL`, else `sunrise-control.sock` in the runtime directory, or
     `sunrise-control.json` in the temporary directory on Windows) in a game the player started.

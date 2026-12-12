@@ -4,8 +4,8 @@ Open the account button in the title screen to add or switch profiles. The choic
 is kept across restarts. Remove asks for confirmation and removes only that
 profile and its saved sign-in; worlds and other profiles stay in place.
 
-- **Microsoft** uses Starling's existing browser device-code sign-in. Follow the
-  browser's account creation link if you need a Microsoft account. Starling shows
+- **Microsoft** uses browser device-code sign-in. Follow the
+  browser's account creation link if you need a Microsoft account. Kyorin shows
   the current sign-in stage after browser authorization and keeps the result
   visible until **Done** is pressed. A Minecraft
   Java entitlement is required for authenticated Microsoft play.
@@ -25,10 +25,10 @@ Skin Customization directs name changes to Accounts instead of editing the old
 offline alias.
 A failed sign-in or activation leaves the previous profile selected. Cancelling
 an in-flight sign-in prevents its late completion from replacing a later choice.
-**Game files** still opens Starling's existing resumable official-file download.
+**Game files** opens the resumable download for the official game files.
 
 Profile names, UUIDs, providers and the selection are stored as metadata in the
-app's private `accounts/accounts.json`. Refresh/access tokens use Starling's
+app's private `accounts/accounts.json`. Refresh/access tokens use Kyorin's
 existing Android Keystore-backed sealed store. Passwords and two-factor codes
 are used for one request and are not saved. Legacy Microsoft profiles and their
 existing secret keys remain readable. Equal UUIDs from different providers have
@@ -64,12 +64,13 @@ which the title screen's player also wears.
 
 Capes are not chosen here yet.
 
-On a fresh installation, **Set up Starling** offers Microsoft, Ely.by, offline
-profiles and importing prepared files. Ely.by and offline forms use the setup's
-resource-independent card and Android keyboard: no game assets are needed to
-sign in. Registration, password visibility and optional 2FA are available there
-too. Errors retry the chosen provider; Cancel or Back returns to the choice.
-Microsoft's actual authorization stages are shown in setup as in the title menu.
-After authentication (or a saved offline name), downloading and preparation
-continue through Starling's existing installer. Ely.by does not grant Microsoft
-server access or establish Minecraft ownership.
+## First launch
+
+Sign in with a Microsoft account that owns Minecraft: Java Edition. The launcher
+checks for this account before it starts a game or a benchmark. Adding an
+offline or Ely.by profile does not satisfy the ownership check.
+
+Choose **Set up Kyorin** to install the game. When asked what to open after
+setup, choose **Launcher** or **Game**. You can change that choice later in
+launcher settings. Finish the installation before starting a
+[benchmark](android-diagnostics.md#run-benchmark).

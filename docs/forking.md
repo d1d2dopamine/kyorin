@@ -16,7 +16,7 @@ brings back `crates/sunrise-cosmetics`, the game's `cosmetics` module,
 launcher's `partner`, `shop`, `wardrobe` and `wardrobe_page` sources, or
 the launcher's `sculk-*` assets (in sunrise-launcher, which has its own check). It looks at the current tree, not at history, so the
 commits from before the removal stay allowed. The Mods and
-Sunrise Settings pages remain available independently of the client's default
+Kyorin Settings pages remain available independently of the client's default
 features; disabling audio or controllers does not hide mod management.
 
 ## Build features
@@ -37,13 +37,13 @@ a telemetry placeholder or an official-build promotion in the options screen.
 | Extra | Where it lives | The gate |
 |---|---|---|
 | The "Start Sunrise from the launcher" screen of a game without its prepared files, with its Download button (`get_the_game` hook) | crate `sunrise-official` | registered only by the official executable (`sunrise-official`); sunrise-client's own executable has none |
-| Sunrise Settings (Gameplay, Extras, AI Agent) and Mods | `options_ui.rs` (`Page::Sunrise` and below), `extras_ui.rs`, `extras.rs`, `chat_options.rs`, `game/extras.rs` and `game/extras/`, `extras_hud.rs` | the Options screen shows vanilla's greyed Telemetry Data instead (`options_ui::SUNRISE_EXTRAS`, set in `entry.rs`) |
+| Kyorin Settings (Gameplay, Extras, AI Agent) and Mods | `options_ui.rs` (`Page::Sunrise` and below), `extras_ui.rs`, `extras.rs`, `chat_options.rs`, `game/extras.rs` and `game/extras/`, `extras_hud.rs` | the Options screen shows vanilla's greyed Telemetry Data instead (`options_ui::SUNRISE_EXTRAS`, set in `entry.rs`) |
 | The Mods screen's Sunrise row (name, version, authors, licence, links) (`sunrise_platform::mod_rows`) | crate `sunrise-official` | registered only by the official executable (`sunrise-official`); sunrise-client's own executable lists Minecraft and the mods only |
 | Auto-reconnect ([extras.md](extras.md)) | crate `sunrise-reconnect` | registered only by the official executable (`sunrise-official`); sunrise-client's own executable has none |
 | Discord Rich Presence and its switch | crate `sunrise-discord` | registered only by the official executable (`sunrise-official`); sunrise-client's own executable has none |
 | Play with Friends | hosting: `game/friends.rs`, `game/friends/screen.rs`; joining: crate `sunrise-friends` (`game`) | hosting: the `friends` feature (`game/friends_off.rs` stands in); joining: only the official executable registers it ([layers.md](layers.md#how-a-sunrise-crate-plugs-in)) |
 | The anonymous "I'm playing" ping | crate `sunrise-heartbeat` | not in sunrise-client at all: only the official executable (`sunrise-official`) registers it ([layers.md](layers.md#how-a-sunrise-crate-plugs-in)) |
-| The performance overlay (frames per second, frame times and their graph) and its Performance Overlay row on Sunrise Settings' Gameplay page | crate `sunrise-perf-overlay` | not in sunrise-client at all: only the official executable (`sunrise-official`) registers it ([layers.md](layers.md#how-a-sunrise-crate-plugs-in)) |
+| The performance overlay (frames per second, frame times and their graph) and its Performance Overlay row on Kyorin Settings' Gameplay page | crate `sunrise-perf-overlay` | not in sunrise-client at all: only the official executable (`sunrise-official`) registers it ([layers.md](layers.md#how-a-sunrise-crate-plugs-in)) |
 
 Credits & Attribution then says where the official build is (`sunrise.plain.official`).
 

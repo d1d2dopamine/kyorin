@@ -45,7 +45,7 @@ once per loop iteration next to winit's events.
 - The pad last touched is the active one. Several pads are not merged.
 - `sunrise-ctl pad ...` injects a virtual pad (buttons, sticks, triggers) into
   a running game, for tests without hardware.
-- On Android (Starling) gilrs has no backend: the game takes Android's own
+- On Android (Kyorin) gilrs has no backend: the game takes Android's own
   key and joystick events for the pad (`KEYCODE_BUTTON_*`, the D-pad, the
   axes X/Y, Z/RZ, HAT_X/HAT_Y, LTRIGGER or BRAKE, RTRIGGER or GAS) before
   winit sees them, through an input hook in the vendored winit
@@ -609,7 +609,7 @@ Steam + X opens it at any time. "On-Screen Keyboard: Auto / Sunrise / Steam"
 Both modes send the same pointer events, but neither reaches everything. Focus mode
 registers targets on: the title menus (main, world list and its search, create
 and edit world, delete, multiplayer list and its edit screens), every options
-page (vanilla's and Sunrise Settings with the pages it opens, key and
+page (vanilla's and Kyorin Settings with the pages it opens, key and
 controller binds, language list), pause and Play with Friends, death, chat, signs and books (their buttons), the
 survival and creative inventories, every container and station (chests,
 furnaces, brewing, crafter, crafting table with its recipe book, anvil,
@@ -671,7 +671,7 @@ and everything else are Xbox.
 ## Options and remapping
 
 Controller settings are Sunrise's own: **Options → Controls → Controller
-Settings...** (or **Options → Sunrise Settings... → Controller Settings...**),
+Settings...** (or **Options → Kyorin Settings... → Controller Settings...**),
 a screen on the settings shell (`controller_ui.rs` on `settings_shell.rs`, [ui-kit.md](ui-kit.md)), like
 Extras and Graphics, with a search field and General, Bindings and Device pages. The strip under the list
 describes the pointed or focused row, and what a choice's value does. Left and Right step a choice both

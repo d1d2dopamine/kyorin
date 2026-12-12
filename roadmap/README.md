@@ -1,4 +1,6 @@
-# The roadmap
+# Sunrise roadmap sources
+
+For the Android app, see the [Kyorin roadmap](../docs/kyorin-roadmap.md). This directory tracks the upstream engine.
 
 `roadmap.toml` is the one source of the roadmap. `tools/roadmap.py build` turns it into
 [ROADMAP.md](../ROADMAP.md); the website's hub (playsunrise.net/hub) and Kira read the same items. The work

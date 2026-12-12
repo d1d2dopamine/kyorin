@@ -1,17 +1,66 @@
 # Android diagnostics
 
-Open **Options → Diagnostics** in the title/setup menu or in a running game.
-Reports stay on the device; export and sharing are explicit actions.
+Use **Benchmark** to repeat a fixed workload. Use **Quick diagnostics (logs +
+hardware)** to investigate a problem in your own game. These are separate ZIPs.
+Neither action sends a report to anyone.
+
+## Run Benchmark
+
+Finish installing the game first. The launcher checks for a Microsoft account
+that owns Minecraft: Java Edition. If you are playing, return to the title
+screen. The test creates a temporary world with a fixed seed, not a copy of
+your save.
+
+- **Launcher:** tap **Benchmark** on the home page, or open **Settings →
+  Diagnostics** and tap **Benchmark**.
+- **Title screen:** open **Options → Diagnostics → Run Benchmark**.
+
+Keep Kyorin in the foreground. The timer starts when the world is ready.
+The route takes 4 minutes 45 seconds, plus loading and cleanup. Each of the
+first four stages lasts a minute: flight, TNT, a crowd of mobs, then a forest.
+The last 45 seconds repeat the opening flight.
+
+Tap **Cancel** to stop. Losing focus, suspending the app or reaching Android
+thermal status 4 (critical) or higher also cancels the test. A cancelled run
+does not produce a report. A run missing a stage or a 15-second leg of either
+control flight cannot produce a complete report.
+
+## Read or share a result
+
+Open **Saved benchmarks** under **Options → Diagnostics** on the title screen,
+or use the **ZIP** button beside **Saved benchmarks** in launcher settings.
+Select a run to **Save ZIP**, **Share ZIP** or **Delete** it. Review the device
+details and graphics settings before sharing.
+
+- `benchmark-summary.json` contains settings, stage results and the comparison
+  between flights. `duration_ms` is elapsed time at the finish;
+  `planned_duration_ms` is 285000.
+- `frames.jsonl` contains one row per recorded frame. A missing GPU time means
+  the measurement was unavailable, not that the GPU did no work.
+- `latest.log` in this ZIP contains only benchmark stage times and frame counts.
+  The separate diagnostic ZIP can include text from your game logs.
+
+Compare runs on the same phone with the same frame cap, graphics settings,
+power mode and similar starting battery temperature. A negative
+`thermal_comparison.warm_minus_cold_fps` means the final flight ran more slowly.
+It does not prove thermal throttling. Check the Android thermal status and
+frame times too. Battery temperature is not CPU temperature, and the second
+flight can reuse terrain that the first flight had to load.
+
+## Record a problem during play
+
+Open **Options → Diagnostics**. To export from the launcher instead, use
+**Settings → Diagnostics → Export ZIP** for the selected instance.
 
 - **Start / stop performance recording** records one-second summaries of frame,
   CPU and GPU durations, frame phases, slow frames and named CPU/worker stages.
   Samples include memory, thermal data when available, streaming queues, rendering
-  counters and the current graphics adapter. It is off by default.
+  counters and the current graphics adapter. Stop recording when you have reproduced the problem.
 - **Toggle detailed GPU profiling** enables the existing renderer's pass timers.
   The report includes p50/p95/p99/max and completed sample counts from their
   rolling 15-sample window. It adds overhead and requires GPU timestamp support;
   absent timings mean unavailable data, not zero cost. Readback is asynchronous.
-- **Export diagnostic ZIP** packages bounded tails of Starling's existing
+- **Quick diagnostics (logs + hardware)** includes bounded excerpts from
   `logs/latest.log`, `logs/previous.log` and crash reports, session checkpoints,
   Android exit history and retained performance reports. It uses the same logger
   and panic reporter as the game.
@@ -23,12 +72,10 @@ memory. A missing clean-exit marker indicates an interrupted process, which can
 also be an Android kill or a force stop. It does not by itself prove a crash.
 Fatal errors returned through the normal entry point keep that marker unset.
 
-Before resources are installed, the setup's **Diagnostics** button opens a
-separate Android window styled with the setup's shared dark palette and Geist
-fonts. Its labels are English, matching the setup. It can preview the latest log,
-export and share a ZIP, or retry starting the game without initializing the game
-renderer. Long-press the launcher icon and choose **Diagnostics** to open it
-directly. A failed early startup also routes the next normal launch there.
+If the game will not start, long-press the app icon and choose **Diagnostics**
+to open the Android recovery window. You can preview the latest log, export
+and share a diagnostic ZIP, or retry startup without first reaching the title
+screen.
 
 The startup marker is written before loading the game library and cleared after
 its first presented frame. The recovery process leaves the original session and
@@ -43,10 +90,10 @@ system traces, at most 1 MiB each, stay in private app storage. Binary native
 traces contribute only a bounded crashed-thread summary to the ZIP; register and
 memory dumps remain private. No replacement signal handler is installed.
 
-The game library carries a BuildId, and every CI build keeps the same library
-unstripped as the `starling-symbols-<abi>` artifact (90 days). To read the
-`libsunrise_android.so` frames of a tombstone summary, take the artifact of the
-build whose BuildId matches and run, with the NDK's tools:
+The game library carries a Build ID. The release workflow can upload
+`kyorin-symbols-arm64-v8a` (30 days). The per-commit test workflow uploads the
+APK only. To read `libsunrise_android.so` frames in a tombstone summary, use
+the symbol artifact from the build whose BuildId matches and run, with the NDK's tools:
 
 ```sh
 llvm-readelf -n libsunrise_android-symbols.so        # its Build ID, to match the summary's
@@ -68,10 +115,8 @@ arbitrary third-party log text cannot be guaranteed free of private data. Nothin
 is uploaded automatically. CPU spans nest, worker totals overlap and GPU timings
 arrive late: these numbers identify correlations, not proof of lock contention.
 
-This port reuses Sunrise Android's existing diagnostics, exit-history, tombstone
-and performance recorder code. It adapts them to Starling's logging, streaming
-workers, GPU timers, translation keys and in-game settings. It does not add an
-automatic backend benchmark, change the selected graphics API or add a 32-bit APK.
+Kyorin adapts the diagnostics, exit history, tombstone parser and performance
+recorder from Sunrise Android.
 
 Run `python tools/test_android_diagnostics.py` to test the production writers,
 exporter, tombstone parser, frame summaries and span aggregation on the host.
@@ -87,9 +132,9 @@ The installer checks the prepared schema, tables and auxiliary assets, including
 sounds, before activating resources. It keeps the previous resource folder until
 the new folder is published and restores it if publication fails. Retrying after
 a failed load resets the loader generation so the finished installation can reach
-the title screen instead of staying at **Starting Starling**.
+the title screen.
 
-Starling generates its resource tables with Java exporters on the device. The
+Kyorin generates its resource tables with Java exporters on the device. The
 older Android fork downloaded pre-generated engine tables instead, so their
 preparation times are not directly comparable. Download concurrency alone does
 not remove the exporter work. Public source trees and APKs do not contain

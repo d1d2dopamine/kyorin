@@ -1,5 +1,5 @@
 blank_issues_enabled: true
 contact_links:
-  - name: Sunrise (the game Starling is built on)
+  - name: Sunrise (upstream desktop project)
     url: https://github.com/ludovic111/sunrise
     about: Bugs that happen on the desktop too belong to Sunrise.

@@ -1,4 +1,6 @@
-# Starling roadmap
+# Starling roadmap (upstream)
+
+This page records plans for the Android project Kyorin forked. See the [Kyorin roadmap](../docs/kyorin-roadmap.md) for work in this repository.
 
 What is being done on Starling, the Android port of Sunrise, what comes next and what waits. There are
 no dates: things are Now, Next or Later. Each item says in plain words what you will be able to do, with

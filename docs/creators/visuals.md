@@ -1,15 +1,14 @@
-# Making visuals for Starling
+# Making visuals for Kyorin
 
-Shader packs and resource packs for Starling, which plays on phones. A pack that runs well on a mid-range phone
-runs well everywhere; one made for a PC graphics card often doesn't run at all. This page says how to build for the
-phone, how to test, and how to publish in the **#visuals** forum. Mods are in [mods.md](mods.md).
+This guide covers shader and resource packs for Kyorin on Android. Test on a mid-range phone before publishing in **#visuals**.
+For mods, see [mods.md](mods.md).
 
 ## Where packs go
 
-- Starling keeps its files in a `Starling` folder on the phone's storage (`StarlingPreview` for the Preview), which
-  any file manager opens: shader packs in `Starling/shaderpacks`, resource packs beside them. The **Open Pack
-  Folder** buttons open it, and opening a `.starling` file with Starling adds the packs in it.
-- Shader packs are picked in **Options > Sunrise Settings > Shaders**, with their options on the Shader Options
+- With shared storage enabled, the default profile uses `Kyorin/shaderpacks` and `Kyorin/resourcepacks`.
+  Preview and development builds use `KyorinPreview` and `KyorinDev` instead. For other profiles, use **Open Pack Folder**.
+  You can also open a `.starling` pack archive with Kyorin.
+- Shader packs are picked in **Options > Kyorin Settings > Shaders**, with their options on the Shader Options
   page. Resource packs in **Options > Resource Packs**, as in Java Edition.
 
 ## Shader packs
@@ -17,10 +16,10 @@ phone, how to test, and how to publish in the **#visuals** forum. Mods are in [m
 ### The format
 
 Write packs in the **Iris/OptiFine format**: a `shaders/` folder with `shaders.properties` and the `gbuffers_*`,
-`shadow`, `composite` and `final` programs. Starling translates them when they load, so the same pack also runs on
+`shadow`, `composite` and `final` programs. Kyorin translates them when they load, so the same pack also runs on
 Iris and OptiFine on a PC. (Sunrise's own WGSL packs load too, but few people write them.)
 
-Start from **Starling Visuals**, Starling's own pack, MIT like Starling:
+Start from **Starling Visuals**, the example pack inherited from Starling:
 [`packaging/shaderpacks/starling-visuals`](../../packaging/shaderpacks/starling-visuals). It is laid out to be read:
 
 - `shaders/program/*.glsl` hold the code; the `.vsh`/`.fsh` files beside `shaders.properties` only include one
@@ -53,12 +52,12 @@ busy. What Starling Visuals does, and what to do in yours:
   that they are heavy.
 - **One sky and one lighting path.** `skyRadiance` in `lib/common.glsl` gives the sky's colour for a direction,
   and the sky, the haze and the light the sky casts all call it; every world program includes `program/lit.glsl`.
-  Fewer, shared programs are also fewer for Starling to translate when the pack loads.
+  Fewer, shared programs are also fewer for Kyorin to translate when the pack loads.
 
 ### Profiles and Auto
 
 Give the pack **profiles** in `shaders.properties` (`profile.LOW = ...`, `profile.MEDIUM = ...`), including a
-cheap one. Starling's **Auto** profile chooses among them for the phone:
+cheap one. Kyorin's **Auto** profile chooses among them for the phone:
 
 - It ranks the pack's profiles by what they turn on (their cost), not by their names. On a strong phone it takes
   the second lightest when the pack has three or more; on others, the lightest.
@@ -72,7 +71,7 @@ cheap one. Starling's **Auto** profile chooses among them for the phone:
   starling.light = true
   ```
 
-  Starling's own key, which Iris and OptiFine ignore. Say it only of a pack that is light on its own lightest
+  Kyorin keeps this Starling key for compatibility. Iris and OptiFine ignore it. Say it only of a pack that is light on its own lightest
   profile: players on weak phones get the full resolution with it.
 
 So the cheap profile is what most players see. Make it look good.
@@ -107,7 +106,7 @@ One post per pack, with the tags that fit: **Shader pack** or **Resource pack**,
 progress**, **Original** or **Port**, **Free** or **Paid**. In the post:
 
 - what it looks like (screenshots) and what it changes;
-- the phones you tested it on and the FPS you saw, and which Starling version;
+- the phones you tested it on and the FPS you saw, and which Kyorin version;
 - the download link and the license;
 - for a **port** of someone else's pack: only when its license allows it, with credit and a link to the original.
 

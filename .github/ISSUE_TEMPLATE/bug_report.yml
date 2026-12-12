@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in Starling does not work as it should.
+description: Report a problem with Kyorin.
 labels: [bug]
 body:
   - type: markdown
@@ -28,7 +28,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: Starling version
+      label: Kyorin version
       description: From the release you installed, or the commit of the build.
       placeholder: v0.1.0
   - type: dropdown
@@ -49,5 +49,5 @@ body:
     attributes:
       label: Log
       description: |
-        Attach `Starling/logs/latest.log` from your phone's storage, right after the problem. If you have opened Starling again since (or Android did it by itself after closing it), attach `Starling/logs/previous.log` too: the time before. Older times are in the `.log.gz` files beside them, named by date.
+        If you use shared storage, check `Kyorin/logs/latest.log` after the problem. If Kyorin has already restarted, check `previous.log` in the same folder. Review the log and remove personal information before attaching it here.
       placeholder: Drop the file here.

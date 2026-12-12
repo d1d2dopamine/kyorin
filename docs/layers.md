@@ -127,7 +127,7 @@ exposes. Ports to consoles and handhelds need them, and other projects can build
 - **UI pages:** a general API for pages a mod, a port or the Sunrise layer adds (the settings shell, its rows,
   search and undo, today `settings_shell.rs` and `extras_ui.rs`'s pages). The engine exposes screens: open one, draw on
   the GUI layer, take input and focus. The platform gives the page API stable types (as #1608 does for the mod
-  API). Sunrise Settings and the controller pages become clients of it.
+  API). Kyorin Settings and the controller pages become clients of it.
 - **HUD layout:** the HUD layout helpers (`hud_kit.rs` and `hud_kit/`, `extras_hud.rs`, `game/hud_room.rs`)
   are platform. `hud_layout.rs` is vanilla’s `Hud` as draw calls, which the parity fixture compares with
   the vanilla client: engine, like `hud_overlays.rs`.
@@ -388,7 +388,7 @@ pub enum Act { Press, PressBack, Slide(f32), Bind(String), Edit(String), Submit 
 pub fn connect(address: impl Into<String>);                   // from a Title page's act: join that server
 ```
 
-- `SunriseSettings`: a row on Sunrise Settings' Extras page that opens the page.
+- `SunriseSettings`: a row on Kyorin Settings' Extras page that opens the page.
   `Title` and `Pause`: a button on the title screen or the pause menu that opens the page. These buttons
   exist only when something registered, so the vanilla menus keep vanilla's look. The page is drawn with the same widgets, tooltips,
   narration, controller focus and `sunrise-ctl` ids as the engine's pages.
@@ -618,7 +618,7 @@ themselves, or stays a module linked into the official build, as auto-reconnect 
 - Mouse Tweaks controls, sorting, scroll-wheel settings, smooth chat;
 - UI-sound channels, the music page;
 - the AI agent page;
-- the Sunrise Settings menu itself, the advanced menu that hosts them;
+- the Kyorin Settings menu itself, the advanced menu that hosts them;
 - the renderer's extras: dynamic lights, hidden block-break particles;
 - chunk pregeneration.
 

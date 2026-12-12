@@ -32,7 +32,7 @@ in `.local/minecraft/26.3/sources/server/`.
 | `SUNRISE_STARTUP_TRACE=FILE` | JSON-lines startup steps, marks and counters (`spans.rs:456-641`); read by `tools/startup_trace.py`. | **Stays for now.** It runs before the game home and reports folder exist, and it streams line by line so a startup crash keeps what ran. It could fold in once `SUNRISE_PROFILE` covers startup (later). |
 | `gpu-passes [on\|off]`, F3 pass timings, `SUNRISE_SHADER_PACK_TIMING` | `PassTiming` in `gfx/pack_timing.rs` (64 passes, 15-frame medians, `:16-20`, `:273-283`); ctl `game/control.rs:454-462`, row `commands.rs:586`; F3 `game/debug_lines.rs:160-176`; log line `pack_timing.rs:264-267`; bench metrics `benchmark.rs:119-150`. | **The producer folds into `gpu`.** `gpu-passes` stays as the live switch (`benchmark.rs` sends it in-process), and F3 stays as a live overlay. The `SUNRISE_SHADER_PACK_TIMING` log line is retired: `profile client start --gpu` records the same data. |
 | `crates/sunrise-bench` (benchmark report v1) and `--benchmark SCENARIO` | `FORMAT = "sunrise-benchmark-report"`, `VERSION = 1` (`crates/sunrise-bench/src/lib.rs:18-19`); `Report` `:222-243`; telemetry upload via `for_upload` `:295-303`; written to `<game_dir>/benchmarks/`. Also written by the launcher (`https://github.com/sunrise-org/sunrise-launcher/blob/main/src/perf.rs`) and re-implemented by `tools/perf_bench.py:137-138`. | **Stays as the share and upload format** (telemetry contract, 128 KiB cap, launcher). A capture's `bench` field embeds reports verbatim. `sunrise-perf` also reads a bare `benchmarks/*.json`, so `diff` compares benchmark reports too. |
-| `tools/server_bench.py` | Load driver: MSPT from `/tick query`, RSS/CPU, chunks/s, bot counts; report kind `sunrise-server-benchmark` (`:595-609`). Compares Sunrise with vanilla and other servers, which cannot write `.hzperf`. | **Stays as the driver.** It gains a `--profile[=ARGS]` flag, which runs `sunrise-report` for the measure window and adds its run record with `sunrise-perf attach`. This replaces `perf/streaming-caps`' `--sunrise-report` and `perf/sampler`'s `--console-at`. |
+| `tools/server_bench.py` | Load driver: MSPT from `/tick query`, RSS/CPU, chunks/s, bot counts; report kind `sunrise-server-benchmark` (`:595-609`). Compares Kyorin with vanilla and other servers, which cannot write `.hzperf`. | **Stays as the driver.** It gains a `--profile[=ARGS]` flag, which runs `sunrise-report` for the measure window and adds its run record with `sunrise-perf attach`. This replaces `perf/streaming-caps`' `--sunrise-report` and `perf/sampler`'s `--console-at`. |
 | `tools/perf_bench.py`, `graphics_bench.py`, `pacing_bench.py`, `entity_occlusion_bench.py`, `bench.py` | Client and server drivers with their own JSON. | **Stay as drivers**, out of scope. `pacing_bench.py` stops parsing `slow frame` log lines and runs `sunrise-perf query ticks --worst` on its capture (it needs each frame's span list). |
 | `sunrise-telemetry` (opt-in) | `Perf` payload ≤ 4 KiB, 12 a day (`payload.rs:9-50`, `:212-237`); consent switches off by default (`consent.rs:1-40`); scrubber `scrub.rs:1-10`. | **Stays separate.** Consent, size caps and the upload path are a different contract. Telemetry never queues or uploads a `.hzperf`. |
 | `alloc-census` | Compile feature; tagged mimalloc wrapper (`crates/sunrise-threads/src/heap_census.rs:182`); output as `heap_by_tag_mb` in `sunrise-ctl memory`. | **Producer.** Its snapshot goes into the capture's `memory` rows. |
@@ -296,7 +296,7 @@ message Start {
   Options options = 8;                     // hz, threads, ticks_over_ms, wall, timeline, gpu mode, samples on/off
   Settings settings = 9;                   // typed allowlist: view/simulation distance, max players, compression threshold
   GameRules game_rules = 10;               // typed allowlist
-  SunriseOptions sunrise_options = 11;     // typed allowlist of Sunrise switches, boolean or numeric
+  SunriseOptions sunrise_options = 11;     // typed allowlist of client switches, boolean or numeric
   repeated Mod mods = 12;                  // id, version, kind, crate
   bool same_process = 13;                  // the integrated server shares the client's OS process
   uint32 players = 14;
@@ -446,7 +446,7 @@ Notes on fields:
 - `GpuPasses` holds `PassTiming` medians, C's dispatch parts and counters, `parts_mode` and `fragment_unit` (as
   `perf/gpu-pass-detail-output:…/pack_timing.rs:852`), plus adapter, backend and driver. The per-frame GPU time is the
   `frame_gpu_ms_p50` health field.
-  - **As built:** one `GpuPasses` per timer (`source`: Sunrise's own passes or the shader pack's), written at stop
+  - **As built:** one `GpuPasses` per timer (`source`: the renderer's own passes or the shader pack's), written at stop
     from the medians over each timer's last 15 timed frames. A pass has `ms` (unset when only its parts or counters
     were seen), its `parts`, and `GpuCounter`s with the totals, the target's `pixels` and the segments. The device
     carries `fragment_unit` and `fragments_per_pixel` is derived when reading (`query gpu`), so the unit travels
@@ -522,7 +522,7 @@ Notes on fields:
   (`perf/sampler-viewer:crates/sunrise-client/src/game/profile_control.rs:10-12`). Moving to the game home also keeps
   agent runs isolated by their scratch `SUNRISE_HOME`. `SUNRISE_PROFILE=DIR` overrides the folder.
 - **Names:** `profile-<YYYYMMDD-HHMMSS>Z.hzperf` (UTC).
-- **On finish:** saving is local, Open is local, Share is the only upload, and none of the three reads the telemetry switches. An in-game `/profiler stop` saves the file and prints its name (a click opens the folder). Only a build with a captures part (`sunrise-official`: `Hooks::captures`, `sunrise-perf-share`) adds `[Open]` and `[Share]` to that line; they run `/profiler open <id>` and `/profiler share <id>`, `<id>` being the file's stem (no id: the last capture this player saved). Only the client's own buttons and the player's typing reach the local `/profiler`: a server's `run_command` click is sent to the server like any other, and on a server whose command tree has its own `profiler` a typed `/profiler` and its completion are the server's. Open serves the file once on 127.0.0.1 behind a random token and opens the viewer on it (`<viewer>#local=http://127.0.0.1:<port>/<token>`); Share uploads it (§7.3) and prints the link. A build without the part replies "not available in this build" and `profile stop` has no `open_at`. Control-socket, environment and dedicated-console captures print the local path; `sunrise-ctl profile open|share FILE` and `sunrise-perf open|share FILE` do the same from outside. A server capture a Sunrise client asks for arrives in the client's `reports/` and gets the same buttons; a Java client on a Sunrise server gets none, and a plain dedicated server (no captures part, by design) prints the file's path in its log. The viewer and upload addresses are `sunrise-addresses`' `PERF_VIEWER` and `PERF_CAPTURES` (`SUNRISE_PERF_VIEWER`, `SUNRISE_PERF_CAPTURES` override them).
+- **On finish:** saving is local, Open is local, Share is the only upload, and none of the three reads the telemetry switches. An in-game `/profiler stop` saves the file and prints its name (a click opens the folder). Only a build with a captures part (`sunrise-official`: `Hooks::captures`, `sunrise-perf-share`) adds `[Open]` and `[Share]` to that line; they run `/profiler open <id>` and `/profiler share <id>`, `<id>` being the file's stem (no id: the last capture this player saved). Only the client's own buttons and the player's typing reach the local `/profiler`: a server's `run_command` click is sent to the server like any other, and on a server whose command tree has its own `profiler` a typed `/profiler` and its completion are the server's. Open serves the file once on 127.0.0.1 behind a random token and opens the viewer on it (`<viewer>#local=http://127.0.0.1:<port>/<token>`); Share uploads it (§7.3) and prints the link. A build without the part replies "not available in this build" and `profile stop` has no `open_at`. Control-socket, environment and dedicated-console captures print the local path; `sunrise-ctl profile open|share FILE` and `sunrise-perf open|share FILE` do the same from outside. A server capture a Kyorin client asks for arrives in the client's `reports/` and gets the same buttons; a Java client on a compatible server gets none, and a plain dedicated server (no captures part, by design) prints the file's path in its log. The viewer and upload addresses are `sunrise-addresses`' `PERF_VIEWER` and `PERF_CAPTURES` (`SUNRISE_PERF_VIEWER`, `SUNRISE_PERF_CAPTURES` override them).
 - **Retention:** after writing, the game deletes the oldest `profile-*.hzperf` beyond 30 files or 1 GiB in that folder,
   and logs what it deleted. Files that don't match the pattern, for example files the user renamed, are never touched.
   Old `perf-*.json` and `.txt` files are left alone.
@@ -580,16 +580,15 @@ A capture that asks for stack samples where no sampler can start (a platform wit
   the window's sampler claims every opted-in thread, the server thread included, so the server side has no samples of its own.
 - **As built:** `crates/sunrise-client/src/perf_net.rs` is the wire (a `Request` of `Start` or `Stop`, a `Reply` of
   `Started`, `Finished` or `Refused`, and the client's `Link` state) and `game/perf_remote.rs` the server's half. A request
-  is checked where it arrives: the guest must be a Sunrise client (brand `sunrise`) and at operator level 4, else
+  is checked where it arrives: the guest must be a Kyorin client (brand `sunrise`) and at operator level 4, else
   `Denied`; the guest's switches are held to `profile start`'s limits on decode and never carry a file or a GPU switch. A
   `Start` is carried out between two ticks by the server thread (`Target::Own`, trigger `REMOTE`) or by a dedicated
   server's tick loop (`serve_perf_requests`, which maps it to the `sunrise-report` capture); a second one while any
   capture runs, the console's or `profile server` included, gets `AlreadyRunning`. Only the guest that started a
   capture may stop it (`NotRunning` otherwise). The server answers `Started` with its `reports/` file and `Finished` once
   the file is whole, whichever way the capture ended (stop, window or shutdown), and logs `Sunrise: NAME started a server
-  profile (...)` and `Sunrise: NAME's server profile saved to PATH`. The client treats a server as Sunrise when its brand
-  is `sunrise`: `sunrise:block_registry` is only sent when content mods are loaded, so it would miss ordinary Sunrise
-  servers. `profile server start|stop` on such a server waits for those answers (10 s for the first); a bare `profile start`
+  profile (...)` and `Sunrise: NAME's server profile saved to PATH`. The client checks the server
+  brand `sunrise`, not `sunrise:block_registry`. Only servers with content mods send that registry. `profile server start|stop` on such a server waits for those answers (10 s for the first); a bare `profile start`
   also sends `Start` and a refusal becomes the warning `SERVER_NOT_SUNRISE`, `SERVER_DENIED` or `SERVER_ALREADY_RUNNING` in
   the client's file, and `Started` leaves the mark `server_started`. The server's file follows.
   For tests only, `sunrise-ctl lan op NAME LEVEL` sets a connected guest's operator level on a LAN host.
@@ -620,11 +619,11 @@ A capture that asks for stack samples where no sampler can start (a platform wit
 
 ### 4.2 Profiling a dedicated or remote server from a client
 
-1. **Is it Sunrise?** A Sunrise server sends `sunrise:block_registry` during configuration
-   (`crates/sunrise-client/src/lan/conn.rs:1331`), and the client records it (`net.rs:1121`). Without it,
-   `profile server` fails with `this server isn't running Sunrise` (translation key `sunrise.perf.not_sunrise`), and
-   `profile` with no side captures the client only, with that warning.
-2. **Request.** The client sends `Start` options on a Sunrise-only custom payload channel, `sunrise:perf`.
+1. **Compatibility.** The client checks the server brand `sunrise`
+   (`crates/sunrise-sim/src/perf_net.rs`, `is_sunrise`). The block registry is
+   optional. If the brand does not match, `profile server` fails and `profile`
+   with no side captures only the client with a warning.
+2. **Request.** The client sends `Start` options on the custom channel `sunrise:perf`.
 3. **Permission.** The server requires operator level 4, as vanilla's `/perf` does
    (`net/minecraft/server/commands/PerfCommand.java:38`, `Commands.LEVEL_OWNERS`). A LAN host applies the same rule to
    its guests. A refusal replies `Denied`. As vanilla's `commands.perf.alreadyRunning` does, only one server capture
@@ -658,7 +657,7 @@ and versions, function and file base names, and `Mark.name`.
 | World seed, world name, level folder name | not in any message; `settings` is an allowlist without `level-seed`/`level-name` |
 | Entity custom names, sign/book/chat/command text | contexts hold registry ids (entity type, block type), never component data |
 | User paths (home, game dir, working dir) | symbol file names are base names only (as the sampler already does, commit `bd412b6d62`); no paths in `Start` |
-| Environment variables, command line, host name, MAC, serials | `sunrise_options` is an allowlist of Sunrise switches with boolean or numeric values |
+| Environment variables, command line, host name, MAC, serials | `sunrise_options` is an allowlist of client switches with boolean or numeric values |
 | Block coordinates | only chunk coordinates |
 
 Included on purpose: chunk coordinates per dimension, entity and block type names, mod ids and versions. This is spec
@@ -966,7 +965,7 @@ These are spark-style features, plus what `perf/sampler-viewer` already had.
 | Feature | Data |
 |---|---|
 | Health bar: TPS 1/5/15 min, MSPT min/median/p95/max, CPU process and system, memory process/physical/swap, disk, allocator counts (in place of GC) | `history`, `health`, `Start` |
-| Metadata panel: platform, OS, CPU, uptime, capture duration; tabs for memory, network, flags (build features and Sunrise switches), config (`settings`), world, game rules, mods; one tab per side | `Start`, `world`, `net`, `memory` |
+| Metadata panel: platform, OS, CPU, uptime, capture duration; tabs for memory, network, flags (build features and client switches), config (`settings`), world, game rules, mods; one tab per side | `Start`, `world`, `net`, `memory` |
 | Call tree "all": ms per tick, %, self %, samples; single-child chains collapsed (`a > b > c`, expandable); siblings under 0.05% folded into "N smaller"; lazy rendering of expanded rows only | `tree` (as `perf/sampler-viewer:…/viewer.js:62-117`) |
 | Colour by crate: `sunrise_world`, `sunrise_client*`, `sunrise_*`, std/core/alloc, third-party, native mods | `functions.crate` |
 | Group by none/thread/span/entity/block/chunk/dimension; selection: all ticks, slow ticks only, wall running, wall waiting, allocations, live bytes; side and thread pickers | `group`, filters |
@@ -1105,10 +1104,10 @@ prints it, and adds a warning when a budget is exceeded.
 | Q16 | No always-on health file; if ever added, off by default. The in-memory rings stay. |
 | Q17 | `sunrise-report` samples by default; `--no-samples` turns it off. |
 | Q18 | Client captures go to `<game home>/reports/`; retention keeps 30 files or 1 GiB, and renamed files are untouched. |
-| Q19, Q23 | Sunrise's slow-tick and slow-frame span lists leave the log entirely. Vanilla's "Can't keep up!" stays exactly as vanilla prints it. |
+| Q19, Q23 | Kyorin's slow-tick and slow-frame span lists leave the log entirely. Vanilla's "Can't keep up!" stays exactly as vanilla prints it. |
 | Q20 | `tools/bench_stats.py` is dropped. |
 | Q21 | The web UI loads `sunrise-perf` as wasm for reading, queries and statistics; the UI only draws. |
-| Q22, Q24 | `sunrise-ctl profile server\|client`; no side means both, in one capture. A dedicated or remote server needs operator level 4 (as vanilla's `/perf`; this refines Q22's "admin"). The capture is sent back in rate-limited chunks over a Sunrise-only channel, a copy stays in the server's `reports/`, and the server logs who profiled and when. Non-Sunrise servers: "this server isn't running Sunrise". |
+| Q22, Q24 | `sunrise-ctl profile server\|client`; no side means both, in one capture. A dedicated or remote server needs operator level 4 (as vanilla's `/perf`; this refines Q22's "admin"). The capture is sent back in rate-limited chunks over the `sunrise:perf` channel, a copy stays in the server's `reports/`, and the server logs who profiled and when. Other server brands: "this server isn't running Sunrise". |
 | B | `sunrise-perf` is built from source by whoever needs it (agents included); no published dev artifact. |
 | C | The `sunrise-ctl profile` trigger is exposed over MCP (`mcp: true`). |
 | D | `ab_bench.py`'s relaunch mode calls `sunrise-perf diff` instead of the dropped `bench_stats.py`. |

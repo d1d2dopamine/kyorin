@@ -12,10 +12,10 @@ supported, and a saved choice of one falls back to no pack with the same note. T
 ## Trying a pack in the game
 
 Put the pack folder (or its `.zip`) in `shaderpacks/` beside `options.txt` (Open Pack Folder opens it) and pick
-it on Options > Sunrise Settings > Shaders; one runs at a time, and clicking it again turns it off. Its
+it on Options > Kyorin Settings > Shaders; one runs at a time, and clicking it again turns it off. Its
 Shader Options... row opens the picked pack's own settings.
 
-The Shaders page of Sunrise Settings has a Shader pack key for the same pick: press it and the picked pack turns off,
+The Shaders page of Kyorin Settings has a Shader pack key for the same pick: press it and the picked pack turns off,
 press it again and the same pack runs again. It is bound there (click the row, then press a key; Escape unbinds it),
 `K` out of the box, and it is not a vanilla key binding, so rebinding it never turns into another mapping's key.
 Turning off remembers the pick in the Extras settings,
@@ -30,7 +30,7 @@ bumpers step through); deeper screens open from their links, and Escape goes bac
 option's next value, a Shift click or Left the one before, and the options the pack lists in
 `sliders` are sliders. Pointing at one shows what the pack says of it (`option.NAME.comment`); the search finds an
 option on any screen. Shader Options' Undo puts back the pack's options as the screen opened with them (and the
-remembered pick, which the key can change meanwhile); the pick and the Shadow Cache are Sunrise Settings', whose Undo
+remembered pick, which the key can change meanwhile); the pick and the Shadow Cache are Kyorin Settings', whose Undo
 puts them back. Picking away from a pack saves its changed options, as Apply does. A pack's
 options are saved to `shaderpacks/<pack>.txt` (`NAME=value` lines), and the pack loads again with them, with Apply
 (shown while they differ from the saved ones) or on leaving the screen.

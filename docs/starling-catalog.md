@@ -1,4 +1,4 @@
-# The catalog on Starling
+# The catalog in Kyorin
 
 The **Catalog** button finds and installs mods, resource packs and shader packs from inside the game
 (`game/mod_catalog.rs`). The Mods, Resource Packs and Shader Packs pages of Options each have one, and each opens on its

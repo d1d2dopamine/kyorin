@@ -1,17 +1,17 @@
-# Making mods for Starling
+# Making mods for Kyorin
 
-Starling is built on [Sunrise](https://github.com/sunrise-org/sunrise), so its mods are Sunrise mods: the same API,
+Kyorin is built on [Sunrise](https://github.com/sunrise-org/sunrise), so its mods are Sunrise mods: the same API,
 the same `cargo sunrise-mod` tool and the same `.smod` package, published to the same registry. This page is the way
-in for a mod maker who wants the mod to play well on a phone, and to keep it working as Starling updates. Shader and
+in for a mod maker who wants the mod to play well on a phone, and to keep it working as Kyorin updates. Shader and
 resource packs are in [visuals.md](visuals.md).
 
 ## Two kinds of mod
 
 - **Content mods**: blocks, items, recipes, loot, models and textures, as data and assets. Nothing compiles, and
-  they run on every phone Starling runs on.
-- **Native mods**: Rust code that hooks the game, for behaviour data can't describe. On Starling they run on 64-bit
-  ARM phones: the player installs the mod and taps **Options > Mods > Compile**, and Starling's build service makes
-  a library of the game with the mods in it, for that exact Starling. After each Starling update they compile
+  they run on every phone Kyorin runs on.
+- **Native mods**: Rust code that hooks the game, for behaviour data can't describe. On Kyorin they run on 64-bit
+  ARM phones: the player installs the mod and taps **Options > Mods > Compile**, and the configured build service makes
+  a library of the game with the mods in it, for that exact Kyorin build. After each Kyorin update they compile
   again. How that works: [starling-native-mods.md](../starling-native-mods.md).
 
 Use a content mod when it is enough: it works on more phones, needs no Compile and rarely needs a change when the
@@ -44,14 +44,14 @@ or every frame is what players feel:
   frame costs more than one that changes when its value does.
 - **Textures count.** Block textures from mods share the GPU's texture arrays with the resource pack; a weak GPU
   holds about 2048 in all (see [visuals.md](visuals.md#resource-packs)). Keep them 16x or 32x.
-- **Permissions.** A native mod that records sound needs the microphone: Starling finds it in the mod's source, says
+- **Permissions.** A native mod that records sound needs the microphone: Kyorin finds it in the mod's source, says
   which mod wants it and asks the player. Today the microphone is the only permission a mod gets this way.
 
-## Testing on Starling
+## Testing on Kyorin
 
-- Sunrise mods run on the **Starling Preview**, the Starling on Sunrise, from the
-  [releases page](https://github.com/starling-client/starling/releases); it installs beside the release.
-- Open the `.smod` (built by `cargo sunrise-mod build`) with Starling, or install it from the catalog. A native mod
+- Test on the [Kyorin release](https://github.com/d1d2dopamine/kyorin/releases) you intend to support.
+  The [upstream releases](https://github.com/starling-client/starling/releases) are separate builds.
+- Open the `.smod` (built by `cargo sunrise-mod build`) with Kyorin, or install it from the catalog. A native mod
   then needs **Options > Mods > Compile**; a mod that doesn't build is left out while the others play.
 - Turn on the **stats overlay** (FPS, memory and temperature) and play with the mod for ten minutes on a mid-range
   phone, beside a world without it.
@@ -60,16 +60,15 @@ or every frame is what players feel:
 ## Publishing
 
 `cargo sunrise-mod release` publishes the mod to Sunrise's registry ([publishing](../modding/src/how-to/publish.md)),
-and Starling's catalog lists what is there. Then post it in **#p-mods**: what it does, screenshots, whether it is
-a content or a native mod, the phones and Starling version you tested on, the link and the license. A **port** of a
+and Kyorin's catalog lists what is there. Then post it in **#p-mods**: what it does, screenshots, whether it is
+a content or a native mod, the phones and Kyorin version you tested on, the link and the license. A **port** of a
 mod from another loader goes there too, only when the original's license allows it, with credit.
 
-## When Starling updates
+## When Kyorin updates
 
-Each Starling update that moves to a newer Sunrise can change hooks, events and types. **[api-changes.md](api-changes.md)**
-lists, per update, every change to the mod API: what was renamed or removed, what it became, why, and what to
-change in a mod. Native mods are rebuilt for every update anyway (Compile does it on the phone); check the update's
-page for the names your mod uses before you release a new version.
+An upstream engine update can change hooks, events and types. The [upstream API changelog](api-changes.md)
+tracks the Sunrise changes imported by Starling, not Kyorin release numbers. Check the names your mod uses
+against the Kyorin build you target, then recompile and test it before publishing.
 
 Mods made for the older hooks of Horizon and Starling 0.8 are adapted when they compile, as
 [starling-native-mods.md](../starling-native-mods.md#the-build-native_buildsh) describes; a new mod should use

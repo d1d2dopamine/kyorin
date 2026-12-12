@@ -1,4 +1,4 @@
-# Reviewing Sunrise pull requests
+# Reviewing Kyorin pull requests
 
 Review the assigned base and head. Read [CONTRIBUTING.md](CONTRIBUTING.md) and the relevant rules in
 [AGENTS.md](AGENTS.md). Read the whole diff, the changed functions and their callers. Check earlier

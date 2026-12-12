@@ -418,7 +418,7 @@ Polytone config entries, a page per section, with Undo from a snapshot taken whe
    not `options_ui.rs`.
 7. **Delete** the screen's own drawing, scrolling, focus, search and click code.
 
-A screen can host other screens' rows rather than describe them again, as Sunrise Settings
+A screen can host other screens' rows rather than describe them again, as Kyorin Settings
 (`sunrise_ui.rs`) hosts the graphics screen's, the extras' and the pack list's: it keeps those screens
 as fields, takes their `sheets` and re-tags each `Group` and `Row` with its own row id (`Group::map_id`,
 `Row::map_id`), and hands each press, slide and wheel step back to the screen the row came from.
@@ -498,7 +498,7 @@ A screen of two pages or more has a page list down the left, a page under the la
 one with a `heading` has a line over it that starts a section, as Shaders names the picked pack over its
 screens. When the pages don't fit above the foot (`Columns::page_room`):
 
-- A list with no section lines (Sunrise Settings) scrolls: the pages in view stay tabs one under another,
+- A list with no section lines (Kyorin Settings) scrolls: the pages in view stay tabs one under another,
   a scroller beside them shows there is more, the wheel over them moves them a page at a time, and a
   page out of view has no place on the screen (no click, no target). The keys go on past either end of
   the view in list order (Down or Tab from the last page in view, Up or Shift Tab from the first),

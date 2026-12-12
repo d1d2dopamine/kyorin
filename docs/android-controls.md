@@ -1,6 +1,6 @@
 # Android control system
 
-Starling integrates Sunrise Android's control engine and visual editor. Open the
+Kyorin integrates Sunrise Android's control engine and visual editor. Open the
 control hub to select **MCPE** or **GoyControl**, change the movement mode or edit
 a layout. The layout entry in Controls > Touch Controls opens the same visual editor.
 
@@ -16,7 +16,7 @@ inventory controls. GoyControl supports custom static buttons, pass-through,
 swiping, hold/toggle behavior and up to three simultaneous events. MCPE supports
 joystick/crosshair, joystick/tap and D-pad schemes.
 
-The compact Controls page keeps Starling's Bedrock Inventory option. On the
+The compact Controls page keeps Kyorin's Bedrock Inventory option. On the
 main title screen, H and `…` sit below the existing account button; in game they
 keep their original positions. Back retains its original menu behavior.
 
@@ -29,13 +29,13 @@ The original MCPE artwork is downloaded from a pinned manifest with size and
 SHA-256 checks. These files are read as a small disk overlay even when the
 prepared vanilla resource archive predates their download.
 
-Starling's chat shortcuts (history, completion, cursor and paste) and touch slot
+Kyorin's chat shortcuts (history, completion, cursor and paste) and touch slot
 gestures remain available. Inventory Shift/Control include the control system's
 latched modifiers and held custom keys. Foreground/focus changes release touch
 owners through the existing input paths.
 
 This is independent of account management. It uses the current game's settings
-folder; selecting an account does not select a control preset. Existing Starling
+folder; selecting an account does not select a control preset. Legacy
 `touch-layout.json` files are preserved, but are not imported into the new preset
 format automatically.
 
@@ -53,12 +53,12 @@ This preference is saved with the touch settings. When Virtual Mouse is enabled,
 relative pointer without disabling the feature globally.
 
 Inventory follow-up: verify and improve item disposal and creative crafting in
-Starling's custom Bedrock Inventory. These custom inventory workflows are not
+Kyorin's custom Bedrock Inventory. These custom inventory workflows are not
 provided by copying the control layout and must be checked separately from the
 vanilla inventory. The Shift modifier routes slot taps through the normal
 quick-move handler; scrollbar tracks retain direct dragging.
 
-Text input uses Starling's shared focused-field/IME route. Fields with a
+Text input uses Kyorin's shared focused-field/IME route. Fields with a
 TextMirror adapter retain full text/selection synchronization; other fields
 use the native Android
 keyboard through focused-widget reports and the regular text event handlers. Custom mod interfaces must

@@ -1,6 +1,8 @@
-# Kyorin Roadmap & Next Iterations Plan
+# План развития Kyorin
 
-Зафиксированный план дальнейших улучшений **Kyorin** (Android mobile-first форк Starling / Sunrise, 100% ванильный стиль внутри игры, минимализм `Kyorin Slate` в лаунчере, local-first, без читов и без потери качества картинки).
+Этот план относится к **Kyorin для Android**. В игре сохраняем ванильный интерфейс, в лаунчере используем минималистичную тему `Kyorin Slate`. Отчёты бенчмарка храним на устройстве, отправку оставляем за игроком. Цель оптимизации: снизить нагрев без потери качества картинки. Читы в проект не входят.
+
+Kyorin вырос из Android-клиента Starling на базе Sunrise. [План исходного движка](../ROADMAP.md) ведётся отдельно.
 
 ---
 
@@ -9,7 +11,7 @@
 ### Контекст по диагностикам (`0.9.1-dev.18`, Adreno 730)
 - **CPU** имеет огромный запас: `4.7–5.1 ms` на кадр при бюджете `16.67 ms` (даже массовые взрывы TNT не просаживают FPS).
 - **GPU** держится на `11.7–12.4 ms` (~73% постоянной загрузки на `2414×1080` при RD=9 + LOD=24), что за 10–15 минут доводит батарею до `40–41°C` (`thermal status 2–3`) и запускает термальный троттлинг.
-- В сохранённых конфигах пользователей, обновившихся со старого Starling, остались отключёнными `entity_culling: Off`, `particle_culling: Off`, `gpu_culling: Off`, `occlusion_culling: false` (хотя в `Graphics::default()` для чистой установки Android `entity_culling` и `particle_culling` уже `Asynchronous`).
+- В старых настройках, перенесённых из Starling, остались отключёнными `entity_culling: Off`, `particle_culling: Off`, `gpu_culling: Off`, `occlusion_culling: false` (хотя в `Graphics::default()` для чистой установки Android `entity_culling` и `particle_culling` уже `Asynchronous`).
 
 ### План задач
 1. **Безопасное включение Culling по умолчанию + одноразовая миграция конфига (`sunrise-graphics.txt`):**

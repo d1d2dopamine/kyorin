@@ -1,6 +1,14 @@
-# Sunrise documentation
+# Kyorin documentation
 
-To play, use [the launcher](https://github.com/sunrise-org/sunrise-launcher/blob/main/README.md); the project site is [playsunrise.net](https://playsunrise.net). These pages are for developers. What is being done now and next, the work board and how to help: [the hub](https://playsunrise.net/hub) ([ROADMAP.md](../ROADMAP.md), [roadmap/README.md](../roadmap/README.md) for keeping it current).
+For the Android app, start with the [Kyorin README](../README.md), the [Kyorin roadmap](kyorin-roadmap.md) or the [contributor guide](../CONTRIBUTING.md).
+For a repeatable phone test, use [Android Benchmark](android-diagnostics.md#run-benchmark). Its ZIP stays on the device unless you choose to share it.
+
+For content creation, see [mods](creators/mods.md), [visuals](creators/visuals.md) and [the in-game catalog](starling-catalog.md).
+
+## Upstream references
+
+Kyorin builds on Starling and the Sunrise engine. Some guides below also cover desktop tools, servers and release infrastructure that are not part of the Kyorin APK.
+The [desktop launcher](https://github.com/sunrise-org/sunrise-launcher/blob/main/README.md), [project site](https://playsunrise.net), [work board](https://playsunrise.net/hub) and [generated roadmap](../ROADMAP.md) belong to Sunrise. See [the roadmap sources](../roadmap/README.md) for how that index is built.
 
 ## Build and run
 
@@ -24,7 +32,7 @@ To play, use [the launcher](https://github.com/sunrise-org/sunrise-launcher/blob
 - [HDR and render passes](hdr-passes.md): what a pass on the world's picture (upscaling, anti-aliasing, frame generation, post effects, captures) keeps so HDR works, and how to check it.
 - [Realms availability](realms-availability.md): vanilla's check that this client may use Realms, the five results, how a screen reads it (one `Pending`, kept), its caching, and how to test a consumer.
 - [Server against Pumpkin](performance/server-vs-pumpkin.md): Sunrise's server and Pumpkin (Rust) under the same bots at 0, 20, 60 and 100 players: tick time, CPU, memory, chunks, join; where Sunrise loses, and how to run it again.
-- [Benchmark](benchmark.md): Sunrise against vanilla 26.3 and vanilla with performance mods, on the same machine, world, path and settings: what is measured, how it is kept fair, how to reproduce it.
+- [Desktop benchmark](benchmark.md): Sunrise against vanilla 26.3 and vanilla with performance mods, on the same machine, world, path and settings: what is measured, how it is kept fair, how to reproduce it.
 - [Extras](extras.md): optional conveniences (dynamic lights, inventory controls, auto-reconnect), all off by default.
 - [Forking](forking.md): this fork's permanent extras exclusions, independent build features and always-available mod management.
 - [Narrator](narrator.md): vanilla's text-to-speech (Ctrl+B): the voices per platform, how screens record what they narrate, `sunrise-ctl narration`, and where it still differs from vanilla.
@@ -35,13 +43,13 @@ To play, use [the launcher](https://github.com/sunrise-org/sunrise-launcher/blob
 - [Launcher](https://github.com/sunrise-org/sunrise-launcher/blob/main/README.md): installs, updates and starts builds; its CLI and MCP server; releasing it.
 - [Versioning](versioning.md): how releases are numbered from 0.2 (`v0.2.x`, `launcher@0.2.x`), and how installs from before 0.2 get there.
 - [Resource packs](resource-packs.md): everything a 26.3 resource pack can change, whether Sunrise honours it, and the proof.
-- [Sunrise sends nothing](telemetry.md): no telemetry; crash, benchmark and bug reports stay local files.
-- [Benchmark report format](benchmark-report.md): the versioned JSON every benchmark writes (game, launcher, `tools/perf_bench.py`) and the local log.
+- [Desktop data collection](telemetry.md): the desktop `--benchmark` command can upload a report with separate consent. This is not the Android Benchmark.
+- [Benchmark report format](benchmark-report.md): the desktop report and the separate on-device Android ZIP.
 - [Hot-path performance trends](hot-path-trends.md): the main-only job that counts instructions and allocations of the tick, commands, chunk saving and mod dispatch on fixed workloads, and where its trend page is.
 - [Security](security.md): how Sunrise protects code, CI and automatic releases against untrusted input while work is performed by AI agents.
 - [Known issues](known-issues.md): player-facing issues listed in each game release and removed as pull requests fix them.
 - [Sunrise APIs](api/README.md): every surface other programs build on (mods, shaders, agent control, servers, the launcher, data formats), each with its guide, generated reference, stability and changelog, and the [stability and versioning policy](api/stability.md).
-- Menus: every screen is vanilla's (title, world list, create world, multiplayer, options, pause), except Sunrise's graphics settings, drawn in the design system's Blocks palette. Sunrise's own settings hang off vanilla's Options the way mods add theirs, each in one place: **Video Settings...** is vanilla's, **Sunrise Settings...** is one screen of pages (the graphics settings with every video option, the graphics extras and the shader packs; the resource packs' options; Gameplay, the extras; Tools, opening AI Agent; Extras, opening registered settings pages), **Controls → Controller Settings...** the controller settings screen in the same style, and **Mods...** and **Sunrise Settings...** take the last two slots of the Options grid. The title screen's and pause menu's Friends buttons open Join a Friend and Play with Friends ([play-with-friends.md](play-with-friends.md)).
+- Menus: every screen is vanilla's (title, world list, create world, multiplayer, options, pause), except Kyorin's graphics settings, drawn in the design system's Blocks palette. Kyorin's settings open from vanilla's Options the way mods add theirs, each in one place: **Video Settings...** is vanilla's, **Kyorin Settings...** is one screen of pages (the graphics settings with every video option, the graphics extras and the shader packs; the resource packs' options; Gameplay, the extras; Tools, opening AI Agent; Extras, opening registered settings pages), **Controls → Controller Settings...** the controller settings screen in the same style, and **Mods...** and **Kyorin Settings...** take the last two slots of the Options grid. The title screen's and pause menu's Friends buttons open Join a Friend and Play with Friends ([play-with-friends.md](play-with-friends.md)).
 
 ## Launcher and platforms
 
