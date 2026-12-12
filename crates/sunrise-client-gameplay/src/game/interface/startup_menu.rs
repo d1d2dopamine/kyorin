@@ -692,6 +692,7 @@ impl Loading {
                     self.menu.options_open = false;
                     sunrise_client::benchmark::mobile::request();
                 }
+                Event::DiagnosticsBenchmarkDetails => super::diagnostics::toggle_benchmark_details(),
                 Event::DiagnosticsRuns => {
                     #[cfg(target_os = "android")]
                     crate::android::show_benchmarks();
@@ -1555,6 +1556,11 @@ impl Loading {
 
     pub fn draw_menu(&mut self, batch: &mut HudBatch) {
         self.menu.options.diagnostics_status = super::diagnostics::status();
+        #[cfg(target_os = "android")]
+        {
+            self.menu.options.benchmark_details =
+                sunrise_client::benchmark::mobile::detail_enabled();
+        }
         if let Some(r) = &self.renderer {
             self.menu
                 .options

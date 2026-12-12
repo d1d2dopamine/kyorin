@@ -8,6 +8,8 @@
   "starling.credits.sunrise": "На основе Sunrise от Ludovic Marie и участников Sunrise, лицензия MIT",
   "starling.diagnostics.title": "Диагностика",
   "starling.diagnostics.notice": "Отчёты локальные. Проверьте перед отправкой.",
+  "kyorin.benchmark.details_on": "Подробный бенчмарк: Вкл",
+  "kyorin.benchmark.details_off": "Подробный бенчмарк: Выкл",
   "kyorin.benchmark.start": "Запустить Benchmark",
   "kyorin.benchmark.saved": "Сохранённые бенчмарки",
   "kyorin.benchmark.flight": "Полёт",

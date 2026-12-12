@@ -523,6 +523,8 @@ impl crate::game::ClientGame<'_> {
 #[cfg(feature = "client")]
 impl ApplicationHandler for crate::game::ClientGame<'_> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(target_os = "android")]
+        sunrise_client::benchmark::mobile::reload_detail_setting();
         if let Some(window) = &self.client.window.0 {
             // Back from the background (Android): the same window, a new native surface.
             let size = window.inner_size();

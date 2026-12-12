@@ -1882,6 +1882,7 @@ pub enum OptionsTransition {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Act {
     DiagnosticsBenchmark,
+    DiagnosticsBenchmarkDetails,
     DiagnosticsRuns,
     DiagnosticsExport,
     DiagnosticsOpen,
@@ -2061,6 +2062,7 @@ fn matches_focus(id: &FocusId, i: usize, wd: &Widget) -> bool {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     DiagnosticsBenchmark,
+    DiagnosticsBenchmarkDetails,
     DiagnosticsRuns,
     DiagnosticsExport,
     DiagnosticsOpen,
@@ -2272,6 +2274,7 @@ pub struct OptionsUi {
     /// The AI Agent page's status lines (set by the game while it shows).
     pub agent_status: Vec<String>,
     pub diagnostics_status: Vec<String>,
+    pub benchmark_details: bool,
     /// Starling's performance test on the Diagnostics page (game/starling/perf_lab.rs): its
     /// switches' labels, each a button (`Event::PerfLab` with its index), and the lines after
     /// them. Empty: no test section.
@@ -2399,6 +2402,7 @@ impl Default for OptionsUi {
             calibration_window: None,
             agent_status: Vec::new(),
             diagnostics_status: Vec::new(),
+            benchmark_details: false,
             perf_lab: Vec::new(),
             perf_lab_notes: Vec::new(),
             calibrate_notes: Vec::new(),
@@ -3289,6 +3293,21 @@ impl OptionsUi {
                     #[cfg(target_os = "android")]
                     Row::Buttons(
                         button(0.0, 0.0, 310.0, tr("kyorin.benchmark.saved"), Act::DiagnosticsRuns),
+                        None,
+                    ),
+                    #[cfg(target_os = "android")]
+                    Row::Buttons(
+                        button(
+                            0.0,
+                            0.0,
+                            310.0,
+                            tr(if self.benchmark_details {
+                                "kyorin.benchmark.details_on"
+                            } else {
+                                "kyorin.benchmark.details_off"
+                            }),
+                            Act::DiagnosticsBenchmarkDetails,
+                        ),
                         None,
                     ),
                     Row::Buttons(
@@ -4899,6 +4918,7 @@ impl OptionsUi {
                         Act::ElySkinSite => self.skin.actions.push(SkinAction::ElySite),
                         Act::ToggleRecording => events.push(Event::ToggleRecording),
                         Act::DiagnosticsBenchmark => events.push(Event::DiagnosticsBenchmark),
+                        Act::DiagnosticsBenchmarkDetails => events.push(Event::DiagnosticsBenchmarkDetails),
                         Act::DiagnosticsRuns => events.push(Event::DiagnosticsRuns),
                         Act::DiagnosticsExport => events.push(Event::DiagnosticsExport),
                         Act::DiagnosticsOpen => events.push(Event::DiagnosticsOpen),
@@ -6256,6 +6276,7 @@ impl OptionsUi {
                         Act::CopyAgentDetails => events.push(Event::CopyAgentDetails),
                         Act::ToggleRecording => events.push(Event::ToggleRecording),
                         Act::DiagnosticsBenchmark => events.push(Event::DiagnosticsBenchmark),
+                        Act::DiagnosticsBenchmarkDetails => events.push(Event::DiagnosticsBenchmarkDetails),
                         Act::DiagnosticsRuns => events.push(Event::DiagnosticsRuns),
                         Act::DiagnosticsExport => events.push(Event::DiagnosticsExport),
                         Act::DiagnosticsOpen => events.push(Event::DiagnosticsOpen),

@@ -260,7 +260,7 @@ impl crate::game::ClientGame<'_> {
                 folder,
                 requested: Instant::now(),
                 started: None,
-                capture: Capture::default(),
+                capture: Capture::with_details(mobile::detail_enabled()),
                 event: 0,
                 replies: vec![],
                 cancelled: false,
@@ -472,6 +472,14 @@ impl crate::game::ClientGame<'_> {
             player.fall_distance = 0.;
             player.flying = true;
             self.common.previous_position = at;
+            if let Some(run) = self.client.perf_lab.run.as_mut() {
+                run.capture.record_camera(ms, || {
+                    (
+                        self.client.pending_uploads.0.len(),
+                        self.client.streaming.terrain_loading(),
+                    )
+                });
+            }
         }
     }
 

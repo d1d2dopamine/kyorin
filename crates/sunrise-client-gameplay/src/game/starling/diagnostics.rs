@@ -64,6 +64,11 @@ impl crate::game::ClientGame<'_> {
 
     pub(super) fn poll_diagnostics(&mut self) {
         self.client.chat_ui.options.diagnostics_status = status();
+        #[cfg(target_os = "android")]
+        {
+            self.client.chat_ui.options.benchmark_details =
+                sunrise_client::benchmark::mobile::detail_enabled();
+        }
         if let Some(r) = &self.client.renderer.0 {
             self.client
                 .chat_ui
@@ -198,6 +203,13 @@ pub(super) fn status() -> Vec<String> {
         lines.push(lang::get(key));
     }
     lines
+}
+
+pub(super) fn toggle_benchmark_details() {
+    use sunrise_client::benchmark::mobile;
+    if mobile::set_detail_enabled(!mobile::detail_enabled()).is_err() {
+        benchmark_notice("starling.diagnostics.failed");
+    }
 }
 
 pub(super) fn benchmark_notice(key: &'static str) {

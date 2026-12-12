@@ -65,6 +65,8 @@
   "starling.credits.horizon": "Built on Horizon by Ludovic Marie and the Horizon contributors, MIT License",
   "starling.diagnostics.title": "Diagnostics",
   "starling.diagnostics.notice": "Reports stay on this device. Review before sharing.",
+  "kyorin.benchmark.details_on": "Detailed benchmark: On",
+  "kyorin.benchmark.details_off": "Detailed benchmark: Off",
   "kyorin.benchmark.start": "Run Benchmark",
   "kyorin.benchmark.saved": "Saved benchmarks",
   "kyorin.benchmark.flight": "Flight",

@@ -599,6 +599,7 @@ impl crate::game::ClientGame<'_> {
                 Event::DiagnosticsBenchmark => {
                     sunrise_client::benchmark::mobile::request();
                 }
+                Event::DiagnosticsBenchmarkDetails => super::diagnostics::toggle_benchmark_details(),
                 Event::DiagnosticsRuns => {
                     #[cfg(target_os = "android")]
                     crate::android::show_benchmarks();

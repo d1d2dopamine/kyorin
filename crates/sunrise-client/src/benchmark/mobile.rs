@@ -8,6 +8,10 @@ use std::time::{Duration, Instant};
 use sunrise_client_render::gfx::WaitPhases;
 use zip::{ZipWriter, write::SimpleFileOptions};
 
+#[path = "details.rs"]
+mod details;
+pub use details::{detail_enabled, reload_detail_setting, set_detail_enabled};
+
 static REQUESTED: AtomicBool = AtomicBool::new(false);
 pub fn request() {
     REQUESTED.store(true, Ordering::Release);
@@ -65,6 +69,7 @@ struct SlowInterval {
 
 #[derive(Default)]
 pub struct Capture {
+    scenes: Option<details::Scenes>,
     frames: Vec<Frame>,
     last_redraw: Option<(RedrawTiming, Option<f32>, Option<WaitPhases>)>,
     slow_intervals: Vec<SlowInterval>,
@@ -143,6 +148,9 @@ impl Capture {
         }
         self.last_redraw = None;
         frame.thermal_status = frame.thermal_status.filter(|&status| status >= 0);
+        if let Some(scenes) = &mut self.scenes {
+            scenes.recorded(self.frames.len(), &frame);
+        }
         self.frames.push(frame);
         true
     }
@@ -189,15 +197,17 @@ impl Capture {
             "battery_delta_basis":"battery_max_c",
             "coverage_note":"Battery and thermal status frame counts include cached readings, not independent samples. Battery delta compares the two 45-second peaks, not the first and last readings of the run.",
             "warm_minus_cold_gpu_ms":delta("gpu_ms"),"warm_minus_cold_battery_c":delta("battery_max_c")});
-        Ok(
-            json!({"schema":1,"route":1,"version":version,"source_commit":option_env!("SUNRISE_ANDROID_BUILD_COMMIT"),
+        let mut summary = json!({"schema":1,"route":1,"version":version,"source_commit":option_env!("SUNRISE_ANDROID_BUILD_COMMIT"),
             "source_dirty":option_env!("SUNRISE_ANDROID_BUILD_DIRTY"),"device":device,"graphics":graphics,
             "seed":super::SEED,"duration_ms":elapsed_ms,"planned_duration_ms":DURATION_MS,"stages":stages,"overall":metrics(&self.frames),
             "slow_intervals":self.slow_intervals,
             "renderer_wait_note":"renderer_wait_phases splits renderer_wait_ms, not extra time. Landing includes previous submission, device polling and preparation. Queue counts separately recorded submit-thread waits. Acquire and present are wall scopes, not pure GPU times. async_submit means handed to the submit thread; its present is unmeasured (null). No isolated poll or submit duration. async_submit_after is the path of frame_index, rendered after the interval. Compare with previous.renderer_wait_phases.async_submit only when both are known. A change does not explain the stall.",
             "interval_note":"Up to 16 longest intervals above 33.33 ms. frame_index is zero-based in frames.jsonl. frame_ms ends at redraw entry; t_ms and cpu_ms are sampled after rendering. previous is the preceding same-stage redraw if matched, otherwise null. cpu_ms is wall time minus renderer_wait_ms. update_wall_ms and tick_wall_ms are wall phases within that redraw. interval_thread_cpu_ms measures redraw-thread CPU between redraw starts, including work outside those phases. It can overlap renderer waits; do not sum these fields or infer the cause of a stall.",
-            "thermal_comparison":comparison,"note":"GPU timestamps can lag; null means unavailable. Temperatures are sampled, not measured per frame. Delta also reflects terrain cache and other changes. latest.log records only benchmark stage timings and frame counts."}),
-        )
+            "thermal_comparison":comparison,"note":"GPU timestamps can lag; null means unavailable. Temperatures are sampled, not measured per frame. Delta also reflects terrain cache and other changes. latest.log records only benchmark stage timings and frame counts."});
+        if let Some(scenes) = &self.scenes {
+            scenes.append(&mut summary);
+        }
+        Ok(summary)
     }
 
     /// Finalization runs on a worker, with no writes to the selected world's directory.
@@ -693,5 +703,53 @@ mod tests {
                 .windows(2)
                 .all(|pair| pair[0].frame_index < pair[1].frame_index)
         );
+    }
+
+    #[test]
+    fn only_detailed_captures_sample_camera_transitions_and_queue_progress() {
+        let mut cap = Capture::with_details(true);
+        assert!(cap.details_enabled());
+        let mut plain = Capture::default();
+        for t in [
+            0, 15_007, 30_005, 45_004, 60_000, 120_036, 180_000, 240_001, 255_020, 270_355,
+        ] {
+            plain.record_camera(t, || panic!("ordinary captures never query queues"));
+            cap.record_camera(t, || (12, true));
+            cap.record_camera(t + 1, || panic!("only sample the first camera application"));
+            for c in [&mut plain, &mut cap] {
+                assert!(c.record(frame(t + 3, 10.)));
+            }
+            cap.record_camera(t + 501, || (4, false));
+            assert!(cap.record(frame(t + 505, 10.)));
+        }
+        let summary = |c: &Capture| c.summary("v", &Value::Null, &Value::Null, 285_001).unwrap();
+        assert!(summary(&plain).get("scene_transitions").is_none());
+        let full = summary(&cap);
+        let rows = full["scene_transitions"].as_array().unwrap();
+        assert_eq!(rows.len(), 10);
+        assert_eq!(rows[5]["scheduled_ms"], 120_000);
+        assert_eq!(rows[5]["camera_ms"], 120_036);
+        assert_eq!(rows[5]["frame_index"], 10);
+        assert_eq!(rows[5]["t_ms"], 120_039);
+        assert_eq!(rows[5]["pending_uploads"], 12);
+        assert_eq!(rows[5]["after_500ms"]["pending_uploads"], 4);
+        assert_eq!(rows[9]["after_500ms"]["camera_ms"], 270_856);
+        assert!(serde_json::to_vec_pretty(&full).unwrap().len() < 131_072);
+    }
+
+    #[test]
+    fn a_missed_cut_does_not_claim_the_next_rendered_frame() {
+        let mut cap = Capture::with_details(true);
+        cap.record_camera(0, || (0, false));
+        cap.record_camera(30_004, || (2, true));
+        assert!(cap.record(frame(30_010, 10.)));
+        let mut summary = Value::Null;
+        cap.scenes.unwrap().append(&mut summary);
+        let rows = summary["scene_transitions"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0]["t_ms"].is_null());
+        assert!(rows[0]["after_500ms"].is_null());
+        assert_eq!(rows[1]["scheduled_ms"], 30_000);
+        assert_eq!(rows[1]["frame_index"], 0);
     }
 }
