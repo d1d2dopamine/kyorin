@@ -1,14 +1,53 @@
 # Android control system
 
-Kyorin integrates Sunrise Android's control engine and visual editor. Open the
-control hub to select **MCPE** or **GoyControl**, change the movement mode or edit
-a layout. The layout entry in Controls > Touch Controls opens the same visual editor.
+## Open a world or join a server
 
-The editor supports moving and resizing controls, independent dimensions,
-component properties, colors, borders, shapes, labels and event bindings. It has
-undo/redo, visibility controls and a save/back confirmation. Presets keep their
-names, descriptions and separate MCPE/GoyControl layouts under `controls/`;
+Tap the name of a playable world, saved server or LAN game once to open it.
+To select a world or saved server without opening it, tap **…** at the right
+of the row or hold the row for half a second. You can then use **Edit** or
+**Delete** where available. If the list changes under your finger, lift it
+and tap the entry again.
+
+## Make your own button layout
+
+Open **Home → Edit HUD** in the launcher. Tap a button to select it, drag
+it to move it, or drag an edge or corner to resize it. **Props** changes
+its appearance and actions. If the screen rotates during a drag, only that
+unfinished move is cancelled.
+
+Tap **Save** on the floating toolbar, then choose what to keep:
+
+- **Keep the original:** Under **Option B**, enter a new preset name
+  and an optional description. Tap **Create New Preset & Save** to use
+  the copy. Closing the keyboard doesn't save the layout.
+- **Update the current preset:** Tap **Replace & Save**. You can't
+  overwrite the default preset.
+- **Keep editing:** Tap **Cancel** to return to the canvas.
+- **Leave without saving:** Tap **Discard & Exit**. From the canvas,
+  **Back → Discard** does the same thing.
+
+On a narrow screen (for example, 320 dp wide), **Save** can be partly
+off-screen. Tap the icon at the left of the toolbar and choose
+**Save Preset (Replace / Save As...)** to open the same dialog.
+
+To copy or rename a saved preset without moving any buttons, open
+**Settings → Controls** and select the preset. Tap **Copy Preset** or,
+for a custom preset, **Edit (Pencil)**. Enter the name, press **Enter**,
+edit the description and press **Enter** again to save.
+
+**MCPE** and **GoyControl** keep separate presets under `controls/`.
 `sunrise-touch.json` keeps the active selection.
+
+## Aim while holding a button
+
+A quick tap on **Jump** shouldn't turn the camera, even if your thumb
+shifts slightly. To turn while jumping, use crosshair mode and enable
+**Look while interacting** in the control hub's **Aiming** tab. Hold
+**Jump** and slide your thumb, or aim with a second finger. The same
+setting lets you drag to look while attacking, placing blocks or using
+an item.
+
+## Other control options
 
 The control hub includes movement and joystick configuration, aiming and axis
 sensitivity, virtual pointer settings, gyroscope settings, button behavior and
@@ -21,9 +60,8 @@ main title screen, H and `…` sit below the existing account button; in game th
 keep their original positions. Back retains its original menu behavior.
 
 **360-degree movement** is available in H → Controls and is off by default.
-With it off, touch movement uses Java directional sectors. **Look while
-interacting** applies to both attacking and use/place gestures. Vertical swipes
-starting on hub sliders scroll the pane; horizontal drags adjust their values.
+With it off, touch movement uses Java directional sectors. Swipe up or down
+on a slider to scroll the pane, or drag sideways to adjust the value.
 
 The original MCPE artwork is downloaded from a pinned manifest with size and
 SHA-256 checks. These files are read as a small disk overlay even when the

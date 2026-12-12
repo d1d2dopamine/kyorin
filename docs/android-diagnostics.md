@@ -1,24 +1,31 @@
 # Android diagnostics
 
-Use **Benchmark** to repeat a fixed workload. Use **Quick diagnostics (logs +
-hardware)** to investigate a problem in your own game. These are separate ZIPs.
-Neither action sends a report to anyone.
+- **Compare two builds:** run [Benchmark](#run-benchmark). It follows the same
+  route in a temporary world each time.
+- **Catch a stutter in your own world:** [record your play](#record-a-problem-during-play).
+  Start before the problem happens, then stop and save the ZIP in the game.
+
+These produce separate ZIPs. Kyorin does not upload either archive automatically.
 
 ## Run Benchmark
 
 Finish installing the game first. The launcher checks for a Microsoft account
-that owns Minecraft: Java Edition. If you are playing, return to the title
-screen. The test creates a temporary world with a fixed seed, not a copy of
-your save.
+that owns Minecraft: Java Edition. If you're playing, return to the title
+screen. The test uses a fixed seed and leaves your saves alone.
 
-- **Launcher:** tap **Benchmark** on the home page, or open **Settings →
-  Diagnostics** and tap **Benchmark**.
+- **Launcher:** choose **Home → Benchmark**, or **Settings → Diagnostics**
+  and tap **Run test** beside **Benchmark**.
 - **Title screen:** open **Options → Diagnostics → Run Benchmark**.
+
+For extra detail, open **Details** under **Diagnostics** before starting and
+turn on **Detailed benchmark**. This adds snapshots of camera changes, terrain
+loading and temperature readings where available. It doesn't record your own
+world or turn on GPU profiling.
 
 Keep Kyorin in the foreground. The timer starts when the world is ready.
 The route takes 4 minutes 45 seconds, plus loading and cleanup. Each of the
 first four stages lasts a minute: flight, TNT, a crowd of mobs, then a forest.
-The last 45 seconds repeat the opening flight.
+The last 45 seconds repeat the first 45 seconds of flight.
 
 Tap **Cancel** to stop. Losing focus, suspending the app or reaching Android
 thermal status 4 (critical) or higher also cancels the test. A cancelled run
@@ -27,10 +34,11 @@ control flight cannot produce a complete report.
 
 ## Read or share a result
 
-Open **Saved benchmarks** under **Options → Diagnostics** on the title screen,
-or use the **ZIP** button beside **Saved benchmarks** in launcher settings.
-Select a run to **Save ZIP**, **Share ZIP** or **Delete** it. Review the device
-details and graphics settings before sharing.
+**Saved benchmarks** opens when a run finishes. To return later, use
+**Options → Diagnostics → Saved benchmarks** on the title screen, or open
+**Settings → Diagnostics** in the launcher and tap **Results** beside
+**Saved tests**. Select a run, then **Save ZIP**, **Share ZIP** or **Delete**.
+Review the device details and graphics settings before sharing.
 
 - `benchmark-summary.json` contains settings, stage results and the comparison
   between flights. `duration_ms` is elapsed time at the finish;
@@ -40,32 +48,58 @@ details and graphics settings before sharing.
 - `latest.log` in this ZIP contains only benchmark stage times and frame counts.
   The separate diagnostic ZIP can include text from your game logs.
 
-Compare runs on the same phone with the same frame cap, graphics settings,
-power mode and similar starting battery temperature. A negative
-`thermal_comparison.warm_minus_cold_fps` means the final flight ran more slowly.
-It does not prove thermal throttling. Check the Android thermal status and
-frame times too. Battery temperature is not CPU temperature, and the second
-flight can reuse terrain that the first flight had to load.
+Compare builds on the same phone with the same graphics settings, frame cap,
+power mode and charging state. Start at similar battery temperatures. Compare
+the first 45 seconds of flight with the last 45, not the whole opening minute.
+A negative `thermal_comparison.warm_minus_cold_fps` means the return flight
+was slower. Check frame times and Android's thermal status too: the second
+flight can reuse terrain, and a slowdown alone doesn't prove overheating.
+
+`warm_minus_cold_battery_c` compares the **peak battery temperature** in each
+of those two windows, not the first and last readings of the run. The battery
+sensor doesn't measure the CPU or the phone's surface. Several frames can
+share one reading. Missing readings are unknown, not zero.
 
 ## Record a problem during play
 
-Open **Options → Diagnostics**. To export from the launcher instead, use
-**Settings → Diagnostics → Export ZIP** for the selected instance.
+1. Open **Options → Diagnostics** in the game. Tap **Start recording** and
+   check that **Recording** shows elapsed time. If the timer is already
+   running, you're recording.
+2. Return to your world. Play for a few seconds, then repeat the movement
+   that triggers the stutter, such as a fast turn while flying.
+3. Go back to **Options → Diagnostics** and tap **Stop and save ZIP** once.
+   Wait for **Exporting report…** to finish. Kyorin writes the last samples
+   before opening Android's share sheet. You can dismiss it without sending
+   anything. To share later, choose **Details → Share latest diagnostic ZIP**.
 
-- **Start / stop performance recording** records one-second summaries of frame,
-  CPU and GPU durations, frame phases, slow frames and named CPU/worker stages.
-  Samples include memory, thermal data when available, streaming queues, rendering
-  counters and the current graphics adapter. Stop recording when you have reproduced the problem.
-- **Toggle detailed GPU profiling** enables the existing renderer's pass timers.
-  The report includes p50/p95/p99/max and completed sample counts from their
-  rolling 15-sample window. It adds overhead and requires GPU timestamp support;
-  absent timings mean unavailable data, not zero cost. Readback is asynchronous.
-- **Quick diagnostics (logs + hardware)** includes bounded excerpts from
-  `logs/latest.log`, `logs/previous.log` and crash reports, session checkpoints,
-  Android exit history and retained performance reports. It uses the same logger
-  and panic reporter as the game.
-- **Share latest diagnostic ZIP** opens Android's share chooser for that ZIP only.
-  It grants read access to that file, never to the app's data folder.
+To start at launch, turn on **Settings → Diagnostics → Record on Play** in
+the launcher. **Recording on next Play** means the recorder is scheduled,
+not running. Start the game and check the timer there. **GPU profiling** in
+**Settings → Experimental** can also start a recording on launch. **Export ZIP**
+in the launcher collects logs and available recordings; it doesn't start a
+recording or include Benchmark results.
+
+For extra GPU timings, use **Details → Toggle detailed GPU profiling** in
+the game. This can start recording if it isn't already running. It adds
+overhead and requires GPU timestamp support. Leave it off for a baseline.
+
+The `sunrise-performance-*.jsonl` files contain roughly one-second summaries
+of frame times, CPU and GPU work, memory and available thermal readings.
+For a fair comparison, repeat the same route and camera turns in the same
+world with the same profiling options.
+
+If the timer has stopped, **Details → Export logs and available recordings**
+creates a fresh ZIP. It may include older recordings. In `manifest.json`,
+check `performance_recording.last_attempt_this_process.sample_rows` for the
+latest attempt in this game process. A positive count means the ZIP contains
+samples from that attempt. After a restart, the exporter can't identify the
+previous attempt this way. `perf-sessions.json` summarizes multiple
+launches and may cover other profiles. It is not a timeline of this session.
+
+## Startup and crash reports
+
+Diagnostic ZIPs can include excerpts from game logs, crash reports, Android
+exit history and retained performance recordings. Review them before sharing.
 
 The session checkpoint records startup/menu/world-loading/in-world phases and
 memory. A missing clean-exit marker indicates an interrupted process, which can
@@ -111,9 +145,9 @@ complete rows; the manifest identifies truncated or omitted inputs.
 
 The exporter excludes account files, worlds and configuration and redacts known
 credential/address patterns. Review the resulting archive before sharing because
-arbitrary third-party log text cannot be guaranteed free of private data. Nothing
-is uploaded automatically. CPU spans nest, worker totals overlap and GPU timings
-arrive late: these numbers identify correlations, not proof of lock contention.
+arbitrary third-party log text cannot be guaranteed free of private data. CPU spans
+nest, worker totals overlap and GPU timings arrive late: these numbers identify
+correlations, not proof of lock contention.
 
 Kyorin adapts the diagnostics, exit history, tombstone parser and performance
 recorder from Sunrise Android.

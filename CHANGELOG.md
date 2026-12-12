@@ -1,0 +1,40 @@
+# Changelog
+
+## 2026-12-12: Android controls and launcher preview
+
+APK source: [`2c658569`](https://github.com/d1d2dopamine/kyorin/commit/2c65856978c73da0256572e6a7e58203e8d5c52c). [Compare with `4867d865`, the previous signed dev build](https://github.com/d1d2dopamine/kyorin/compare/4867d8657e1237366c14bbaefdc28bd2225a7c13...2c65856978c73da0256572e6a7e58203e8d5c52c) (103 commits). The per-commit test APK uses a different signing path from a release build.
+
+### Launcher
+
+- Home, Library, Skins and Settings have separate tabs: at the bottom in portrait and at the top in landscape. Home shows the current profile and the action that makes sense next: install the game, play or try again. Edit HUD is on Home, and all eight settings categories fit in the compact landscape layout.
+- The launcher has its own English and Russian setting. Changing it leaves Minecraft's language alone. The setup and sign-in screens explain which action comes next.
+- Library shows files on shorter screens instead of filling the space with a toolbar. Switch folders from the folder name and use More for file actions. File name fields, confirmation and cancellation stay above the keyboard in the tested layouts.
+
+### Touch and text
+
+- Tap a world, saved server or LAN game once to open it. Hold a row to select it, or use **…** beside a saved world or server to edit it. If a list update replaces the entry under your thumb, lifting your finger won't open the replacement.
+- A short tap on Jump or another action button leaves the camera still. Hold the button and deliberately move your finger to turn. A second finger can still look around without taking over a mining action already held by the first one.
+- Swiping through the Creative item list no longer picks up an item when the swipe starts sideways. Starting a new touch after Android takes focus should no longer inherit the previous finger. These changes apply to touch, not desktop mouse clicks.
+- Touch controls can fade when idle if you enable that option.
+- In the [HUD editor](docs/android-controls.md), moving a control edits a draft. You can save a separate copy or leave without changing your layout, even after typing a name. An interrupted drag rolls back that movement, and ordinary taps don't move the buttons.
+- Back closes the in-game keyboard before leaving the field. Obscured fields and their tap targets move above the keyboard. Quick reopen keeps the last edit in the same chat draft, repeated Enter doesn't send twice, and inserting an emoji near the chat limit keeps the existing end of the message.
+
+### Setup and recovery
+
+- Setup remembers whether you wanted to go straight into Minecraft or return to Home. An early loading error offers Retry again, and a failure to load setup artwork falls back to the built-in controls.
+- If a prepared-resource update is interrupted, the installer can restore the previous files. Setup and ZIP import won't replace a folder recognized as a world or profile with game resources.
+- Enabling launch sounds or touch feedback offers a preview. An incomplete sound repair no longer marks the sound files ready; it can be retried.
+
+### Frame pacing and reports
+
+- Kyorin skips obsolete terrain jobs when you leave an area or edit the same section again. It avoids repeated thumbnail work and stops asking for frames for hidden windows and some unchanged screens. FPS-limit changes count from the last actual frame wake to avoid bunching frames, and the world view uses the new screen dimensions after rotating the phone in the background.
+- On Android, automatic GPU culling only tries the path it can actually use. A failed trial is remembered instead of being repeated on the next launch.
+- The Android heat guard caps gameplay at 45 FPS for severe heat and 30 FPS for critical heat, provided your selected limit isn't already lower. It checks again when you return to play and keeps the previous limit if a reading fails. Hidden launcher status rows don't keep scanning sensors. A missing battery reading stays missing instead of using a CPU or skin reading in its place.
+- [Benchmark](docs/android-diagnostics.md) runs five stages in a separate world, including the same flight at the beginning and the end. Detailed mode adds bounded terrain and temperature information. The result is a ZIP you can review before sharing.
+- To capture your own scene, start a performance recording and use **Stop and save ZIP** when done. Time-limited recordings finish writing off the render thread. Exports distinguish a current recording from old history, keep complete sample rows and separate recordings by profile.
+
+### Testing and known limits
+
+- The [arm64-v8a test APK](https://github.com/d1d2dopamine/kyorin/actions/runs/48945386514) built successfully. Focused checks covered menu activation, touch gestures, recovery, export contents and layouts. This doesn't establish device performance, heat, real LAN or compatibility with every phone.
+- A system-cancelled touch on an inventory slot without losing focus can still swallow the next tap. The HUD editor's Save button can be clipped at 320 dp. Reopening certain text fields after Back can put the cursor at the end instead of restoring the selection.
+- A temporary per-commit test key may not match the key on your installed copy. If Android refuses an update, leave the working install in place.
