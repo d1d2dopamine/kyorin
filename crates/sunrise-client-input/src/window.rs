@@ -385,6 +385,8 @@ pub fn chosen_present_mode(
 #[derive(Clone, Debug)]
 pub struct FramerateLimiter {
     last_frame_time: i64,
+    // The grid deadline can precede the actual wake by half an old slot.
+    last_wake: i64,
     average_overshoot_ns: i64,
     last_framerate_limit: i32,
 }
@@ -506,6 +508,7 @@ impl FramerateLimiter {
     ) -> Self {
         Self {
             last_frame_time,
+            last_wake: last_frame_time,
             average_overshoot_ns,
             last_framerate_limit,
         }
@@ -518,13 +521,14 @@ impl FramerateLimiter {
     }
     pub fn limit_display_fps(&mut self, framerate_limit: i32, clock: &mut impl LimiterClock) {
         let target_time_per_frame = 1_000_000_000 / i64::from(framerate_limit);
-        let target_time_ns = self.last_frame_time + target_time_per_frame;
+        let target_time_ns = self.last_wake + target_time_per_frame;
         if framerate_limit != self.last_framerate_limit {
             self.average_overshoot_ns = 0;
             self.last_framerate_limit = framerate_limit;
         }
         self.wait_until(target_time_ns, clock);
         self.last_frame_time = clock.nanos();
+        self.last_wake = self.last_frame_time;
     }
     /// Sunrise's Efficient pacing: [`Self::limit_display_fps`]'s wait, but each frame's
     /// slot starts where the last one's ended (its deadline), not when the thread woke
@@ -537,14 +541,18 @@ impl FramerateLimiter {
         if framerate_limit != self.last_framerate_limit {
             self.average_overshoot_ns = 0;
             self.last_framerate_limit = framerate_limit;
+            // Never catch up an old, slower grid at the new cap.
+            self.last_frame_time = self.last_wake;
         }
         let deadline = self.last_frame_time + period;
         if clock.nanos() >= deadline {
             self.last_frame_time = clock.nanos();
+            self.last_wake = self.last_frame_time;
             return;
         }
         self.wait_until(deadline, clock);
         let woke = clock.nanos();
+        self.last_wake = woke;
         self.last_frame_time = if woke - deadline > period / 2 {
             woke
         } else {
@@ -1364,6 +1372,25 @@ mod tests {
             "vanilla: {} ns",
             clock.now / 300
         );
+    }
+    #[test]
+    fn a_new_cap_starts_at_the_actual_wake() {
+        for next in [45, 60] {
+            let mut clock = Late::new(16_000_000);
+            let mut limiter = FramerateLimiter::new(0);
+            limiter.limit_on_grid(30, &mut clock);
+            let woke = clock.now;
+            assert!(woke - limiter.last_frame_time() > 15_000_000);
+            clock.late = 0;
+            clock.now += 2_000_000;
+            limiter.limit_on_grid(next, &mut clock);
+            let elapsed = clock.now - woke;
+            let period = 1_000_000_000 / i64::from(next);
+            assert!(
+                (period..period + 50_000).contains(&elapsed),
+                "{next}: {elapsed} ns"
+            );
+        }
     }
     #[test]
     fn a_long_frame_starts_the_grid_again_without_a_burst() {
