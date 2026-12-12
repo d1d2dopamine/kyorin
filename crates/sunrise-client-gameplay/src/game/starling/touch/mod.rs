@@ -87,6 +87,12 @@ pub(super) fn keyboard_wanted_after_tap(
     }
 }
 
+/// Keep a small gap above the IME, but never push the field off the top.
+#[cfg(any(target_os = "android", test))]
+fn field_lift(y: f32, h: f32, visible: f32) -> f32 {
+    (y + h + 4.0 - visible).ceil().clamp(0.0, y.max(0.0))
+}
+
 /// The screen a finger lands on, to tell a tap that opened another one.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct ScreenMark {
@@ -1421,14 +1427,16 @@ impl crate::game::ClientGame<'_> {
                 Some(rect) => inside(rect),
                 None => self.text_field_focused(),
             }),
-            context => self.text_field_rect(context).map(inside),
+            context => {
+                let batch = self.interface_batch(self.touch_size());
+                self.text_field_rect(context, &batch).map(inside)
+            }
         }
     }
 
     /// The text field's box in GUI pixels, a little larger for a finger, on the screens that
     /// draw one at a known place (vanilla's layouts).
-    fn text_field_rect(&self, context: &str) -> Option<[f32; 4]> {
-        let batch = self.interface_batch(self.touch_size());
+    fn text_field_rect(&self, context: &str, batch: &HudBatch) -> Option<[f32; 4]> {
         let w = batch.width;
         match context {
             // SignEditScreen and HangingSignEditScreen's board, around (w / 2, 90..125).
@@ -1439,12 +1447,12 @@ impl crate::game::ClientGame<'_> {
             "command" => Some([w / 2.0 - 150.0, 50.0, 300.0, 20.0]),
             // AnvilScreen's name box (62, 24), 103 wide.
             "anvil" => {
-                let (ox, oy) = self.inventory_origin(&batch);
+                let (ox, oy) = self.inventory_origin(batch);
                 Some([ox + 60.0, oy + 21.0, 107.0, 16.0])
             }
             // CreativeModeInventoryScreen's search box (82, 6), 80 wide.
             "creative" => {
-                let (ox, oy) = Self::creative_origin(&batch);
+                let (ox, oy) = Self::creative_origin(batch);
                 Some([ox + 80.0, oy + 3.0, 86.0, 14.0])
             }
             _ => None,
@@ -2063,6 +2071,44 @@ impl crate::game::ClientGame<'_> {
         0
     }
 
+    /// Move only an obscured field's menu. Keep the layout's size unchanged so a tap
+    /// maps back to the same field as the keyboard rises. Chat has its own lift.
+    #[cfg(target_os = "android")]
+    pub(in crate::game) fn menu_keyboard_lift(&self, batch: &HudBatch, bottom: f32) -> f32 {
+        let height = self.keyboard_height();
+        if height == 0 || !self.client.touch.wanted {
+            return 0.0;
+        }
+        let field = match (self.client.screen, self.client.touch.context) {
+            (Screen::Playing, Some("title")) => self
+                .client
+                .title
+                .0
+                .as_ref()
+                .and_then(|title| title.focused_rect((batch.width.ceil(), batch.height.ceil()))),
+            (Screen::Creative, Some("creative")) => self.text_field_rect("creative", batch),
+            (Screen::Inventory, Some("anvil")) if self.station_typing() => {
+                self.text_field_rect("anvil", batch)
+            }
+            (Screen::Inventory, Some("recipe")) if self.recipe_search_focused() => self
+                .client
+                .recipe_ui
+                .0
+                .search
+                .as_ref()
+                .map(|s| [s.x, s.y, s.width, s.height]),
+            (Screen::Options, Some("options")) if self.client.chat_ui.options.text_focused() => {
+                self.client.touch.focused_field
+            }
+            _ => None,
+        };
+        let Some([_, y, _, h]) = field else {
+            return 0.0;
+        };
+        let visible = batch.height + bottom - height as f32 / batch.scale;
+        field_lift(y, h, visible)
+    }
+
     /// How far, in GUI pixels at `scale`, [`Self::lift_over_keyboard`] moves the chat up: what a
     /// point on the screen adds to its height to be where the chat lays it out (#245, #226).
     pub(in crate::game) fn chat_lift(&self, scale: f32) -> f32 {
@@ -2445,6 +2491,14 @@ impl crate::game::ClientGame<'_> {
 #[cfg(test)]
 mod keyboard_tap_tests {
     use super::keyboard_wanted_after_tap as wanted;
+
+    #[test]
+    fn a_covered_editor_stays_visible_without_moving_an_uncovered_one() {
+        use super::field_lift;
+        assert_eq!(field_lift(116.0, 20.0, 100.0), 40.0);
+        assert_eq!(field_lift(21.0, 20.0, 100.0), 0.0);
+        assert_eq!(field_lift(21.0, 20.0, 15.0), 21.0);
+    }
 
     #[test]
     fn back_cancels_pending_reopen_without_leaving_the_field() {

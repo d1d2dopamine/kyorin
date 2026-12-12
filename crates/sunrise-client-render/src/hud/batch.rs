@@ -637,12 +637,17 @@ impl HudBatch {
     /// Scale the vertices pushed since `start` about `(cx, cy)` (a GUI pose
     /// matrix of translate, scale, translate back).
     pub fn scale_since(&mut self, start: usize, cx: f32, cy: f32, sx: f32, sy: f32) {
-        let scale = |[x, y]: [f32; 2]| [cx + (x - cx) * sx, cy + (y - cy) * sy];
+        self.transform_since(start, |[x, y]| [cx + (x - cx) * sx, cy + (y - cy) * sy]);
+    }
+    /// Translate a menu and its clips together, including the clip of a focused text box.
+    pub fn translate_clipped_since(&mut self, start: usize, dx: f32, dy: f32) {
+        self.transform_since(start, |[x, y]| [x + dx, y + dy]);
+    }
+    fn transform_since(&mut self, start: usize, transform: impl Fn([f32; 2]) -> [f32; 2]) {
         for v in &mut self.vertices[start..] {
-            v.pos = scale(v.pos);
+            v.pos = transform(v.pos);
         }
-        // A legacy size parameter can scale a whole item draw, including clips added by
-        // its decorator. The enclosing screen's scissor is not on this tail yet.
+        // A clip may span the boundary of the transformed range. Leave earlier draws alone.
         let start = start as u32;
         let mut first = self
             .scissors
@@ -658,8 +663,8 @@ impl HudBatch {
         for (_, rect) in &mut self.scissors[first..] {
             let [l, t, r, b] = *rect;
             *rect = if l < r && t < b {
-                let [x0, y0] = scale([l, t]);
-                let [x1, y1] = scale([r, b]);
+                let [x0, y0] = transform([l, t]);
+                let [x1, y1] = transform([r, b]);
                 [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)]
             } else {
                 [0.0; 4]
@@ -1110,6 +1115,21 @@ impl HudUniform {
 #[cfg(test)]
 mod bounds_tests {
     use super::*;
+
+    #[test]
+    fn translation_moves_only_the_menus_part_of_a_shared_clip() {
+        let mut batch = HudBatch::scratch([320, 240]);
+        for _ in 0..2 {
+            batch.quad([[1., 3.]; 4], [[0.; 2]; 4], u32::MAX);
+        }
+        let start = batch.vertices.len() / 2;
+        batch.clip_since(0, 0., 1., 18., 23.);
+        batch.translate_clipped_since(start, 5., -4.);
+        assert_eq!(batch.vertices[0].pos, [1., 3.]);
+        assert_eq!(batch.vertices[start].pos, [6., -1.]);
+        assert_eq!(batch.scissors[0], (0..start as u32, [0., 1., 18., 23.]));
+        assert_eq!(batch.scissors[1].1, [5., -3., 23., 19.]);
+    }
 
     #[test]
     fn crop_since_cuts_geometry_to_the_box_and_keeps_its_run() {

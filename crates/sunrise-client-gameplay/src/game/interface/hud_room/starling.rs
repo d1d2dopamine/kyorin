@@ -39,15 +39,16 @@ impl HudArea {
         if self.origin == [0.0; 2] {
             return;
         }
-        for vertex in &mut batch.vertices[self.first_vertex..] {
-            vertex.pos[0] += x;
-            vertex.pos[1] += y;
-        }
+        batch.translate_clipped_since(self.first_vertex, x, y);
         for (_, blend) in &mut batch.blends[self.first_blend..] {
             use sunrise_client::hud::Blend;
             if let Blend::Depth(rect) | Blend::DepthGlint(rect) = blend {
                 rect[0] += (x * batch.scale) as u32;
-                rect[1] += (y * batch.scale) as u32;
+                // An editor above the keyboard can move part of an item past the top.
+                let dy = (y * batch.scale) as i32;
+                let clipped = dy.saturating_neg().max(0) as u32;
+                rect[3] = rect[3].saturating_sub(clipped.saturating_sub(rect[1]));
+                rect[1] = rect[1].saturating_add_signed(dy);
             }
         }
     }
@@ -99,7 +100,16 @@ impl crate::game::ClientGame<'_> {
 
     pub(in crate::game) fn interface_area(&self, batch: &mut HudBatch) -> HudArea {
         let insets = self.interface_insets(batch);
-        HudArea::begin(batch, insets)
+        let area = HudArea::begin(batch, insets);
+        #[cfg(target_os = "android")]
+        let area = HudArea {
+            origin: [
+                insets[0],
+                insets[1] - self.menu_keyboard_lift(batch, insets[3]),
+            ],
+            ..area
+        };
+        area
     }
 
     pub(in crate::game) fn draw_interface_overlays(&mut self, batch: &mut HudBatch) {
@@ -168,8 +178,8 @@ impl crate::game::ClientGame<'_> {
     pub(in crate::game) fn sync_interface_cursor(&mut self, size: [u32; 2]) {
         #[cfg(target_os = "android")]
         {
-            let full = HudBatch::new(size, self.client.settings.gui_scale_inputs());
-            let [x, y, _, _] = self.interface_insets(&full);
+            let mut full = HudBatch::new(size, self.client.settings.gui_scale_inputs());
+            let [x, y] = self.interface_area(&mut full).origin;
             let [old_x, old_y] =
                 std::mem::replace(&mut self.client.chat_ui.interface_origin, [x, y]);
             self.client.cursor.0 += old_x - x;
