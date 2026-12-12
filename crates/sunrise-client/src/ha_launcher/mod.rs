@@ -284,10 +284,23 @@ pub fn start(private: &Path, home: &Path) -> Start {
         let _ = std::fs::create_dir_all(&instance);
         // Preserve the usual recovery marker, but never loop into a stress run after a crash.
         let marker = private.join(PLAY);
-        if play && std::fs::read(&marker).as_deref().ok() == Some(b"benchmark")
-            && std::fs::write(&marker, b"").is_ok()
-        {
-            crate::benchmark::mobile::request();
+        if play {
+            match std::fs::read(&marker).as_deref() {
+                Ok(b"benchmark") if std::fs::write(&marker, b"").is_ok() => {
+                    crate::benchmark::mobile::request();
+                }
+                // Restored setup can finish before its first draw. Consume only
+                // a ready return-to-launcher request before Chosen becomes Complete:
+                // a process stop in that gap must not replay Play on the next start.
+                Ok(b"")
+                    if config.onboarding == catalog::OnboardingState::Chosen
+                        && !config.open_directly
+                        && private.join("resources/sunrise-resources.json").is_file() =>
+                {
+                    acknowledge_play(private);
+                }
+                _ => {}
+            }
         }
         return Start::Game(instance);
     }
