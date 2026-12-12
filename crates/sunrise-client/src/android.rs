@@ -1506,11 +1506,14 @@ pub(crate) fn thermal_status() -> Option<i32> {
 }
 
 fn thermal_headroom() -> Option<f32> {
-    let t = thermal()?;
-    // SAFETY: as `thermal_status`. The forecast is for 10 s ahead; NaN when asked too often.
-    t.headroom
-        .map(|f| unsafe { f(t.manager, 10) })
-        .filter(|h| h.is_finite())
+    static FORECAST: OnceLock<crate::mobile_performance::HeadroomCache> = OnceLock::new();
+    FORECAST
+        .get_or_init(Default::default)
+        .read(std::time::Instant::now(), || {
+            let t = thermal()?;
+            // SAFETY: as `thermal_status`. Both consumers request the same 10 s forecast.
+            t.headroom.map(|f| unsafe { f(t.manager, 10) })
+        })
 }
 
 /// Poll Android's thermal status at most once every four seconds. The cap only
@@ -1573,7 +1576,7 @@ pub fn thermal_upload_scale() -> f32 {
         return state.scale;
     }
     state.last_check = std::time::Instant::now();
-    if let Some(h) = thermal_headroom().filter(|v| v.is_finite()) {
+    if let Some(h) = thermal_headroom() {
         state.scale = if h >= 0.90 {
             0.35
         } else if h >= 0.80 {

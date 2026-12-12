@@ -13,6 +13,34 @@ pub(crate) fn thermal_cap(status: i32, previous: Option<i32>) -> Option<i32> {
     }
 }
 
+/// Stats and mesh pacing ask for the same 10-second forecast. The Android NDK
+/// warns that polling faster than once per second can produce NaN. Share the
+/// result (including a failed read) without waiting on another thread's probe.
+#[cfg(any(target_os = "android", test))]
+#[derive(Default)]
+pub(crate) struct HeadroomCache {
+    last: std::sync::Mutex<Option<(std::time::Instant, Option<f32>)>>,
+}
+
+#[cfg(any(target_os = "android", test))]
+impl HeadroomCache {
+    pub(crate) fn read(
+        &self,
+        now: std::time::Instant,
+        probe: impl FnOnce() -> Option<f32>,
+    ) -> Option<f32> {
+        let mut last = self.last.try_lock().ok()?;
+        if let Some((at, value)) = *last
+            && now.saturating_duration_since(at) < std::time::Duration::from_secs(1)
+        {
+            return value;
+        }
+        let value = probe().filter(|v| v.is_finite() && *v >= 0.);
+        *last = Some((now, value));
+        value
+    }
+}
+
 /// Keep the player's lower cap, including while cooling down in a menu.
 pub fn frame_limit(limit: i32, menu: bool, idle_ms: i64, thermal: Option<i32>) -> i32 {
     let limit = if menu {
@@ -40,6 +68,53 @@ pub fn steady_enough(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forecast_is_shared_across_readers_and_expires_after_idle() {
+        let cache = HeadroomCache::default();
+        let start = std::time::Instant::now();
+        let at = |ms| start + std::time::Duration::from_millis(ms);
+        let mut calls = 0;
+        for ms in (0..60_000).step_by(500) {
+            for interval in [1_000, 2_500] {
+                if ms % interval == 0 {
+                    assert_eq!(
+                        cache.read(at(ms), || {
+                            calls += 1;
+                            Some(0.95)
+                        }),
+                        Some(0.95)
+                    );
+                }
+            }
+        }
+        assert_eq!(calls, 60);
+        assert_eq!(cache.read(at(120_000), || Some(0.)), Some(0.));
+    }
+
+    #[test]
+    fn forecast_rate_limits_failures_and_never_waits_for_an_inflight_probe() {
+        let cache = HeadroomCache::default();
+        let start = std::time::Instant::now();
+        for (i, unavailable) in [None, Some(f32::NAN), Some(-1.)].into_iter().enumerate() {
+            let at = start + std::time::Duration::from_secs(i as u64);
+            assert_eq!(
+                cache.read(at, || {
+                    assert_eq!(cache.read(at, || panic!()), None);
+                    unavailable
+                }),
+                None
+            );
+            assert_eq!(
+                cache.read(at + std::time::Duration::from_millis(999), || panic!()),
+                None
+            );
+        }
+        assert_eq!(
+            cache.read(start + std::time::Duration::from_secs(3), || Some(1.2)),
+            Some(1.2)
+        );
+    }
 
     #[test]
     fn severe_heat_reduces_a_sixty_fps_game_without_raising_lower_limits() {
