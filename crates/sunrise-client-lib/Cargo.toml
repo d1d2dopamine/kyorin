@@ -248,6 +248,10 @@ name = "client_probe"
 path = "../sunrise-client/examples/probe/main.rs"
 
 [[test]]
+name = "mobile_input"
+path = "../sunrise-client/tests/mobile_input.rs"
+
+[[test]]
 name = "load_defaults"
 path = "../sunrise-client/tests/load_defaults.rs"
 
