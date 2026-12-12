@@ -134,6 +134,7 @@ pub enum Icon {
     FileText,
     Trash,
     Share,
+    Home,
 }
 
 struct Fonts {
@@ -246,6 +247,12 @@ fn icon_hit(icon: Icon, u: f32, v: f32) -> bool {
         Icon::ChevronDown => {
             seg_dist(u, v, 0.24, 0.38, 0.50, 0.64) <= 0.075
                 || seg_dist(u, v, 0.50, 0.64, 0.76, 0.38) <= 0.075
+        }
+        Icon::Home => {
+            let dx = (u - 0.5).abs();
+            let roof = dx <= 0.42 && (0.10 + dx * 0.88..=0.49).contains(&v);
+            let walls = dx <= 0.32 && (0.45..=0.86).contains(&v);
+            (roof || walls) && !(dx < 0.085 && v >= 0.59)
         }
         Icon::Play => {
             // Rounded right-pointing play triangle.

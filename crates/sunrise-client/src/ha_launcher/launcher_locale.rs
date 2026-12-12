@@ -88,6 +88,7 @@ pub fn tr(label: &str) -> &str {
         "Launcher language" => "Язык лаунчера",
         "Match game" => "Как в игре",
         "Game language stays unchanged." => "Язык игры не изменится.",
+        "Home" => "Главная",
         "Play" => "Играть",
         "Library" => "Библиотека",
         "Skins" => "Скины",
@@ -100,7 +101,7 @@ pub fn tr(label: &str) -> &str {
         "Download game files to play" => "Сначала скачайте файлы игры",
         "Sign in" => "Войти",
         "Try again" => "Повторить",
-        "Set up Kyorin" => "Установить Kyorin",
+        "Install game" => "Установить игру",
         "Profile" => "Профиль",
         "Checking saves…" => "Ищем сохранения…",
         "No saves found" => "Нет сохранений",
@@ -241,7 +242,9 @@ mod tests {
     fn exact_locale_and_readable_fallback() {
         for code in ["ru_RU", "ru", "ru-ru", "RU_ru"] {
             set(code);
+            assert_eq!(tr("Home"), "Главная");
             assert_eq!(tr("Play"), "Играть");
+            assert_eq!(tr("Install game"), "Установить игру");
             assert_eq!(tr("untouched"), "untouched");
         }
         for code in ["en_US", "", "rubbish", "de_DE", "ru-fake"] {

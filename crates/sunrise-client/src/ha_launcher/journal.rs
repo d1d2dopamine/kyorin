@@ -28,15 +28,21 @@ impl Launcher {
         let short = spread.short;
         // Keep the launch cluster within thumb reach without hiding the readiness line.
         let row_h = if short {
-            ((height - 47.) / 3.).clamp(35., 44.)
+            ((height - 47.) / 3.).clamp(40., 44.)
         } else {
             44.
         };
         let profile_h = row_h;
-        let action_h = if short { row_h.max(40.) } else { 54. };
+        let action_h = if short { row_h } else { 54. };
         let tools_y = top + height - row_h;
-        let baseline = tools_y - action_h - if short { 2. } else { 8. };
-        let profile_y = baseline - profile_h - if short { 3. } else { 12. };
+        // A notification can leave exactly three touch rows in a small split window.
+        let gaps = if short {
+            (height - 3. * row_h).clamp(0., 5.)
+        } else {
+            20.
+        };
+        let baseline = tools_y - action_h - gaps * 0.4;
+        let profile_y = tools_y - action_h - profile_h - gaps;
         let title_size = if short {
             16.
         } else if width < 255. {
@@ -46,16 +52,18 @@ impl Launcher {
         };
         let title_y = top + ((profile_y - top - title_size * 1.4 - 22.) * 0.5).clamp(0., 35.);
         art::inlet(ui, spread.artwork);
-        line(
-            ui,
-            Face::SemiBold,
-            title_size,
-            left,
-            title_y,
-            width,
-            my3_text(),
-            "Minecraft 26.3",
-        );
+        if title_y + title_size * 1.4 <= profile_y {
+            line(
+                ui,
+                Face::SemiBold,
+                title_size,
+                left,
+                title_y,
+                width,
+                my3_text(),
+                "Minecraft 26.3",
+            );
+        }
         let needs_account = !starling_account::OFFLINE && self.login.profile.is_none();
         let detail = if self.launching {
             if installed {
@@ -84,7 +92,7 @@ impl Launcher {
                 &detail,
             );
         }
-        let profile = format!("{} {}", tr("Profile"), self.catalog.config.profile + 1);
+        let profile = format!("{} {}", tr("Profile"), u64::from(self.catalog.config.profile) + 1);
         let rect = [left, profile_y, width, profile_h];
         if !self.launching {
             self.targets.push((rect, Action::Profile));
@@ -125,7 +133,7 @@ impl Launcher {
             } else if installed {
                 "Play"
             } else {
-                "Set up Kyorin"
+                "Install game"
             };
             button(
                 ui,

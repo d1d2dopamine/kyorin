@@ -754,7 +754,7 @@ enum SettingControl<'a> {
 
 fn page_icon(page: Page) -> Icon {
     match page {
-        Page::Play => Icon::Play,
+        Page::Play => Icon::Home,
         Page::Mods => Icon::Mods,
         Page::Packs => Icon::Packs,
         Page::Shaders => Icon::Shaders,
@@ -1093,7 +1093,7 @@ impl Launcher {
             self.catalog.page
         };
         let sections = [
-            (Page::Play, "Play"),
+            (Page::Play, "Home"),
             (Page::Installed, "Library"),
             (Page::Skins, "Skins"),
             (Page::Settings, "Settings"),
@@ -1131,26 +1131,28 @@ impl Launcher {
                 );
             }
             let offset = if frame.portrait { 23.0 } else { 0.0 };
+            let face = if page == current {
+                Face::SemiBold
+            } else {
+                Face::Medium
+            };
+            let mut size = if frame.portrait { 12.5 } else { 14.0 };
+            let caption = if is_ru() && page == Page::Installed && tab_w < 94.0 {
+                "Каталог"
+            } else {
+                tr(label)
+            };
+            // Keep the entire destination name visible when the display rotates.
+            let measured = ui.measure(face, size, caption);
+            if measured > tab_w - 4.0 {
+                size *= (tab_w - 7.0) / measured;
+            }
             ui.centered_fit(
-                if page == current {
-                    Face::SemiBold
-                } else {
-                    Face::Medium
-                },
-                if is_ru() && tab_w < 76.0 {
-                    10.5
-                } else if frame.portrait {
-                    12.5
-                } else {
-                    14.0
-                },
+                face,
+                size,
                 [rect[0], ny + offset, tab_w, nav_h - offset],
                 fg,
-                if is_ru() && page == Page::Installed && tab_w < 94.0 {
-                    "Каталог"
-                } else {
-                    tr(label)
-                },
+                caption,
             );
             self.targets.push((rect, Action::Page(page)));
         }
@@ -1220,7 +1222,7 @@ impl Launcher {
             let sub_left = format!(
                 "Minecraft 26.3 • {} • Profile {}",
                 source_id.label(),
-                self.catalog.config.profile + 1
+                u64::from(self.catalog.config.profile) + 1
             );
             let sub_right = format!("{:.0}%", frac * 100.0);
             let stage = self.catalog.progress_stage();
@@ -1267,7 +1269,7 @@ impl Launcher {
                 let paused = self.install_paused.load(Ordering::Relaxed);
                 let sub_left = format!(
                     "Minecraft 26.3 • Profile {}",
-                    self.catalog.config.profile + 1
+                    u64::from(self.catalog.config.profile) + 1
                 );
                 let (sub_right, speed, eta) =
                     if progress.stage == InstallStage::Download && progress.total > 0 {
@@ -3159,7 +3161,7 @@ impl Launcher {
                 "Profile",
                 format!(
                     "{} · UI {} · {}",
-                    c.profile + 1,
+                    u64::from(c.profile) + 1,
                     c.ui_scale_label(),
                     c.input_host.label()
                 ),
@@ -3681,7 +3683,7 @@ impl Launcher {
 
                 let theme_str = format!("{} ›", c.theme.preset.label());
                 let ui_scale_str = format!("{} v", c.ui_scale_label());
-                let profile_str = format!("Profile {} v", c.profile + 1);
+                let profile_str = format!("{} {} v", tr("Profile"), u64::from(c.profile) + 1);
                 let input_str = format!("{} v", c.input_host.label());
                 let worker_str = if c.worker_limit == 0 {
                     "Auto v".to_owned()
@@ -5650,7 +5652,7 @@ impl Launcher {
                         && e.kind() != std::io::ErrorKind::NotFound
                     {
                         self.catalog.status =
-                            format!("Profile {} was not deleted: {e}", profile + 1);
+                            format!("Profile {} was not deleted: {e}", u64::from(profile) + 1);
                     }
                     if self.catalog.config.profile == profile {
                         self.catalog.config.profile = 0;
@@ -5705,7 +5707,7 @@ impl Launcher {
                 self.catalog.status = if self.catalog.config.open_directly {
                     format!(
                         "Kyorin now opens directly in profile {}. Press Launcher in the K menu or the pause menu to come back.",
-                        self.catalog.config.profile + 1
+                        u64::from(self.catalog.config.profile) + 1
                     )
                 } else {
                     "Kyorin opens in the launcher.".into()
