@@ -122,7 +122,7 @@ fn sample(zones: &Zones, cpu: Option<&Path>) -> SystemSample {
         thermal_headroom: probes.and_then(|p| (p.thermal_headroom)()),
         cpu_celsius: zones.hottest(&zones.cpu),
         gpu_celsius: zones.hottest(&zones.gpu),
-        battery_celsius: zones.hottest(&zones.battery),
+        battery_celsius: zones.battery_c(),
         cpu_mhz: khz("scaling_cur_freq")
             .zip(khz("cpuinfo_max_freq"))
             .map(|(cur, max)| [cur / 1000, max / 1000]),
@@ -208,6 +208,26 @@ fn kib_field(text: &str, name: &str) -> Option<u64> {
         .and_then(|n| n.parse().ok())
 }
 
+// Keep the game sampler and Play card on the same battery sensors. In
+// particular, battery-charger can be much hotter than the battery itself.
+fn battery_zone(kind: &str) -> bool {
+    let name = kind
+        .trim_end_matches(|c: char| c.is_ascii_digit())
+        .trim_end_matches(['-', '_']);
+    let mut parts = name.split(['-', '_']);
+    matches!(parts.next(), Some("batt" | "battery" | "bms"))
+        && matches!(parts.next(), None | Some("temp" | "therm" | "temperature"))
+        && parts.next().is_none()
+}
+
+fn battery_temperature(temp: &Path) -> Option<f32> {
+    // Some devices expose degrees directly; Linux thermal zones normally
+    // use millidegrees. Preserve the launcher's existing plausibility range.
+    let raw: f32 = fs::read_to_string(temp).ok()?.trim().parse().ok()?;
+    let c = if raw > 1000.0 { raw / 1000.0 } else { raw };
+    (10.0..=115.0).contains(&c).then_some(c)
+}
+
 /// One-shot Play card read. Do not start the gameplay sampler or substitute
 /// a skin, SoC or charger reading for an unavailable battery zone.
 pub fn launcher_battery_c(root: &Path) -> Option<f32> {
@@ -222,25 +242,10 @@ pub fn launcher_battery_c(root: &Path) -> Option<f32> {
         let path = entry.path();
         let kind = fs::read_to_string(path.join("type")).ok()?;
         let kind = kind.trim().to_ascii_lowercase();
-        let name = kind
-            .trim_end_matches(|c: char| c.is_ascii_digit())
-            .trim_end_matches(['-', '_']);
-        let mut parts = name.split(['-', '_']);
-        if !matches!(parts.next(), Some("batt" | "battery" | "bms"))
-            || !matches!(parts.next(), None | Some("temp" | "therm" | "temperature"))
-            || parts.next().is_some()
-        {
+        if !battery_zone(&kind) {
             return None;
         }
-        // Some devices expose degrees directly; Linux thermal zones normally
-        // use millidegrees. Preserve the launcher's existing plausibility range.
-        let raw: f32 = fs::read_to_string(path.join("temp"))
-            .ok()?
-            .trim()
-            .parse()
-            .ok()?;
-        let c = if raw > 1000.0 { raw / 1000.0 } else { raw };
-        (10.0..=115.0).contains(&c).then_some(c)
+        battery_temperature(&path.join("temp"))
     })
 }
 
@@ -264,21 +269,34 @@ impl Zones {
             let Ok(kind) = fs::read_to_string(path.join("type")) else {
                 continue;
             };
-            // Only zones this process may read count.
-            if fs::read_to_string(path.join("temp")).is_err() {
-                continue;
-            }
             let kind = kind.trim().to_ascii_lowercase();
-            let temp = path.join("temp");
-            if kind.starts_with("cpu") {
-                zones.cpu.push(temp);
+            let sensors = if kind.starts_with("cpu") {
+                &mut zones.cpu
             } else if kind.starts_with("gpu") {
-                zones.gpu.push(temp);
-            } else if kind == "battery" || kind.starts_with("batt") {
-                zones.battery.push(temp);
+                &mut zones.gpu
+            } else if battery_zone(&kind)
+                && entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("thermal_zone")
+            {
+                &mut zones.battery
+            } else {
+                continue;
+            };
+            // Only probe the temperature of zones the sampler needs.
+            let temp = path.join("temp");
+            if fs::read_to_string(&temp).is_ok() {
+                sensors.push(temp);
             }
         }
         zones
+    }
+    fn battery_c(&self) -> Option<f32> {
+        self.battery
+            .iter()
+            .filter_map(|temp| battery_temperature(temp))
+            .max_by(f32::total_cmp)
     }
     /// The hottest zone in °C (sysfs gives millidegrees; unplugged sensors read -273).
     fn hottest(&self, temps: &[PathBuf]) -> Option<f32> {
@@ -376,7 +394,7 @@ mod tests {
     }
 
     #[test]
-    fn launcher_only_uses_readable_battery_zones() {
+    fn game_and_launcher_only_use_readable_battery_zones() {
         let root = std::env::temp_dir().join(format!("kyorin-battery-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
         let zone = |index, kind: &str, value: Option<&str>| {
@@ -396,6 +414,7 @@ mod tests {
         for invalid in ["NaN", "inf", "0", "-273000", "140000"] {
             zone(6, "batt", Some(invalid));
             assert_eq!(launcher_battery_c(&root), None);
+            assert_eq!(Zones::find(&root).battery_c(), None);
         }
         for kind in [
             "battery",
@@ -407,9 +426,13 @@ mod tests {
         ] {
             zone(6, kind, Some("33100\n"));
             assert_eq!(launcher_battery_c(&root), Some(33.1), "{kind}");
+            assert_eq!(Zones::find(&root).battery_c(), Some(33.1), "{kind}");
         }
         zone(6, "battery", Some("33.5"));
         assert_eq!(launcher_battery_c(&root), Some(33.5));
+        assert_eq!(Zones::find(&root).battery_c(), Some(33.5));
+        zone(7, "bms", Some("34500"));
+        assert_eq!(Zones::find(&root).battery_c(), Some(34.5));
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -436,7 +459,7 @@ mod tests {
         assert_eq!(zones.cpu.len(), 3);
         assert_eq!(zones.hottest(&zones.cpu), Some(56.1));
         assert_eq!(zones.hottest(&zones.gpu), Some(49.8));
-        assert_eq!(zones.hottest(&zones.battery), Some(36.4));
+        assert_eq!(zones.battery_c(), Some(36.4));
         fs::remove_dir_all(root).unwrap();
     }
 }
