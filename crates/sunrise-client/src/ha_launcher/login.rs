@@ -1,5 +1,6 @@
 //! Native account panel; authentication is shared with the desktop launcher.
 use super::pages::{Action, button};
+use crate::ha_launcher::launcher_locale::{is_ru, tr};
 use crate::ha_launcher::account::{self, Account, Accounts, Secrets, SignIn, SignInState};
 use crate::ha_launcher::client::ui_theme::{Face, Icon, Ui, color};
 use crate::ha_launcher::skin_head::AvatarHead as _;
@@ -71,13 +72,16 @@ impl Login {
 
     pub fn status(&self, offline_name: &str) -> String {
         match (&self.profile, self.signed_in) {
+            (Some(name), true) if is_ru() => format!("В сети: {name} · {}", self.provider_name()),
+            (Some(name), false) if is_ru() => format!("Войдите как {name}"),
             (Some(name), true) => {
                 format!("Already signed in as {name} · {}", self.provider_name())
             }
             (Some(name), false) => format!("Sign-in required for {name}"),
-            _ if self.pending() => "Signing in...".into(),
+            _ if self.pending() => tr("Signing in...").into(),
+            _ if is_ru() && !offline_name.trim().is_empty() => format!("Без сети: {offline_name}"),
             _ if !offline_name.trim().is_empty() => format!("Offline: {offline_name}"),
-            _ => "Offline / Sign in".into(),
+            _ => tr("Offline / Sign in").into(),
         }
     }
 
@@ -145,6 +149,7 @@ impl Login {
             self.state = Some(next);
             if let Some(SignInState::Done(result)) = &self.state {
                 self.message = match result {
+                    Ok(a) if is_ru() => format!("Вход выполнен: {}", a.name),
                     Ok(a) => format!("Signed in as {}", a.name),
                     Err(e) => e.clone(),
                 };
@@ -432,7 +437,7 @@ impl Login {
                 y + 7.0,
                 max,
                 theme.text_primary,
-                title,
+                tr(title),
             );
             if !compact {
                 ui.text_clipped(
@@ -442,7 +447,7 @@ impl Login {
                     y + 36.0,
                     max,
                     theme.text_muted,
-                    hint,
+                    tr(hint),
                 );
             }
             ui.fill(body, top - 1.0, width, 1.0, theme.border);
@@ -477,7 +482,7 @@ impl Login {
                     ty,
                     width - 28.0,
                     theme.text_primary,
-                    name,
+                    tr(name),
                 );
                 if description {
                     ui.text_clipped(
@@ -487,7 +492,7 @@ impl Login {
                         ty + 21.0,
                         width - 28.0,
                         theme.text_muted,
-                        note,
+                        tr(note),
                     );
                 }
                 ui.icon(
@@ -511,7 +516,7 @@ impl Login {
             let row = ((footer - gap - top) / (3 + offline) as f32).min(56.0);
             if starling_account::OFFLINE {
                 let name = if offline_name.trim().is_empty() {
-                    "Offline player"
+                    tr("Offline player")
                 } else {
                     offline_name
                 };
@@ -520,7 +525,7 @@ impl Login {
                     targets,
                     [body, top, width, row],
                     name,
-                    "Offline",
+                    tr("Offline"),
                     self.profile.is_none(),
                     Action::SelectOffline,
                 );
@@ -557,7 +562,7 @@ impl Login {
                     top + offline as f32 * row + 12.0,
                     width,
                     theme.text_muted,
-                    "No saved accounts",
+                    tr("No saved accounts"),
                 );
             }
             let mut cursor = body;
@@ -641,9 +646,9 @@ impl Login {
                     field,
                     width,
                     field_h,
-                    label,
+                    tr(label),
                     &display,
-                    label,
+                    tr(label),
                     editor == Some(key),
                 );
                 targets.push((rect, Action::Field(key)));
@@ -654,13 +659,13 @@ impl Login {
                     body,
                     footer - note,
                     width,
-                    &self.message,
+                    tr(&self.message),
                     theme.text_primary,
                     if compact { 1 } else { 2 },
                 );
             }
             if self.offline && !single {
-                let count = format!("{}/16 characters", offline_name.chars().count());
+                let count = format!("{}/16", offline_name.chars().count());
                 ui.text_clipped(
                     Face::Regular,
                     12.0,
@@ -755,7 +760,7 @@ impl Login {
                 body,
                 row_y,
                 width,
-                detail,
+                tr(detail),
                 theme.text_muted,
                 lines.min(3),
             );
