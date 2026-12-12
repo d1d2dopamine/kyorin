@@ -498,6 +498,30 @@ mod tests {
     }
 
     #[test]
+    fn unmatched_flight_tail_cannot_reverse_the_thermal_comparison() {
+        let mut cap = Capture::default();
+        for t in (0..285_000).step_by(15_000) {
+            // The final flight repeats only the first 45 s of the 60 s opening.
+            let (ms, battery) = match t {
+                45_000 => (120., 40.),
+                240_000.. => (20., 35.),
+                _ => (16., 32.),
+            };
+            let mut sample = frame(t, ms);
+            sample.battery_c = Some(battery);
+            assert!(cap.record(sample));
+        }
+        let report = cap
+            .summary("v", &Value::Null, &Value::Null, 285_000)
+            .unwrap();
+        let comparison = &report["thermal_comparison"];
+        assert_eq!(report["stages"][0]["battery_max_c"], 40.);
+        assert_eq!(comparison["cold_first_45s"]["battery_max_c"], 32.);
+        assert_eq!(comparison["warm_minus_cold_battery_c"], 3.);
+        assert_eq!(comparison["warm_minus_cold_fps"], -12.5);
+    }
+
+    #[test]
     fn completed_zip_has_five_stages_and_only_its_own_files() {
         let mut cap = Capture::default();
         for (t, ms) in [
