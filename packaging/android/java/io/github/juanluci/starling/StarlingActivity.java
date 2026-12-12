@@ -167,13 +167,14 @@ public class StarlingActivity extends NativeActivity {
      *  StarlingDev for Starling Dev (build_apk.py --dev) and StarlingPreview for Starling Preview
      *  (--preview), which keep out of the release's. */
     static String sharedFolder(Context context) {
+        String name = GameFolder.sharedName(context.getPackageName());
+        if (name == null) {
+            return null;
+        }
         boolean allowed = Build.VERSION.SDK_INT >= 30
                 ? Environment.isExternalStorageManager()
                 : context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
                         == PackageManager.PERMISSION_GRANTED;
-        String id = context.getPackageName();
-        String name = id.endsWith(".dev") ? "KyorinDev"
-                : id.endsWith(".preview") ? "KyorinPreview" : "Kyorin";
         return allowed
                 ? new File(Environment.getExternalStorageDirectory(), name).getPath()
                 : null;
@@ -822,6 +823,9 @@ public class StarlingActivity extends NativeActivity {
      * icon bring the player back to the game, not to the setting.
      */
     public void openFileAccessSettings() {
+        if (GameFolder.sharedName(getPackageName()) == null) {
+            return;
+        }
         if (Build.VERSION.SDK_INT < 30) {
             runOnUiThread(new Runnable() {
                 @Override
@@ -918,7 +922,7 @@ public class StarlingActivity extends NativeActivity {
 
     /** Whether Horizon Android is on the phone, so its worlds can come over (the setup asks). */
     public boolean sunriseAndroidInstalled() {
-        return SunriseImport.installed(this);
+        return GameFolder.sharedName(getPackageName()) != null && SunriseImport.installed(this);
     }
 
     /**
@@ -926,7 +930,7 @@ public class StarlingActivity extends NativeActivity {
      * game's import inbox (SunriseImport). False when it is not installed or nothing can pick.
      */
     public boolean importFromSunriseAndroid() {
-        if (!SunriseImport.installed(this)) {
+        if (!sunriseAndroidInstalled()) {
             return false;
         }
         runOnUiThread(new Runnable() {

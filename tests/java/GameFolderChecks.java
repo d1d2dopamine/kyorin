@@ -71,6 +71,11 @@ public final class GameFolderChecks {
     /** Follows android.rs game_folder, and never makes the shared folder itself. */
     private static void choosing(File work) throws IOException {
         File own = new File(work, "files");
+        String app = "io.github.d1d2dopamine.kyorin";
+        check("Kyorin".equals(GameFolder.sharedName(app)), "release folder");
+        check("KyorinDev".equals(GameFolder.sharedName(app + ".dev")), "dev folder");
+        check("KyorinPreview".equals(GameFolder.sharedName(app + ".preview")), "preview folder");
+        check(GameFolder.sharedName(app + ".lab") == null, "Lab must not adopt a shared folder");
         File shared = new File(work, "Starling");
         own.mkdirs();
         check(!GameFolder.choose(own, null).takesNew(GameFolder.ROOT), "not allowed: own files");

@@ -63,6 +63,15 @@ final class GameFolder {
         this.ownFiles = ownFiles;
     }
 
+    /** Null keeps Lab private even if Android grants broad storage access. */
+    static String sharedName(String id) {
+        if (id.endsWith(".lab")) {
+            return null;
+        }
+        return id.endsWith(".dev") ? "KyorinDev"
+                : id.endsWith(".preview") ? "KyorinPreview" : "Kyorin";
+    }
+
     /** The folder itself (DiagnosticsActivity's graphics API choice writes its settings file). */
     File root() {
         return root;
