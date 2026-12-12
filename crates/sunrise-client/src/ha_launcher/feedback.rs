@@ -20,7 +20,7 @@ fn synthesize() -> Vec<f32> {
             let release = ((len - 1 - i) as f32 / (RATE as f32 * 0.010)).min(1.0);
             let envelope = attack * attack * release * release * (-85.0 * t).exp();
             let tone = (TAU * 410.0 * t).sin() + 0.16 * (TAU * 690.0 * t).sin();
-            0.052 * tone * envelope
+            0.22 * tone * envelope
         })
         .collect()
 }
@@ -34,8 +34,8 @@ mod tests {
         let pcm = launch_samples();
         assert!(Arc::ptr_eq(&pcm, &launch_samples()));
         assert!(pcm.len() <= RATE as usize / 20);
-        assert!(pcm.iter().all(|v| v.is_finite() && v.abs() < 0.05));
-        assert!(pcm.iter().any(|v| v.abs() > 0.02));
+        assert!(pcm.iter().all(|v| v.is_finite() && v.abs() < 0.24));
+        assert!(pcm.iter().any(|v| v.abs() > 0.16));
         assert_eq!(pcm.first(), Some(&0.0));
         assert_eq!(pcm.last(), Some(&0.0));
     }

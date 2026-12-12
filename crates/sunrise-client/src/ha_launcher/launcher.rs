@@ -419,6 +419,7 @@ impl Launcher {
 
     fn play_launch_sound(&mut self) {
         if !self.catalog.config.launch_sound_enabled
+            || self.unfocused
             || self
                 .renderer
                 .as_ref()
@@ -968,7 +969,12 @@ impl ApplicationHandler for Launcher {
             self.dirty = true;
         }
 
-        if self.launch_pending_tick {
+        // The Android restart finishes this Activity and drops its output. Give the
+        // optional 48 ms cue one short buffer window without blocking the UI thread.
+        if self.launch_pending_tick
+            && (self.benchmark_pending
+                || self.last_cue.is_none_or(|t| t.elapsed() >= Duration::from_millis(90)))
+        {
             self.launch_pending_tick = false;
             self.dirty = true;
             if let Err(error) = self.launch_game() {

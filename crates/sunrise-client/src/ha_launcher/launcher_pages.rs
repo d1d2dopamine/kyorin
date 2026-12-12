@@ -5671,7 +5671,9 @@ impl Launcher {
             Some(Action::ToggleLauncherSounds) => {
                 self.catalog.config.launch_sound_enabled =
                     !self.catalog.config.launch_sound_enabled;
-                if !self.catalog.config.launch_sound_enabled {
+                if self.catalog.config.launch_sound_enabled {
+                    self.play_launch_sound();
+                } else {
                     self.quiet_launcher();
                 }
                 self.catalog.config.save(&self.home)?;
