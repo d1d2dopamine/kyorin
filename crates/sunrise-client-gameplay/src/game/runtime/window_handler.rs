@@ -210,6 +210,15 @@ impl crate::game::ClientGame<'_> {
         if let Some(modifiers) = held_modifiers(origin, self.client.unclaimed_window, &event) {
             self.client.unclaimed_modifiers = Some(modifiers);
         }
+        if self.kyorin_benchmark_active() {
+            if is_input(&event) || matches!(event, WindowEvent::Touch(_)) {
+                self.kyorin_benchmark_input(&event);
+                return;
+            }
+            if matches!(event, WindowEvent::Focused(false)) {
+                self.kyorin_benchmark_input(&event);
+            }
+        }
         if locks_out(origin, self.scripted_run(), &event) {
             return;
         }
@@ -431,16 +440,21 @@ impl crate::game::ClientGame<'_> {
             return;
         }
         sunrise_level::spans::time("server_packs", || self.tick_server_packs());
-        sunrise_level::spans::time("control", || self.poll_control(event_loop));
+        self.kyorin_bench_tick();
+        if !self.kyorin_benchmark_active() {
+            sunrise_level::spans::time("control", || self.poll_control(event_loop));
+        }
         if self.client.pending_save.0.is_some() {
             return;
         }
-        // The mouse and the keyboard as Android's input hook saw them (game/input_mode.rs).
-        #[cfg(target_os = "android")]
-        self.android_input_frame(event_loop);
-        self.touch_frame(event_loop);
-        // Starling: the touch controls' and a phone controller's pad (game/starling/pad.rs).
-        self.pad_frame(event_loop);
+        if !self.kyorin_benchmark_active() {
+            // The mouse and the keyboard as Android's input hook saw them (game/input_mode.rs).
+            #[cfg(target_os = "android")]
+            self.android_input_frame(event_loop);
+            self.touch_frame(event_loop);
+            // Starling: the touch controls' and a phone controller's pad (game/starling/pad.rs).
+            self.pad_frame(event_loop);
+        }
         self.poll_imports();
         if let Some(folder) = &self.client.content_record
             && world_content::record(folder, &world_content::running())
@@ -637,6 +651,7 @@ impl ApplicationHandler for crate::game::ClientGame<'_> {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         self.apply_pointer_grab_request();
         let key = if self.client.window.0.as_ref().is_some_and(|w| w.id() == id)
+            && !self.kyorin_benchmark_active()
             && !self.scripted_run()
             && !self.client.unclaimed_window
             && let WindowEvent::KeyboardInput {
@@ -672,6 +687,7 @@ impl ApplicationHandler for crate::game::ClientGame<'_> {
         self.apply_pointer_grab_request();
         // Offscreen runs do not use native pointer motion.
         if self.client.pending_save.0.is_none()
+            && !self.kyorin_benchmark_active()
             && !self.scripted_run()
             && !self.client.unclaimed_window
             && self.client.captured
@@ -702,6 +718,7 @@ impl ApplicationHandler for crate::game::ClientGame<'_> {
     /// already, since the system may end the process at any time from here on. Android's UI
     /// thread waits for this to return, so nothing here waits for the world's writes.
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        self.kyorin_benchmark_suspended();
         #[cfg(target_os = "android")]
         {
             crate::diagnostics::heartbeat("suspended", || serde_json::json!({}));

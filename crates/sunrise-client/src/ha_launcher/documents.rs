@@ -21,7 +21,7 @@ use std::{
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BackupImport {
     World,
-    Config,
+    Config(u32),
 }
 
 struct Request {
@@ -41,12 +41,14 @@ struct Conflict {
 pub struct Notice {
     pub text: String,
     pub changed: bool,
+    pub restored_config: bool,
     pub kind: Option<Kind>,
 }
 #[derive(Default)]
 struct State {
     request: Option<Request>,
     working: bool,
+    committing_restore: bool,
     conflict: Option<Conflict>,
     notice: Option<Notice>,
     hits: Vec<([f32; 4], Choice)>,
@@ -62,6 +64,7 @@ pub enum Choice {
 static STATE: Mutex<State> = Mutex::new(State {
     request: None,
     working: false,
+    committing_restore: false,
     conflict: None,
     notice: None,
     hits: Vec::new(),
@@ -71,7 +74,7 @@ static STATE: Mutex<State> = Mutex::new(State {
 static CANCEL: AtomicBool = AtomicBool::new(false);
 pub fn busy() -> bool {
     let s = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    s.request.is_some() || s.working || s.conflict.is_some()
+    s.request.is_some() || s.working || s.conflict.is_some() || s.committing_restore
 }
 pub fn conflict() -> bool {
     STATE
@@ -81,12 +84,17 @@ pub fn conflict() -> bool {
         .is_some()
 }
 fn notice(text: impl Into<String>, changed: bool) {
+    notify(text, changed, false);
+}
+
+fn notify(text: impl Into<String>, changed: bool, restored_config: bool) {
     let text = text.into();
     let mut s = STATE.lock().unwrap_or_else(|e| e.into_inner());
     s.toast = Some((text.clone(), std::time::Instant::now()));
     s.notice = Some(Notice {
         text,
         changed,
+        restored_config,
         kind: None,
     });
 }
@@ -97,6 +105,7 @@ fn imported(text: impl Into<String>, kind: Kind) {
     s.notice = Some(Notice {
         text,
         changed: true,
+        restored_config: false,
         kind: Some(kind),
     });
 }
@@ -105,14 +114,27 @@ pub fn poll() -> Option<Notice> {
         return Some(Notice {
             text: "Content files changed. Reload packs to apply.".into(),
             changed: true,
+            restored_config: false,
             kind: None,
         });
     }
-    STATE
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .notice
-        .take()
+    let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let notice = state.notice.take()?;
+    if notice.restored_config {
+        state.committing_restore = false;
+    }
+    Some(notice)
+}
+
+// Serialize the last cancellation check with Cancel. Once publishing begins,
+// keep Back/Play blocked until the UI takes the result and reloads Config.
+fn begin_restore_commit() -> bool {
+    let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    if CANCEL.load(Ordering::Relaxed) {
+        return false;
+    }
+    state.committing_restore = true;
+    true
 }
 pub fn begin(kind: Kind, home: PathBuf) -> std::result::Result<(), String> {
     if busy() {
@@ -224,8 +246,9 @@ pub fn begin_world_zip(private_home: PathBuf, game_home: PathBuf) -> std::result
 
 /// Opens Android's SAF picker to restore a Kyorin settings & layouts ZIP backup.
 pub fn begin_config_zip(
-    private_home: PathBuf,
+    launcher_home: PathBuf,
     game_home: PathBuf,
+    profile: u32,
 ) -> std::result::Result<(), String> {
     if busy() {
         return Err("Finish or cancel the current import first".into());
@@ -239,8 +262,8 @@ pub fn begin_config_zip(
         kind: Kind::Packs,
         appearance: None,
         target_dir: None,
-        backup: Some((BackupImport::Config, game_home)),
-        home: private_home,
+        backup: Some((BackupImport::Config(profile), game_home)),
+        home: launcher_home,
         cache,
     });
     if !crate::ha_launcher::native_ime::pick_document() {
@@ -362,7 +385,12 @@ pub fn document_result(
                 let (input, name) = opened.map_err(|e| e.to_string())?;
                 stage(pending, input, name)
             })();
-            STATE.lock().unwrap_or_else(|e| e.into_inner()).working = false;
+            let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+            state.working = false;
+            if result.is_err() {
+                state.committing_restore = false;
+            }
+            drop(state);
             if let Err(error) = result {
                 notice(format!("Import failed: {error}"), false);
             }
@@ -382,16 +410,19 @@ fn stage(request: Request, mut input: std::fs::File, name: String) -> Result<()>
                         .map_err(std::io::Error::other)?;
                 notice(format!("Imported world '{folder}' into saves."), true);
             }
-            BackupImport::Config => {
+            BackupImport::Config(profile) => {
                 notice(format!("Restoring settings from '{name}'..."), false);
                 let count = crate::ha_launcher::kyorin_tools::import_config_zip(
                     input,
                     &request.home,
                     &game_home,
+                    profile,
+                    begin_restore_commit,
                 )
                 .map_err(std::io::Error::other)?;
-                notice(
+                notify(
                     format!("Restored {count} Kyorin settings & layout files."),
+                    true,
                     true,
                 );
             }
@@ -667,8 +698,13 @@ pub fn resolve(choice: Choice) {
     }
 }
 pub fn cancel() {
+    let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    if state.committing_restore {
+        return;
+    }
     CANCEL.store(true, Ordering::Relaxed);
-    STATE.lock().unwrap_or_else(|e| e.into_inner()).request = None;
+    state.request = None;
+    drop(state);
     if conflict() {
         resolve(Choice::Cancel);
     } else {

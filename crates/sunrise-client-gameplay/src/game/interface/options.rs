@@ -596,6 +596,13 @@ impl crate::game::ClientGame<'_> {
     pub fn handle_option_events(&mut self, events: Vec<Event>) -> Result<()> {
         for e in events {
             match e {
+                Event::DiagnosticsBenchmark => {
+                    sunrise_client::benchmark::mobile::request();
+                }
+                Event::DiagnosticsRuns => {
+                    #[cfg(target_os = "android")]
+                    crate::android::show_benchmarks();
+                }
                 Event::DiagnosticsExport => self.export_diagnostics(),
                 Event::DiagnosticsOpen => self.open_diagnostics(),
                 Event::DiagnosticsRecord => self.toggle_diagnostic_recording(),

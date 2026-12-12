@@ -1881,6 +1881,8 @@ pub enum OptionsTransition {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Act {
+    DiagnosticsBenchmark,
+    DiagnosticsRuns,
     DiagnosticsExport,
     DiagnosticsOpen,
     DiagnosticsRecord,
@@ -2058,6 +2060,8 @@ fn matches_focus(id: &FocusId, i: usize, wd: &Widget) -> bool {
 /// What the game must do after an interaction.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
+    DiagnosticsBenchmark,
+    DiagnosticsRuns,
     DiagnosticsExport,
     DiagnosticsOpen,
     DiagnosticsRecord,
@@ -3277,8 +3281,16 @@ impl OptionsUi {
         match self.page() {
             Page::Diagnostics => {
                 let mut rows = vec![
-                    Row::Paragraph(lang::get("starling.diagnostics.notice")),
-                    Row::Paragraph(lang::get("starling.diagnostics.overhead")),
+                    #[cfg(target_os = "android")]
+                    Row::Buttons(
+                        button(0.0, 0.0, 310.0, tr("kyorin.benchmark.start"), Act::DiagnosticsBenchmark),
+                        None,
+                    ),
+                    #[cfg(target_os = "android")]
+                    Row::Buttons(
+                        button(0.0, 0.0, 310.0, tr("kyorin.benchmark.saved"), Act::DiagnosticsRuns),
+                        None,
+                    ),
                     Row::Buttons(
                         button(
                             0.0,
@@ -3289,6 +3301,8 @@ impl OptionsUi {
                         ),
                         None,
                     ),
+                    Row::Paragraph(lang::get("starling.diagnostics.notice")),
+                    Row::Paragraph(lang::get("starling.diagnostics.overhead")),
                     Row::Buttons(
                         button(
                             0.0,
@@ -4884,6 +4898,8 @@ impl OptionsUi {
                         Act::UploadSkin => self.queue_skin_upload(),
                         Act::ElySkinSite => self.skin.actions.push(SkinAction::ElySite),
                         Act::ToggleRecording => events.push(Event::ToggleRecording),
+                        Act::DiagnosticsBenchmark => events.push(Event::DiagnosticsBenchmark),
+                        Act::DiagnosticsRuns => events.push(Event::DiagnosticsRuns),
                         Act::DiagnosticsExport => events.push(Event::DiagnosticsExport),
                         Act::DiagnosticsOpen => events.push(Event::DiagnosticsOpen),
                         Act::DiagnosticsRecord => events.push(Event::DiagnosticsRecord),
@@ -6239,6 +6255,8 @@ impl OptionsUi {
                         Act::Credits => events.push(Event::Credits),
                         Act::CopyAgentDetails => events.push(Event::CopyAgentDetails),
                         Act::ToggleRecording => events.push(Event::ToggleRecording),
+                        Act::DiagnosticsBenchmark => events.push(Event::DiagnosticsBenchmark),
+                        Act::DiagnosticsRuns => events.push(Event::DiagnosticsRuns),
                         Act::DiagnosticsExport => events.push(Event::DiagnosticsExport),
                         Act::DiagnosticsOpen => events.push(Event::DiagnosticsOpen),
                         Act::DiagnosticsRecord => events.push(Event::DiagnosticsRecord),

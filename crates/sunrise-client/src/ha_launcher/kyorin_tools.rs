@@ -10,12 +10,9 @@ use std::{
 };
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
-/// Detected shader-pack crash from the previous session.
-#[derive(Clone, Debug)]
-pub struct ShaderCrashInfo {
-    pub pack: String,
-    pub detail: String,
-}
+#[path = "shader_recovery.rs"]
+mod shader_recovery;
+pub use shader_recovery::ShaderCrashInfo;
 
 /// Summary of a local Minecraft world folder in `saves/`.
 #[derive(Clone, Debug)]
@@ -30,57 +27,52 @@ fn unix_secs() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// Reads the active `pickedShaderPack:` value from `sunrise-graphics.txt`, if any.
-pub fn active_shader_pack(game_home: &Path) -> Option<String> {
-    let text = fs::read_to_string(game_home.join("sunrise-graphics.txt")).ok()?;
-    for line in text.lines() {
-        if let Some(rest) = line.strip_prefix("pickedShaderPack:") {
-            let trimmed = rest.trim();
-            if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("off") {
-                return Some(trimmed.to_owned());
-            }
-            return None;
-        }
-    }
-    None
-}
-
-/// Disables the selected shader pack in `sunrise-graphics.txt` without touching other settings.
-pub fn disable_shader_pack(game_home: &Path) -> Result<(), String> {
-    let path = game_home.join("sunrise-graphics.txt");
-    let text = fs::read_to_string(&path).unwrap_or_default();
-    let mut out = String::with_capacity(text.len() + 32);
-    let mut replaced = false;
-    for line in text.lines() {
-        if line.starts_with("pickedShaderPack:") {
-            out.push_str("pickedShaderPack:\n");
-            replaced = true;
-        } else {
-            out.push_str(line);
-            out.push('\n');
-        }
-    }
-    if !replaced {
-        out.push_str("pickedShaderPack:\n");
-    }
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    fs::write(&path, out).map_err(|e| e.to_string())
-}
-
 /// Checks if the previous session crashed in the shader compiler / shader pack while a shader
 /// pack is still selected, so the launcher can offer 1-tap Safe Launch recovery.
 pub fn detect_shader_crash(private_home: &Path, game_home: &Path) -> Option<ShaderCrashInfo> {
-    let pack = active_shader_pack(game_home)?;
+    let pack = shader_recovery::active_shader_pack(game_home)?;
     let perf_dir = private_home.join("performance");
 
-    // 1. Check recent Android native exit tombstones for shader-compiler crashes.
+    // Launcher starts before diagnostics::initialize rotates current into previous.
+    // The launcher’s android-error.txt is not evidence about the game process.
+    let bytes = fs::read(perf_dir.join("current-session.json")).ok()?;
+    let session: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    if session["clean_exit"] != false {
+        return None;
+    }
+    if session["fatal_error"] == true
+        && let Some(message) = session["last_handled_error"].as_str()
+    {
+        let message = message.to_ascii_lowercase();
+        let shader = ["shader", "spir-v", "spirv", "vkcreategraphicspipelines"]
+            .iter()
+            .any(|hint| message.contains(*hint));
+        let failure = ["fail", "error", "panic", "crash", "invalid", "could not compile"]
+            .iter()
+            .any(|hint| message.contains(*hint));
+        if shader && failure {
+            return Some(ShaderCrashInfo {
+                game_home: game_home.to_owned(),
+                pack,
+                detail: "The last game session ended with a shader error.".into(),
+            });
+        }
+    }
+
+    // Historical traces can outlive a good start. Only consult native exits from
+    // this session's process, never an old trace against today's shader choice.
+    let start = session["start_ms"].as_u64()?;
+    let pid = session["pid"].as_u64()?;
     if let Ok(text) = fs::read_to_string(perf_dir.join("android-exits.json"))
         && let Ok(val) = serde_json::from_str::<serde_json::Value>(&text)
         && let Some(exits) = val.get("exits").and_then(|e| e.as_array())
     {
-        for exit in exits.iter().take(2) {
+        for exit in exits.iter().take(8) {
+            if exit["pid"].as_u64() != Some(pid)
+                || exit["timestamp_ms"].as_u64().is_none_or(|stamp| stamp < start)
+            {
+                continue;
+            }
             if let Some(trace_name) = exit.get("trace_file").and_then(|t| t.as_str())
                 && !trace_name.contains('/')
                 && !trace_name.contains('\\')
@@ -95,8 +87,9 @@ pub fn detect_shader_crash(private_home: &Path, game_home: &Path) -> Option<Shad
                         || low.contains("spirv")
                     {
                         return Some(ShaderCrashInfo {
+                            game_home: game_home.to_owned(),
                             pack,
-                            detail: "Previous crash happened while compiling this shader pack."
+                            detail: "The last game session crashed in shader compilation."
                                 .into(),
                         });
                     }
@@ -105,27 +98,43 @@ pub fn detect_shader_crash(private_home: &Path, game_home: &Path) -> Option<Shad
         }
     }
 
-    // 2. Check previous-session.json + android-error.txt for unclean shader exits.
-    if crate::ha_launcher::diagnostics::previous_unclean(private_home) {
-        if let Ok(err) = fs::read_to_string(private_home.join("android-error.txt"))
-            && err.to_ascii_lowercase().contains("shader")
-        {
-            return Some(ShaderCrashInfo {
-                pack,
-                detail: "Previous session ended with a shader error.".into(),
-            });
-        }
-        if let Ok(prev) = fs::read_to_string(perf_dir.join("previous-session.json"))
-            && prev.to_ascii_lowercase().contains("shader")
-        {
-            return Some(ShaderCrashInfo {
-                pack,
-                detail: "Previous session exited unexpectedly while loading shaders.".into(),
-            });
-        }
-    }
-
     None
+}
+
+#[test]
+fn safe_launch_uses_the_last_game_session_not_launcher_or_stale_errors() {
+    let root = std::env::temp_dir().join(format!("kyorin-session-{}", std::process::id()));
+    let private = root.join("private");
+    let game = root.join("shared/profile");
+    let perf = private.join("performance");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir_all(&perf).unwrap();
+    fs::create_dir_all(&game).unwrap();
+    let settings = game.join("sunrise-graphics.txt");
+    fs::write(&settings, "pickedShaderPack:X").unwrap();
+    let current = perf.join("current-session.json");
+    let previous = perf.join("previous-session.json");
+    let failure = r#"{"clean_exit":false,"fatal_error":true,"last_handled_error":"Shader compilation failed"}"#;
+    let clean = r#"{"clean_exit":true}"#;
+    fs::write(&previous, clean).unwrap();
+    fs::write(&current, failure).unwrap();
+    let result = detect_shader_crash(&private, &game).unwrap();
+    assert_eq!(result.pack, "X");
+    assert_eq!(result.game_home, game);
+    assert_eq!(fs::read_to_string(&settings).unwrap(), "pickedShaderPack:X");
+    fs::write(&previous, failure).unwrap();
+    fs::write(root.join("shared/android-error.txt"), "Shader failed").unwrap();
+    for session in [
+        clean,
+        r#"{"clean_exit":false,"phase":"suspended","context":{"shader_pack":"X"}}"#,
+        r#"{"clean_exit":false,"last_handled_error":"Shader compilation failed"}"#,
+        r#"{"clean_exit":false,"fatal_error":true,"last_handled_error":"Audio failed","context":{"shader_pack":"X"}}"#,
+        "truncated",
+    ] {
+        fs::write(&current, session).unwrap();
+        assert!(detect_shader_crash(&private, &game).is_none());
+    }
+    fs::remove_dir_all(root).unwrap();
 }
 
 /// Lists valid Minecraft world folders in `saves/`, newest modified first.
@@ -188,56 +197,84 @@ fn sanitize_slug(name: &str) -> String {
     }
 }
 
-fn prune_old_exports(dir: &Path, prefix: &str, keep: usize) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut files: Vec<(u64, PathBuf)> = entries
-        .flatten()
-        .filter_map(|e| {
-            let p = e.path();
-            let name = p.file_name()?.to_str()?;
-            if !name.starts_with(prefix) || !name.ends_with(".zip") {
-                return None;
+// UpdateProvider only serves completed files in private storage. Never
+// overwrite a previous export or clean a directory on the user's behalf.
+fn staged_file(dir: &Path) -> Result<tempfile::NamedTempFile, String> {
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())
+}
+
+fn publish(
+    mut file: tempfile::NamedTempFile,
+    name: String,
+    apk_digest: Option<&str>,
+) -> Result<String, String> {
+    file.as_file().sync_all().map_err(|e| e.to_string())?;
+    let (stem, ext) = name.rsplit_once('.').ok_or("Missing file extension")?;
+    for index in 0..1000 {
+        let candidate = if index == 0 {
+            name.clone()
+        } else {
+            format!("{stem}-{index}.{ext}")
+        };
+        let path = file.path().with_file_name(&candidate);
+        match file.persist_noclobber(&path) {
+            Ok(_) => return Ok(candidate),
+            Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
+                file = error.file;
+                if let Some(expected) = apk_digest
+                    && let Ok(meta) = path.symlink_metadata()
+                    && meta.is_file()
+                    && meta.len() == file.as_file().metadata().map_err(|e| e.to_string())?.len()
+                {
+                    let mut existing = fs::File::open(&path).map_err(|e| e.to_string())?;
+                    let mut hash = Sha256::new();
+                    io::copy(&mut existing, &mut hash).map_err(|e| e.to_string())?;
+                    if format!("{:x}", hash.finalize()) == expected {
+                        return Ok(candidate);
+                    }
+                }
             }
-            let ts = e
-                .metadata()
-                .ok()
-                .and_then(|m| m.modified().ok())
-                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map_or(0, |d| d.as_secs());
-            Some((ts, p))
-        })
-        .collect();
-    files.sort_by(|a, b| b.0.cmp(&a.0));
-    for (_, old) in files.into_iter().skip(keep) {
-        let _ = fs::remove_file(old);
+            Err(error) => return Err(error.to_string()),
+        }
     }
+    Err("Too many existing files with this name".into())
 }
 
 fn zip_dir_recursive(
-    writer: &mut ZipWriter<fs::File>,
+    writer: &mut ZipWriter<&mut fs::File>,
     base_dir: &Path,
     prefix: &str,
     options: SimpleFileOptions,
-    skip_lock: bool,
+    world: bool,
     depth: usize,
 ) -> Result<usize, String> {
-    if depth > 12 {
-        return Ok(0);
+    // Datapack functions routinely exceed twelve levels. Reject excessive
+    // nesting rather than publishing a ZIP with a missing subtree.
+    if depth > 64 {
+        return Err("Backup folder nesting exceeds 64 levels".into());
+    }
+    if !base_dir
+        .symlink_metadata()
+        .map_err(|e| e.to_string())?
+        .is_dir()
+    {
+        return Err("Backup source is not a regular directory".into());
     }
     let mut count = 0;
     let entries = fs::read_dir(base_dir).map_err(|e| format!("{}: {e}", base_dir.display()))?;
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("{}: {e}", base_dir.display()))?;
         let path = entry.path();
-        let Ok(meta) = fs::symlink_metadata(&path) else {
-            continue;
-        };
-        if meta.file_type().is_symlink() {
-            continue;
+        let meta = fs::symlink_metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if !meta.is_dir() && !meta.is_file() {
+            return Err(format!("Unsupported backup entry: {}", path.display()));
         }
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if skip_lock && name == "session.lock" {
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| "Invalid backup filename")?;
+        if world && name == "session.lock" {
             continue;
         }
         let rel = if prefix.is_empty() {
@@ -246,8 +283,11 @@ fn zip_dir_recursive(
             format!("{prefix}/{name}")
         };
         if meta.is_dir() {
-            count += zip_dir_recursive(writer, &path, &rel, options, skip_lock, depth + 1)?;
+            count += zip_dir_recursive(writer, &path, &rel, options, world, depth + 1)?;
         } else if meta.is_file() {
+            if !world && !name.ends_with(".json") {
+                continue;
+            }
             writer
                 .start_file(&rel, options)
                 .map_err(|e| format!("ZIP entry {rel}: {e}"))?;
@@ -278,24 +318,20 @@ pub fn export_world_zip(
         return Err(format!("World '{world_folder}' has no level.dat"));
     }
     let exports_dir = private_home.join("exports");
-    fs::create_dir_all(&exports_dir).map_err(|e| e.to_string())?;
+    let mut file = staged_file(&exports_dir)?;
     let name = format!(
         "kyorin-world-{}-{}.zip",
         sanitize_slug(world_folder),
         unix_secs()
     );
-    let dest = exports_dir.join(&name);
-    let file = fs::File::create(&dest).map_err(|e| e.to_string())?;
-    let mut writer = ZipWriter::new(file);
+    let mut writer = ZipWriter::new(file.as_file_mut());
     let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     let count = zip_dir_recursive(&mut writer, &src, world_folder, opts, true, 0)?;
     writer.finish().map_err(|e| e.to_string())?;
     if count == 0 {
-        let _ = fs::remove_file(&dest);
         return Err("World folder is empty".into());
     }
-    prune_old_exports(&exports_dir, "kyorin-world-", 3);
-    Ok(name)
+    publish(file, name, None)
 }
 
 fn sanitize_zip_rel(path: PathBuf) -> Option<PathBuf> {
@@ -452,13 +488,15 @@ const CONFIG_FILES: &[&str] = &[
 ];
 
 /// Packs Kyorin & Minecraft settings and touch layouts into `private_home/exports/kyorin-backup-*.zip`.
-pub fn export_config_zip(private_home: &Path, game_home: &Path) -> Result<String, String> {
+pub fn export_config_zip(
+    private_home: &Path,
+    launcher_home: &Path,
+    game_home: &Path,
+) -> Result<String, String> {
     let exports_dir = private_home.join("exports");
-    fs::create_dir_all(&exports_dir).map_err(|e| e.to_string())?;
+    let mut file = staged_file(&exports_dir)?;
     let name = format!("kyorin-backup-{}.zip", unix_secs());
-    let dest = exports_dir.join(&name);
-    let file = fs::File::create(&dest).map_err(|e| e.to_string())?;
-    let mut writer = ZipWriter::new(file);
+    let mut writer = ZipWriter::new(file.as_file_mut());
     let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
 
     let manifest = serde_json::json!({
@@ -484,7 +522,7 @@ pub fn export_config_zip(private_home: &Path, game_home: &Path) -> Result<String
             count += 1;
         }
     }
-    let launcher_cfg = private_home.join("android-launcher.json");
+    let launcher_cfg = launcher_home.join("android-launcher.json");
     if launcher_cfg.is_file() {
         writer
             .start_file("launcher/android-launcher.json", opts)
@@ -501,70 +539,14 @@ pub fn export_config_zip(private_home: &Path, game_home: &Path) -> Result<String
     }
     writer.finish().map_err(|e| e.to_string())?;
     if count == 0 {
-        let _ = fs::remove_file(&dest);
         return Err("No settings files found to back up yet".into());
     }
-    prune_old_exports(&exports_dir, "kyorin-backup-", 3);
-    Ok(name)
+    publish(file, name, None)
 }
 
-/// Restores settings and control layouts from a `kyorin-backup-*.zip` archive.
-pub fn import_config_zip(
-    file: fs::File,
-    private_home: &Path,
-    game_home: &Path,
-) -> Result<usize, String> {
-    const MAX_CONFIG_BYTES: u64 = 16 * 1024 * 1024;
-    let mut archive = ZipArchive::new(file).map_err(|e| format!("Not a valid ZIP archive: {e}"))?;
-    if archive.by_name("kyorin-config-backup.json").is_err() {
-        return Err("Not a Kyorin settings backup archive".into());
-    }
-    let mut restored = 0usize;
-    let mut total_bytes = 0u64;
-    for i in 0..archive.len() {
-        let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
-        if entry.is_dir() {
-            continue;
-        }
-        let Some(rel) = entry.enclosed_name().and_then(sanitize_zip_rel) else {
-            continue;
-        };
-        let rel_str = rel.to_string_lossy().replace('\\', "/");
-        let dest = if rel_str == "launcher/android-launcher.json" {
-            private_home.join("android-launcher.json")
-        } else if let Some(name) = rel_str.strip_prefix("game/") {
-            let allowed_root = CONFIG_FILES.contains(&name);
-            let allowed_control = (name.starts_with("controls/mcpe/")
-                || name.starts_with("controls/goycontrol/"))
-                && name.ends_with(".json");
-            if !allowed_root && !allowed_control {
-                continue;
-            }
-            game_home.join(name)
-        } else {
-            continue;
-        };
-        if let Some(parent) = dest.parent() {
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        let mut data = Vec::new();
-        entry
-            .by_ref()
-            .take(MAX_CONFIG_BYTES + 1)
-            .read_to_end(&mut data)
-            .map_err(|e| e.to_string())?;
-        total_bytes += data.len() as u64;
-        if total_bytes > MAX_CONFIG_BYTES {
-            return Err("Settings backup exceeds 16 MiB safety limit".into());
-        }
-        fs::write(&dest, &data).map_err(|e| e.to_string())?;
-        restored += 1;
-    }
-    if restored == 0 {
-        return Err("No valid Kyorin settings found in archive".into());
-    }
-    Ok(restored)
-}
+#[path = "config_restore.rs"]
+mod config_restore;
+pub(crate) use config_restore::import_config_zip;
 
 /// Checks GitHub Releases for a newer Kyorin APK on the installed build's channel (`stable` or `dev`).
 pub fn check_update(current: &str) -> Result<Option<Release>, String> {
@@ -598,7 +580,10 @@ pub fn check_update(current: &str) -> Result<Option<Release>, String> {
 
 /// Downloads an update APK into `private_home/updates/`, verifies SHA-256, and returns its file name.
 pub fn download_update(private_home: &Path, release: &Release) -> Result<String, String> {
-    let ok = !release.name.is_empty()
+    let ok = release
+        .name
+        .strip_suffix(".apk")
+        .is_some_and(|stem| !stem.is_empty())
         && release
             .name
             .chars()
@@ -606,10 +591,6 @@ pub fn download_update(private_home: &Path, release: &Release) -> Result<String,
     if !ok || !release.url.starts_with("https://") {
         return Err(format!("Invalid update APK metadata: {}", release.name));
     }
-    let dir = private_home.join("updates");
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let part = dir.join(format!("{}.part", release.name));
     let response = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(15))
         .timeout_read(Duration::from_secs(30))
@@ -618,8 +599,15 @@ pub fn download_update(private_home: &Path, release: &Release) -> Result<String,
         .set("User-Agent", "Kyorin-Launcher")
         .call()
         .map_err(|e| e.to_string())?;
-    let mut reader = response.into_reader();
-    let mut file = fs::File::create(&part).map_err(|e| e.to_string())?;
+    store_update(private_home, release, response.into_reader())
+}
+
+fn store_update(
+    private_home: &Path,
+    release: &Release,
+    mut reader: impl Read,
+) -> Result<String, String> {
+    let mut file = staged_file(&private_home.join("updates"))?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
     loop {
@@ -630,22 +618,13 @@ pub fn download_update(private_home: &Path, release: &Release) -> Result<String,
         file.write_all(&buf[..n]).map_err(|e| e.to_string())?;
         hasher.update(&buf[..n]);
     }
-    file.sync_all().map_err(|e| e.to_string())?;
-    drop(file);
-    if let Some(expected) = &release.sha256 {
-        let got: String = hasher
-            .finalize()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        if !got.eq_ignore_ascii_case(expected) {
-            let _ = fs::remove_file(&part);
-            return Err("Downloaded APK SHA-256 mismatch".into());
-        }
+    let got = format!("{:x}", hasher.finalize());
+    if let Some(expected) = &release.sha256
+        && !got.eq_ignore_ascii_case(expected)
+    {
+        return Err("Downloaded APK SHA-256 mismatch".into());
     }
-    let final_path = dir.join(&release.name);
-    fs::rename(&part, &final_path).map_err(|e| e.to_string())?;
-    Ok(release.name.clone())
+    publish(file, release.name.clone(), Some(&got))
 }
 
 fn read_meminfo_gb() -> Option<(f32, f32)> {
@@ -718,3 +697,7 @@ pub fn device_health_line(gpu_name: Option<&str>) -> String {
         parts.join(" • ")
     }
 }
+
+#[cfg(test)]
+#[path = "provider_files_tests.rs"]
+mod provider_files_tests;

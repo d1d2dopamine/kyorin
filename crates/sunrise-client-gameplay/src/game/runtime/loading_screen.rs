@@ -159,6 +159,10 @@ impl Loading {
     }
     pub(in crate::game::client_side) fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         self.suspended = false;
+        #[cfg(target_os = "android")]
+        if let Some(audio) = &mut self.audio {
+            audio.resume_output();
+        }
         if let Some(window) = &self.window {
             // Back from the background (Android), as Game::resumed.
             let size = window.inner_size();
@@ -323,6 +327,16 @@ impl Loading {
         if self.onboarding_input(&event) {
             return;
         }
+        // The setup page may sleep for 400 ms. Paint input immediately,
+        // without turning RedrawRequested itself into another request.
+        #[cfg(target_os = "android")]
+        if self.failure.is_some()
+            && !self.suspended
+            && !matches!(event, WindowEvent::RedrawRequested)
+            && let Some(window) = &self.window
+        {
+            window.request_redraw();
+        }
         if self.show_startup_console()
             && matches!(
                 event,
@@ -482,6 +496,13 @@ impl Loading {
             event_loop.exit();
             return;
         }
+        #[cfg(target_os = "android")]
+        if self.suspended {
+            // No surface; the next InitWindow wakes the loop. The prepared
+            // resources stay with the loader until handoff is possible.
+            event_loop.set_control_flow(ControlFlow::Wait);
+            return;
+        }
         if self.setup.onboarding_visible() {
             #[cfg(target_os = "android")]
             if self.finish_saved_onboarding() {
@@ -509,9 +530,6 @@ impl Loading {
             if self.failure.is_some() && sunrise_client::platform::registered() {
                 self.poll_setup();
             }
-            if let Some(w) = &self.window {
-                w.request_redraw();
-            }
             // The import banner moves: every frame while it shows.
             let frame = if self.imports.animating() {
                 Duration::from_millis(16)
@@ -519,6 +537,19 @@ impl Loading {
                 self.setup
                     .frame(self.menu.options_open || self.menu_touch_editing())
             };
+            // On Android a queued redraw overrides the poll timeout. Wait
+            // for the deadline before requesting it, as for the title menu.
+            #[cfg(target_os = "android")]
+            if self.failure.is_some()
+                && let Some(next) = self.menu.diagnostic_frame.map(|last| last + frame)
+                && Instant::now() < next
+            {
+                event_loop.set_control_flow(ControlFlow::WaitUntil(next));
+                return;
+            }
+            if let Some(w) = &self.window {
+                w.request_redraw();
+            }
             event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + frame));
             return;
         }
@@ -558,16 +589,28 @@ impl Loading {
             event_loop.set_control_flow(ControlFlow::WaitUntil(next));
             return;
         }
+        let offscreen = self.options.as_ref().is_some_and(|o| o.offscreen);
         if let Some(w) = &self.window {
-            if self.options.as_ref().is_some_and(|o| o.offscreen) {
+            if offscreen {
                 self.draw();
             } else {
                 w.request_redraw();
             }
         }
-        event_loop.set_control_flow(ControlFlow::Poll);
+        // Android can pause before TerminateWindow. winit then delivers
+        // AboutToWait but no redraw, so Poll would spin on the overdue
+        // frame. A pending redraw still wakes a running activity at once.
+        let flow = if cfg!(target_os = "android") && !offscreen {
+            ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(100))
+        } else {
+            ControlFlow::Poll
+        };
+        event_loop.set_control_flow(flow);
     }
     pub(in crate::game::client_side) fn draw(&mut self) {
+        if self.suspended {
+            return;
+        }
         let console = self.show_startup_console();
         let onboarding = self.setup.onboarding_visible();
         if onboarding && self.setup.onboarding_already_chosen() {

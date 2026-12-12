@@ -226,7 +226,9 @@ pub(super) fn entry(folder: &str) -> Entry {
     // Calibrate...'s test world (perf_lab.rs) is made, timed and deleted in one go: it plays with
     // what runs. Starting again for the content mods a new world takes lost the calibration under
     // way, and the world opened as an ordinary one.
-    if folder == sunrise_client::benchmark::WORLD {
+    if folder == sunrise_client::benchmark::WORLD
+        || super::perf_lab::temporary_world(folder, &world_dir(folder))
+    {
         return Entry::Open;
     }
     let kept = recorded(folder);

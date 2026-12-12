@@ -556,8 +556,6 @@ impl Renderer {
             bounded,
             &mut encoder,
         );
-        self.gpu_frame = gpu_frame;
-        self.gpu_sourced_frame = sourced_frame;
         let reachable = &self.occlusion;
         let cutout = &self.lod_cutout;
         // Sections fading out (`leave_section`) are past the render distance:
@@ -4734,6 +4732,10 @@ impl Renderer {
         if self.device_lost() {
             return Err(super::in_flight::LOST.into());
         }
+        // Preserve the last submission through aborted frames: a loss during
+        // encoding may still belong to the previous GPU trial.
+        self.gpu_frame = gpu_frame;
+        self.gpu_sourced_frame = sourced_frame;
         self.submit_and_present_frame(
             encoder,
             SubmitFrameArgs {

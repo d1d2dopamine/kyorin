@@ -101,6 +101,8 @@ regex = "1"
 rustix = { version = "1", default-features = false, features = ["std", "time", "process", "fs"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
+# Private provider staging and no-clobber publication of launcher backups and updates.
+tempfile = "3"
 # Starling: the Android hooks (android.rs) and Horizon Android's launcher (ha_launcher/), below the
 # game. The NativeActivity glue and the calls into the activity: the file manager, the file picker,
 # the clipboard (cpal's version of jni).

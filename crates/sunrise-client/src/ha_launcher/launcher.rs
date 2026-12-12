@@ -10,8 +10,12 @@ mod feedback;
 mod gesture;
 #[path = "login.rs"]
 mod login;
+#[path = "launcher_pacing.rs"]
+mod pacing;
 #[path = "launcher_pages.rs"]
 mod pages;
+#[path = "launcher_result.rs"]
+mod task_result;
 #[path = "wardrobe.rs"]
 mod wardrobe;
 use crate::ha_launcher::client::{
@@ -44,6 +48,7 @@ pub(super) struct Launcher {
     last_cue: Option<Instant>,
     cursor: (f64, f64),
     mouse_down: bool,
+    frame_clock: pacing::FrameClock,
     feedback: Option<(pages::Action, Instant)>,
     install: Arc<Mutex<crate::ha_launcher::client::official_install::InstallProgress>>,
     install_paused: Arc<std::sync::atomic::AtomicBool>,
@@ -66,6 +71,7 @@ pub(super) struct Launcher {
     wardrobe: wardrobe::Wardrobe,
     pub(super) launching: bool,
     pub(super) launch_pending_tick: bool,
+    pub(super) benchmark_pending: bool,
     pub(super) diagnostics_modal_open: bool,
     focus: Option<usize>,
     diagnostic_export: Option<mpsc::Receiver<std::result::Result<String, String>>>,
@@ -203,8 +209,10 @@ impl Launcher {
         wardrobe.open(&catalog.config.name, &catalog.config.microsoft_client_id);
         let app_version = crate::android::app_version()
             .map_or_else(String::new, |(version, _)| version);
-        let shader_crash =
-            crate::ha_launcher::kyorin_tools::detect_shader_crash(&home, &game_home);
+        let shader_crash = crate::ha_launcher::kyorin_tools::detect_shader_crash(
+            &crate::logging::private_home(),
+            &game_home,
+        );
         let update_check = if !app_version.is_empty() {
             let ver = app_version.clone();
             let (tx, rx) = mpsc::channel();
@@ -230,6 +238,7 @@ impl Launcher {
             last_cue: None,
             cursor: (0.0, 0.0),
             mouse_down: false,
+            frame_clock: Default::default(),
             feedback: None,
             install: Arc::default(),
             install_paused: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -251,6 +260,7 @@ impl Launcher {
             login: login::Login::new(),
             launching: false,
             launch_pending_tick: false,
+            benchmark_pending: false,
             diagnostics_modal_open: false,
             focus: None,
             diagnostic_export: None,
@@ -275,6 +285,7 @@ impl Launcher {
         log::error!("{error}");
         self.launching = false;
         self.launch_pending_tick = false;
+        self.benchmark_pending = false;
         crate::ha_launcher::diagnostics::record_error(&error.to_string());
         self.error = Some(error.to_string());
         let _ = std::fs::write(self.home.join("android-error.txt"), error.to_string());
@@ -423,11 +434,25 @@ impl Launcher {
             audio.play_samples(cue.samples(), feedback::RATE, 1.0);
             self.last_cue = Some(Instant::now());
         } else {
-            audio.suspend_output();
+            self.quiet_launcher();
+        }
+    }
+
+    fn quiet_launcher(&mut self) {
+        self.last_cue = None;
+        if let Some(audio) = &mut self.audio
+            && !audio.suspend_output()
+        {
+            // No further ticks are scheduled while idle. Reopen on the next tap.
+            self.audio = None;
         }
     }
 
     fn request_back(&mut self) {
+        if crate::ha_launcher::documents::busy() {
+            crate::ha_launcher::documents::cancel();
+            return;
+        }
         self.play_cue(feedback::Cue::Cancel);
         if crate::ha_launcher::platform::active() && self.control_editor.is_some() {
             crate::ha_launcher::platform::hide();
@@ -484,6 +509,9 @@ impl Launcher {
         }
         self.focus = None;
         self.pending_focus = self.exit_confirmation.then_some(pages::Action::Dismiss);
+        self.mouse_down = false;
+        pages::clear_slider_input();
+        self.wardrobe.cancel_gesture();
         self.targets.clear();
         self.list_targets.clear();
         self.drag = None;
@@ -493,6 +521,10 @@ impl Launcher {
     }
 
     fn action(&mut self, _events: &ActiveEventLoop) -> Result<()> {
+        self.request_launch(false)
+    }
+
+    fn request_launch(&mut self, benchmark: bool) -> Result<()> {
         if self.exit_confirmation
             || self.setup_destination_open
             || self.chooser.is_some()
@@ -522,7 +554,12 @@ impl Launcher {
             self.login.visible = true;
             return Ok(());
         }
-        if !crate::ha_launcher::client::official_install::ready(&self.home)
+        let installed = crate::ha_launcher::client::official_install::ready(&self.home);
+        if benchmark && !installed {
+            crate::android::benchmark_install_first();
+            return Ok(());
+        }
+        if !installed
             && matches!(
                 self.catalog.config.onboarding,
                 crate::ha_launcher::catalog::OnboardingState::Unseen
@@ -539,6 +576,7 @@ impl Launcher {
         );
         self.launching = true;
         self.error = None;
+        self.benchmark_pending = benchmark;
         self.launch_pending_tick = true;
         if let Some(window) = &self.window {
             window.request_redraw();
@@ -548,6 +586,13 @@ impl Launcher {
 
     fn launch_game(&mut self) -> Result<()> {
         let installed = crate::ha_launcher::client::official_install::ready(&self.home);
+        // The manifest can disappear between the click and this deferred launch.
+        if self.benchmark_pending && !installed {
+            self.launching = false;
+            self.benchmark_pending = false;
+            crate::android::benchmark_install_first();
+            return Ok(());
+        }
         crate::ha_launcher::configure_input_mode(self.catalog.config.input_host);
         crate::ha_launcher::platform::hide();
         self.catalog.config.save(&self.home)?;
@@ -585,7 +630,7 @@ impl Launcher {
             self.controller_edges = Default::default();
             self.controller_repeat = None;
         }
-        crate::ha_launcher::play(installed)?;
+        crate::ha_launcher::play(installed, std::mem::take(&mut self.benchmark_pending))?;
         let _ = std::fs::remove_file(self.home.join("android-error.txt"));
         Ok(())
     }
@@ -604,9 +649,7 @@ impl ApplicationHandler for Launcher {
         crate::ha_launcher::diagnostics::heartbeat("suspended", || serde_json::json!({}));
         self.drag = None;
         self.mouse_down = false;
-        if let Some(audio) = &mut self.audio {
-            audio.suspend_output();
-        }
+        self.quiet_launcher();
         if let Some(renderer) = &mut self.renderer {
             renderer.suspend_surface();
         }
@@ -681,7 +724,10 @@ impl ApplicationHandler for Launcher {
                 }
                 Ok(())
             }
-            WindowEvent::RedrawRequested => self.draw_pages(),
+            WindowEvent::RedrawRequested => {
+                self.frame_clock.drawn(Instant::now());
+                self.draw_pages()
+            }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 if event.physical_key
                     == winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Escape)
@@ -723,14 +769,15 @@ impl ApplicationHandler for Launcher {
         let _ = (events, id);
     }
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        // TerminateWindow removes the surface. The next InitWindow wakes the
+        // loop, marks it dirty and collects worker results before drawing.
+        if self.renderer.as_ref().is_some_and(|r| r.suspended) {
+            events.set_control_flow(ControlFlow::Wait);
+            return;
+        }
         crate::ha_launcher::diagnostics::heartbeat("launcher", || serde_json::json!({}));
         self.poll_gui_assets();
-        if let Some(result) = self
-            .diagnostic_export
-            .as_ref()
-            .and_then(|r| r.try_recv().ok())
-        {
-            self.diagnostic_export = None;
+        if let Some(result) = task_result::take(&mut self.diagnostic_export) {
             self.dirty = true;
             self.catalog.status = match result {
                 Ok(name) => {
@@ -744,8 +791,7 @@ impl ApplicationHandler for Launcher {
                 Err(error) => format!("Diagnostic export failed: {error}"),
             };
         }
-        if let Some(result) = self.backup_export.as_ref().and_then(|r| r.try_recv().ok()) {
-            self.backup_export = None;
+        if let Some(result) = task_result::take(&mut self.backup_export) {
             self.dirty = true;
             self.catalog.status = match result {
                 Ok((name, label)) => {
@@ -758,19 +804,17 @@ impl ApplicationHandler for Launcher {
                 Err(error) => format!("Backup failed: {error}"),
             };
         }
-        if let Some(result) = self.update_check.as_ref().and_then(|r| r.try_recv().ok()) {
-            self.update_check = None;
-            if let Ok(Some(release)) = result {
-                self.available_update = Some(release);
-                self.dirty = true;
+        if let Some(result) = task_result::take(&mut self.update_check) {
+            match result {
+                Ok(Some(release)) => {
+                    self.available_update = Some(release);
+                    self.dirty = true;
+                }
+                Ok(None) => {}
+                Err(error) => log::warn!("Launcher update check failed: {error}"),
             }
         }
-        if let Some(result) = self
-            .update_download
-            .as_ref()
-            .and_then(|r| r.try_recv().ok())
-        {
-            self.update_download = None;
+        if let Some(result) = task_result::take(&mut self.update_download) {
             self.dirty = true;
             self.catalog.status = match result {
                 Ok(apk_name) => {
@@ -807,8 +851,7 @@ impl ApplicationHandler for Launcher {
             self.fail(error);
             self.dirty = true;
         }
-        if let Some(result) = self.worker.as_ref().and_then(|w| w.try_recv().ok()) {
-            self.worker = None;
+        if let Some(result) = task_result::take(&mut self.worker) {
             self.dirty = true;
             if let Err(error) = result {
                 let message = error.to_string();
@@ -843,15 +886,28 @@ impl ApplicationHandler for Launcher {
         {
             // Stop mixing silence on an idle launcher. Reuse the same stream on the next tap.
             if since.elapsed() >= Duration::from_secs(1) {
-                audio.suspend_output();
-                self.last_cue = None;
+                self.quiet_launcher();
             } else {
                 audio.tick(false, &Default::default());
             }
         }
+        // A paused transfer still needs its terminal message (including
+        // cancellation), but its progress panel isn't an animation.
+        let was_busy = self.catalog.busy();
         self.catalog.poll(&self.home);
+        self.dirty |= was_busy && !self.catalog.busy();
         self.wardrobe.poll();
         if let Some(notice) = crate::ha_launcher::documents::poll() {
+            if notice.restored_config {
+                self.catalog.config = crate::ha_launcher::catalog::Config::load(&self.home);
+                self.audio = None;
+                self.last_cue = None;
+                crate::ha_launcher::configure_input_mode(self.catalog.config.input_host);
+                crate::ha_launcher::client::ui_theme::set_ui_scale_percent(
+                    self.catalog.config.ui_scale_percent,
+                );
+                self.configure_screen();
+            }
             self.wardrobe.reload();
             self.catalog.status = notice.text;
             self.cached_settings = None;
@@ -877,9 +933,10 @@ impl ApplicationHandler for Launcher {
                 self.fail(error);
             }
         }
-        let animating = self.worker.is_some()
+        let animating = (self.worker.is_some()
+            && !self.install_paused.load(std::sync::atomic::Ordering::Relaxed))
             || self.launching
-            || self.catalog.busy()
+            || (self.catalog.busy() && !self.catalog.is_paused())
             || self.drag.is_some()
             || self.login.pending()
             || self.control_editor.is_some()
@@ -899,16 +956,14 @@ impl ApplicationHandler for Launcher {
             || self
                 .feedback
                 .is_some_and(|(_, t)| t.elapsed() < Duration::from_millis(200));
-        if animating || self.dirty {
-            if let Some(window) = &self.window {
-                window.request_redraw();
-            }
+        let (redraw, next) = self
+            .frame_clock
+            .schedule(Instant::now(), animating, self.dirty);
+        if redraw && let Some(window) = &self.window {
+            window.request_redraw();
             self.dirty = false;
         }
-        let frame_ms = if animating { 16 } else { 250 };
-        events.set_control_flow(ControlFlow::WaitUntil(
-            Instant::now() + Duration::from_millis(frame_ms),
-        ));
+        events.set_control_flow(ControlFlow::WaitUntil(next));
     }
     fn exiting(&mut self, _events: &ActiveEventLoop) {}
 }
@@ -943,6 +998,7 @@ impl Launcher {
             }
         }
         for b in pressed {
+            self.dirty = true;
             let direction = match b {
                 Button::DPadUp => Some(NamedKey::ArrowUp),
                 Button::DPadDown => Some(NamedKey::ArrowDown),

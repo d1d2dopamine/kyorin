@@ -7,6 +7,10 @@ use crate::ha_launcher::client::{
 };
 #[path = "display_settings.rs"]
 mod display_settings;
+#[path = "journal.rs"]
+mod journal;
+#[path = "journal_layout.rs"]
+mod journal_layout;
 use crate::ha_launcher::game::Renderer;
 use std::sync::atomic::Ordering;
 use winit::{
@@ -17,6 +21,11 @@ use winit::{
 thread_local! {
     static ACTIVE_SLIDER_DRAG: std::cell::Cell<Option<(Action, f32, f32)>> = const { std::cell::Cell::new(None) };
     static SLIDER_TRACK_TARGETS: std::cell::RefCell<Vec<([f32; 4], Action, f32, f32)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub(super) fn clear_slider_input() {
+    ACTIVE_SLIDER_DRAG.with(|c| c.set(None));
+    SLIDER_TRACK_TARGETS.with(|t| t.borrow_mut().clear());
 }
 
 /// Centralized dynamic theme accessors backed by `crate::ha_launcher::client::ui_theme::active_theme()`.
@@ -65,17 +74,6 @@ fn my3_track() -> u32 {
     crate::ha_launcher::client::ui_theme::active_theme().surface_dim
 }
 #[inline]
-fn my3_pause_bg() -> u32 {
-    crate::ha_launcher::client::ui_theme::active_theme().surface_bright
-}
-#[inline]
-fn my3_cancel_bg() -> u32 {
-    color::with_alpha(
-        crate::ha_launcher::client::ui_theme::active_theme().danger,
-        0.28,
-    )
-}
-#[inline]
 fn my3_text() -> u32 {
     crate::ha_launcher::client::ui_theme::active_theme().text_primary
 }
@@ -95,7 +93,6 @@ pub struct AnimState {
     pub target_nav_y: f32,
     pub page_fade: f32,
     pub page_slide: f32,
-    pub progress_smooth: f32,
     pub modal_anim: f32,
     pub shimmer_phase: f32,
     pub section_expand: [f32; 3],
@@ -116,7 +113,6 @@ impl Default for AnimState {
             target_nav_y: 62.0,
             page_fade: 1.0,
             page_slide: 0.0,
-            progress_smooth: 0.0,
             modal_anim: 0.0,
             shimmer_phase: 0.0,
             section_expand: [0.0; 3],
@@ -266,6 +262,8 @@ pub(super) enum Action {
     RecordPerformance,
     ExportPerformance,
     ExportDiagnostics,
+    Benchmark,
+    SavedBenchmarks,
     Account,
     AddAccount,
     SignIn,
@@ -459,7 +457,7 @@ pub(super) fn button(
     action: Action,
     accent: bool,
 ) {
-    let radius = (rect[3] * 0.42).clamp(10.0, 22.0);
+    let radius = (rect[3] * 0.14).clamp(3.0, 7.0);
     button_rounded(ui, targets, rect, label, action, accent, radius);
 }
 
@@ -593,11 +591,10 @@ fn draw_setting_card(
     right_control: SettingControl<'_>,
 ) {
     if let SettingControl::SectionHeader(badge, icon) = right_control {
-        ui.rounded(x, y + 6.0, w, h - 10.0, 16.0, my3_surface());
-        ui.border(x, y + 6.0, w, h - 10.0, 16.0, my3_border());
-        ui.rounded(x + 12.0, y + 13.0, 34.0, 34.0, 11.0, my3_accent_soft());
-        ui.icon(icon, x + 20.0, y + 21.0, 18.0, my3_accent());
-        let text_max = (w - 170.0).max(90.0);
+        ui.fill(x, y + 5.0, w, 1.0, my3_border());
+        ui.icon(icon, x + 16.0, y + 21.0, 18.0, my3_accent());
+        let meta = if w >= 460.0 { 132.0 } else { 0.0 };
+        let text_max = (w - 64.0 - meta).max(24.0);
         let fitted_title = ui.fit_text(Face::SemiBold, 13.5, title, text_max);
         ui.text(
             Face::SemiBold,
@@ -616,18 +613,15 @@ fn draw_setting_card(
             my3_muted(),
             &fitted_sub,
         );
-        let chip_w = (ui.measure(Face::SemiBold, 10.5, badge) + 22.0).clamp(64.0, 124.0);
-        let chip_x = x + w - chip_w - 14.0;
-        let chip_y = y + (h - 24.0) * 0.5 + 1.0;
-        ui.rounded(chip_x, chip_y, chip_w, 24.0, 12.0, my3_accent_soft());
-        ui.border(chip_x, chip_y, chip_w, 24.0, 12.0, my3_accent());
-        ui.centered_fit(
-            Face::SemiBold,
-            10.0,
-            [chip_x + 4.0, chip_y, chip_w - 8.0, 24.0],
-            my3_accent(),
-            badge,
-        );
+        if meta > 0.0 {
+            ui.centered_fit(
+                Face::Medium,
+                11.0,
+                [x + w - meta, y, meta, h],
+                my3_muted(),
+                badge,
+            );
+        }
         return;
     }
 
@@ -637,30 +631,18 @@ fn draw_setting_card(
             | SettingControl::Button(_, _, true)
             | SettingControl::TextField { active: true, .. }
     );
-    ui.rounded(
-        x,
-        y,
-        w,
-        h,
-        18.0,
-        if is_active_card {
-            my3_surface_high()
-        } else {
-            my3_card_bg()
-        },
-    );
+    ui.fill(x, y + h, w, 1.0, my3_border());
     if is_active_card {
-        ui.rounded(
-            x + 4.0,
-            y + 12.0,
-            3.5,
-            (h - 24.0).max(12.0),
-            1.8,
-            my3_accent(),
-        );
+        ui.fill(x, y + 14.0, 2.0, h - 28.0, my3_accent());
     }
-
-    let text_max = (w - 236.0).max(90.0);
+    let reserved = match right_control {
+        SettingControl::Toggle(..) => 108.0,
+        SettingControl::Button(..) => 176.0_f32.min(w * 0.44),
+        SettingControl::TextField { .. } => 186.0_f32.min(w * 0.46),
+        SettingControl::Stepper(..) => 84.0 + (w * 0.20).clamp(48.0, 88.0),
+        _ => 80.0 + (w * 0.26).clamp(64.0, 112.0),
+    };
+    let text_max = (w - reserved - 40.0).max(24.0);
     let fitted_title = ui.fit_text(Face::SemiBold, 15.0, title, text_max);
     ui.text(
         Face::SemiBold,
@@ -720,7 +702,7 @@ fn draw_setting_card(
         SettingControl::Stepper(value_label, minus_action, plus_action) => {
             let right_x = x + w - 14.0;
             let plus_rect = [right_x - 36.0, y + (h - 36.0) * 0.5, 36.0, 36.0];
-            let val_w = 88.0;
+            let val_w = (w * 0.20).clamp(48.0, 88.0);
             let val_x = plus_rect[0] - val_w - 6.0;
             let minus_rect = [val_x - 36.0 - 6.0, y + (h - 36.0) * 0.5, 36.0, 36.0];
 
@@ -756,7 +738,7 @@ fn draw_setting_card(
         } => {
             let right_x = x + w - 14.0;
             let plus_rect = [right_x - 34.0, y + (h - 34.0) * 0.5, 34.0, 34.0];
-            let track_w = 112.0f32.min((w * 0.26).max(76.0));
+            let track_w = (w * 0.26).clamp(64.0, 112.0);
             let track_x = plus_rect[0] - track_w - 6.0;
             let minus_rect = [track_x - 34.0 - 6.0, y + (h - 34.0) * 0.5, 34.0, 34.0];
 
@@ -835,7 +817,7 @@ fn page_icon(page: Page) -> Icon {
         Page::Shaders => Icon::Shaders,
         Page::Installed => Icon::Installed,
         Page::Settings => Icon::Settings,
-        Page::Skins => Icon::Installed,
+        Page::Skins => Icon::Pencil,
     }
 }
 
@@ -861,7 +843,7 @@ fn icon_action_button(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_my3_progress_view(
+fn draw_transfer(
     ui: &mut Ui,
     targets: &mut Vec<([f32; 4], Action)>,
     content_x: f32,
@@ -875,179 +857,130 @@ fn draw_my3_progress_view(
     step_index: usize,
     steps: &[&str],
     fraction: f32,
-    shimmer_phase: f32,
     stage_text: &str,
     paused: bool,
+    controls_enabled: bool,
     pause_action: Action,
     cancel_action: Action,
 ) {
-    let center_y = (h * 0.44).clamp(168.0, h - 135.0);
-    let title_fitted = ui.fit_text(Face::SemiBold, 23.0, title, content_w);
-    ui.text(
-        Face::SemiBold,
-        23.0,
-        content_x,
-        center_y - 68.0,
-        my3_text(),
-        &title_fitted,
-    );
-
-    // Step indicator pill badge next to subtitle
-    let step_badge = format!(
-        "Step {} of {}",
-        (step_index + 1).min(steps.len()),
-        steps.len().max(1)
-    );
-    let badge_w = (ui.measure(Face::SemiBold, 12.0, &step_badge) + 18.0).max(76.0);
-    ui.rounded(
-        content_x,
-        center_y - 34.0,
-        badge_w,
-        22.0,
-        11.0,
-        my3_accent_soft(),
-    );
-    ui.text(
-        Face::SemiBold,
-        12.0,
-        content_x + 9.0,
-        center_y - 31.0,
-        my3_accent(),
-        &step_badge,
-    );
-
-    let right_w = ui.measure(Face::Medium, 13.5, subtitle_right);
-    let left_x = content_x + badge_w + 10.0;
-    let left_max = (content_w - badge_w - right_w - 24.0).max(60.0);
-    let left_fitted = ui.fit_text(Face::Regular, 13.5, subtitle_left, left_max);
+    let theme = crate::ha_launcher::client::ui_theme::active_theme();
+    let top = 60.0 + ((h - 284.0) * 0.32).max(0.0);
+    let controls = h - 54.0;
+    let heading = ui.fit_text(Face::SemiBold, 20.0, title, content_w);
+    ui.text(Face::SemiBold, 20.0, content_x, top, my3_text(), &heading);
+    let summary = ui.fit_text(Face::Regular, 13.0, subtitle_left, content_w);
     ui.text(
         Face::Regular,
-        13.5,
-        left_x,
-        center_y - 32.0,
+        13.0,
+        content_x,
+        top + 29.0,
         my3_muted(),
-        &left_fitted,
+        &summary,
     );
-    ui.text(
-        Face::Medium,
-        13.5,
-        content_x + content_w - right_w,
-        center_y - 32.0,
-        my3_text(),
-        subtitle_right,
-    );
-
-    // Thick Material You 3 rounded progress bar (#9A7BFF on #2B2937) with animated shimmer.
-    let bar_y = center_y + 2.0;
-    let bar_h = 12.0;
-    ui.rounded(content_x, bar_y, content_w, bar_h, 6.0, my3_track());
-    let clamped = fraction.clamp(0.0, 1.0);
-    if clamped > 0.0 {
-        let fill_w = (content_w * clamped).max(bar_h).min(content_w);
-        ui.rounded(content_x, bar_y, fill_w, bar_h, 6.0, my3_accent());
-        if !paused && fill_w > 36.0 {
-            let sw = (fill_w * 0.25).clamp(24.0, 72.0);
-            let sx = content_x + (fill_w - sw) * shimmer_phase.clamp(0.0, 1.0);
-            ui.rounded(
-                sx,
-                bar_y + 2.0,
-                sw,
-                bar_h - 4.0,
-                4.0,
-                color::hex(0xC9B8FF, 165),
-            );
-        }
-    }
-
-    // Stage description on left + Download Speed & ETA on right
-    let metrics_line = format!("{speed_label}  •  {eta_label}");
-    let metrics_w = ui.measure(Face::Medium, 13.0, &metrics_line);
-    let stage_line = if paused {
-        format!("Paused • {stage_text}")
+    let right = ui.fit_text(Face::Medium, 13.0, subtitle_right, content_w * 0.60);
+    let right_w = ui.measure(Face::Medium, 13.0, &right);
+    let phase = if paused {
+        "Paused".to_owned()
+    } else if steps.is_empty() {
+        "Progress".to_owned()
     } else {
-        stage_text.to_owned()
+        format!(
+            "Step {} of {}",
+            (step_index + 1).min(steps.len()),
+            steps.len()
+        )
     };
-    let stage_max = (content_w - metrics_w - 16.0).max(80.0);
-    let stage_fitted = ui.fit_text(Face::Regular, 13.0, &stage_line, stage_max);
     ui.text(
-        Face::Regular,
+        Face::Medium,
         13.0,
         content_x,
-        bar_y + 20.0,
-        my3_muted(),
-        &stage_fitted,
+        top + 53.0,
+        theme.accent_text,
+        &phase,
     );
     ui.text(
         Face::Medium,
         13.0,
-        content_x + content_w - metrics_w,
-        bar_y + 20.0,
-        my3_accent(),
-        &metrics_line,
+        content_x + content_w - right_w,
+        top + 53.0,
+        my3_text(),
+        &right,
     );
-
-    // Multi-step visual progress pills row
-    if !steps.is_empty() {
-        let step_y = bar_y + 48.0;
-        let gap = 6.0;
-        let n = steps.len() as f32;
-        let pill_w = ((content_w - gap * (n - 1.0)) / n).max(36.0);
-        for (idx, name) in steps.iter().enumerate() {
-            let px = content_x + idx as f32 * (pill_w + gap);
-            let done = idx < step_index;
-            let active = idx == step_index;
-            let bg = if active {
-                my3_accent_soft()
-            } else if done {
-                my3_surface_high()
+    let bar_y = top + 78.0;
+    ui.fill(content_x, bar_y, content_w, 6.0, theme.border);
+    ui.fill(
+        content_x,
+        bar_y,
+        content_w * fraction.clamp(0.0, 1.0),
+        6.0,
+        theme.accent,
+    );
+    let stage = ui.fit_text(Face::Regular, 13.0, stage_text, content_w);
+    ui.text(
+        Face::Regular,
+        13.0,
+        content_x,
+        bar_y + 12.0,
+        my3_text(),
+        &stage,
+    );
+    let metrics = match (speed_label, eta_label) {
+        ("", eta) => eta.to_owned(),
+        (speed, "") => speed.to_owned(),
+        _ => format!("{speed_label}  /  {eta_label}"),
+    };
+    let detail = ui.fit_text(Face::Medium, 12.0, &metrics, content_w);
+    ui.text(
+        Face::Medium,
+        12.0,
+        content_x,
+        bar_y + 34.0,
+        my3_muted(),
+        &detail,
+    );
+    if bar_y + 92.0 < controls && !steps.is_empty() {
+        let span = content_w / steps.len() as f32;
+        for (i, label) in steps.iter().enumerate() {
+            let x = content_x + i as f32 * span;
+            let ink = if i == step_index {
+                theme.accent_text
             } else {
-                my3_surface()
+                theme.text_muted
             };
-            let border_col = if active || done {
-                my3_accent()
-            } else {
-                my3_border()
-            };
-            ui.rounded(px, step_y, pill_w, 26.0, 8.0, bg);
-            ui.border(px, step_y, pill_w, 26.0, 8.0, border_col);
-            let prefix = if done { "✓ " } else { "" };
-            let step_txt = format!("{prefix}{name}");
-            let fitted = ui.fit_text(Face::Medium, 11.5, &step_txt, pill_w - 10.0);
-            let tw = ui.measure(Face::Medium, 11.5, &fitted);
-            ui.text(
-                Face::Medium,
-                11.5,
-                px + (pill_w - tw) * 0.5,
-                step_y + 5.0,
-                if active || done {
-                    my3_text()
+            ui.fill(
+                x,
+                bar_y + 63.0,
+                span - 5.0,
+                1.0,
+                if i <= step_index {
+                    theme.accent
                 } else {
-                    my3_muted()
+                    theme.border
                 },
-                &fitted,
             );
+            let text = ui.fit_text(Face::Medium, 12.0, label, span - 6.0);
+            ui.text(Face::Medium, 12.0, x, bar_y + 68.0, ink, &text);
         }
     }
-
-    // Bottom-right MY3 Pause (||) and Cancel (X) rounded square buttons.
-    let btn_y = (h - 62.0).max(bar_y + 82.0);
-    let cancel_x = content_x + content_w - 46.0;
-    let pause_x = cancel_x - 56.0;
-    icon_action_button(
+    if !controls_enabled {
+        return;
+    }
+    let width = ((content_w - 8.0) * 0.5).min(148.0);
+    button(
         ui,
         targets,
-        [pause_x, btn_y, 46.0, 46.0],
-        my3_pause_bg(),
-        if paused { Icon::Play } else { Icon::Pause },
+        [content_x, controls, width, 42.0],
+        if paused { "Resume" } else { "Pause" },
         pause_action,
+        paused,
     );
-    icon_action_button(
+    button(
         ui,
         targets,
-        [cancel_x, btn_y, 46.0, 46.0],
-        my3_cancel_bg(),
-        Icon::Close,
+        [content_x + width + 8.0, controls, width, 42.0],
+        "Cancel",
         cancel_action,
+        false,
     );
 }
 
@@ -1191,17 +1124,30 @@ impl Launcher {
         let active_th = crate::ha_launcher::client::ui_theme::active_theme();
         ui.draw_theme_background(0.0, 0.0, w, h, &active_th);
 
-        // ---- Top Header Bar (brand lockup ... account pill) ----
-        ui.sunrise_logo(18.0, 12.0, 28.0);
+        let frame = journal_layout::Frame::new(w, h, Page::ALL.len());
+        let rail_color = if self.catalog.config.theme.preset
+            == crate::ha_launcher::client::ui_theme::ThemePreset::KyorinSlate
+            && !active_th.is_light
+        {
+            color::hex(0x122420, 255)
+        } else {
+            active_th.sidebar_bg
+        };
+        ui.fill(0.0, 0.0, frame.rail, h, rail_color);
+        ui.fill(0.0, 0.0, w, 53.0, active_th.header_bg);
+        ui.fill(0.0, 52.0, w, 1.0, active_th.border);
+        ui.sunrise_logo(13.0, 12.0, 28.0);
         let account_name = self
             .login
             .profile
             .clone()
             .unwrap_or_else(|| self.catalog.config.name.clone());
         let account_text_w = ui.measure(Face::Medium, 13.5, &account_name).min(136.0);
-        let pill_w = (account_text_w + 64.0).clamp(114.0, 204.0);
-        let pill_x = (w - 18.0 - pill_w).max(190.0);
-        let pill_y = 11.0;
+        let pill_w = (account_text_w + 64.0)
+            .clamp(104.0, 204.0)
+            .min((w - 185.0).max(64.0));
+        let pill_x = w - frame.margin - pill_w;
+        let pill_y = 8.0;
         let pill_h = 36.0;
 
         let eq_btn_rect = [pill_x - 44.0, pill_y, 36.0, pill_h];
@@ -1210,7 +1156,7 @@ impl Launcher {
             eq_btn_rect[1],
             eq_btn_rect[2],
             eq_btn_rect[3],
-            pill_h * 0.5,
+            6.0,
             my3_surface(),
         );
         ui.border(
@@ -1218,7 +1164,7 @@ impl Launcher {
             eq_btn_rect[1],
             eq_btn_rect[2],
             eq_btn_rect[3],
-            pill_h * 0.5,
+            6.0,
             my3_border(),
         );
         ui.icon(
@@ -1230,21 +1176,21 @@ impl Launcher {
         );
         self.targets.push((eq_btn_rect, Action::OpenControlEditor));
 
-        let brand_w = (eq_btn_rect[0] - 66.0).max(70.0);
-        ui.text(Face::SemiBold, 16.0, 54.0, 10.0, my3_text(), "Kyorin");
+        let brand_w = (eq_btn_rect[0] - 63.0).max(20.0);
+        ui.text(Face::SemiBold, 16.0, 49.0, 6.0, my3_text(), "Kyorin");
         let fitted_version = ui.fit_text(Face::Regular, 11.0, &self.app_version, brand_w);
         ui.text(
             Face::Regular,
             11.0,
-            54.0,
-            30.0,
+            49.0,
+            27.0,
             my3_muted(),
             &fitted_version,
         );
 
-        // Top-right Account Selector Pill with circular avatar head, username, and chevron.
-        ui.rounded(pill_x, pill_y, pill_w, pill_h, pill_h * 0.5, my3_surface());
-        ui.border(pill_x, pill_y, pill_w, pill_h, pill_h * 0.5, my3_border());
+        // Keep the active account visible even in the collapsed navigation layout.
+        ui.rounded(pill_x, pill_y, pill_w, pill_h, 6.0, my3_surface());
+        ui.border(pill_x, pill_y, pill_w, pill_h, 6.0, my3_border());
         ui.avatar_head_2d(pill_x + 6.0, pill_y + 4.0, 28.0, &account_name);
         if self.login.signed_in {
             ui.rounded(pill_x + 26.0, pill_y + 24.0, 9.0, 9.0, 4.5, my3_bg());
@@ -1276,19 +1222,10 @@ impl Launcher {
         self.targets
             .push(([pill_x, pill_y, pill_w, pill_h], Action::Account));
 
-        // ---- Left Vertical Navigation Rail + Smooth Gliding Active Pill ----
-        let sidebar_w = if w < 560.0 { 136.0 } else { 184.0 };
-        ui.rounded(
-            sidebar_w,
-            56.0,
-            1.0,
-            (h - 68.0).max(10.0),
-            0.0,
-            my3_border(),
-        );
+        let sidebar_w = frame.rail;
         let nav_start_y = 62.0;
-        let nav_step = ((h - nav_start_y - 14.0) / 6.0).clamp(36.0, 48.0);
-        let nav_h = (nav_step - 5.0).clamp(32.0, 41.0);
+        let nav_step = frame.step;
+        let nav_h = nav_step - 2.0;
         let selected_idx = Page::ALL
             .iter()
             .position(|p| *p == self.catalog.page)
@@ -1308,51 +1245,44 @@ impl Launcher {
             self.catalog.sections,
         );
 
-        // Draw gliding MY3 active indicator pill
-        ui.rounded(
-            10.0,
+        // A narrow brass binding marks the current page; corners remain for keyboard focus.
+        ui.fill(
+            0.0,
             self.anim.nav_pill_y,
-            sidebar_w - 20.0,
+            sidebar_w,
             nav_h,
-            nav_h * 0.5,
             my3_nav_active(),
         );
-
+        ui.fill(0.0, self.anim.nav_pill_y, 3.0, nav_h, active_th.accent);
         for (i, page) in Page::ALL.iter().enumerate() {
-            let nx = 10.0;
             let ny = nav_start_y + i as f32 * nav_step;
-            let nw = sidebar_w - 20.0;
             let selected = *page == self.catalog.page;
-            if selected && !has_any_modal {
-                slate_corners(&mut ui, [nx, ny, nw, nav_h]);
-            }
             let fg = if selected { my3_text() } else { my3_muted() };
-            ui.icon(
-                page_icon(*page),
-                nx + 14.0,
-                ny + (nav_h - 17.0) * 0.5,
-                17.0,
-                fg,
-            );
-            let label = ui.fit_text(Face::Medium, 13.5, page.name(), nw - 42.0);
-            ui.text(
-                Face::Medium,
-                13.5,
-                nx + 39.0,
-                ny + (nav_h - 19.0) * 0.5,
-                fg,
-                &label,
-            );
+            ui.icon(page_icon(*page), 16.0, ny + (nav_h - 18.0) * 0.5, 18.0, fg);
+            if sidebar_w > 60.0 {
+                let name = if *page == Page::Packs && sidebar_w < 158.0 {
+                    "Packs"
+                } else {
+                    page.name()
+                };
+                let label = ui.fit_text(Face::Medium, 13.5, name, sidebar_w - 51.0);
+                ui.text(
+                    Face::Medium,
+                    13.5,
+                    43.0,
+                    ny + (nav_h - 19.0) * 0.5,
+                    fg,
+                    &label,
+                );
+            }
             self.targets
-                .push(([nx, ny, nw, nav_h], Action::Page(*page)));
+                .push(([3.0, ny, sidebar_w - 6.0, nav_h], Action::Page(*page)));
         }
-
-        // ---- Main Content Area (with smooth slide transition offset) ----
-        let content_x = sidebar_w + 22.0;
-        let content_w = (w - content_x - 22.0).max(160.0);
+        let content_x = frame.x;
+        let content_w = frame.width;
         let compact = content_w < 430.0;
         let page = self.catalog.page;
-        let slide_y = self.anim.page_slide;
+        let slide_y = self.anim.page_slide.min((h - 310.0).clamp(0.0, 8.0));
 
         // When any catalog item (Mod, Pack, Shader) is downloading/installing, take the entire
         // middle screen to show the MY3 downloading view with Speed, ETA, and Steps.
@@ -1363,10 +1293,8 @@ impl Launcher {
             .filter(|_| self.catalog.busy())
         {
             let frac = self.catalog.progress_fraction().clamp(0.0, 1.0);
-            self.anim.progress_smooth += (frac - self.anim.progress_smooth) * 0.25;
-            let smooth_frac = self.anim.progress_smooth.clamp(0.04, 1.0);
-            let total_mib = f64::from(self.catalog.downloading_size_mib.max(1.0));
-            let done_mib = (total_mib * f64::from(frac)).clamp(0.0, total_mib);
+            // Catalog fractions cover several phases. The per-kind size is an estimate,
+            // not a byte counter, so it cannot produce measured MiB/s or an ETA.
             let title = if self.catalog.downloading_title.is_empty() {
                 "Downloading add-on...".to_owned()
             } else {
@@ -1377,18 +1305,9 @@ impl Launcher {
                 source_id.label(),
                 self.catalog.config.profile + 1
             );
-            let sub_right = format!("{done_mib:.1} / {total_mib:.1} MiB ({:.0}%)", frac * 100.0);
+            let sub_right = format!("{:.0}%", frac * 100.0);
             let stage = self.catalog.progress_stage();
-            let step_idx = if frac < 0.15 {
-                0
-            } else if frac < 0.72 {
-                1
-            } else if frac < 0.92 {
-                2
-            } else {
-                3
-            };
-            draw_my3_progress_view(
+            draw_transfer(
                 &mut ui,
                 &mut self.targets,
                 content_x,
@@ -1397,14 +1316,14 @@ impl Launcher {
                 &title,
                 &sub_left,
                 &sub_right,
-                &self.catalog.transfer.speed_label(),
-                &self.catalog.transfer.eta_label(done_mib, total_mib),
-                step_idx,
-                &["Resolve", "Download", "Verify", "Install"],
-                smooth_frac,
-                self.anim.shimmer_phase,
+                "",
+                "",
+                0,
+                &[],
+                frac,
                 &stage,
                 self.catalog.is_paused(),
+                self.catalog.transfer_controls_enabled(),
                 Action::PauseCatalogDownload,
                 Action::CancelCatalogDownload,
             );
@@ -1426,33 +1345,27 @@ impl Launcher {
                 } else {
                     0.0
                 };
-                let overall = ((current as f32 + fraction.clamp(0.0, 1.0)) / 6.0).clamp(0.02, 1.0);
-                self.anim.progress_smooth += (overall - self.anim.progress_smooth) * 0.25;
-                let smooth_overall = self.anim.progress_smooth.clamp(0.02, 1.0);
-                let (done_mib, total_mib) =
-                    if progress.stage == InstallStage::Download && progress.total > 0 {
-                        (
-                            progress.done as f64 / 1_048_576.0,
-                            progress.total as f64 / 1_048_576.0,
-                        )
-                    } else {
-                        (55.3 * f64::from(overall), 55.3)
-                    };
+                let overall =
+                    (current as f32 + fraction.clamp(0.0, 1.0)) / InstallStage::ALL.len() as f32;
                 let paused = self.install_paused.load(Ordering::Relaxed);
-                self.install_transfer.observe(done_mib, paused);
                 let sub_left = format!(
                     "Minecraft 26.3 • Profile {}",
                     self.catalog.config.profile + 1
                 );
-                let sub_right = format!(
-                    "{done_mib:.1} / {total_mib:.1} MiB ({:.0}%)",
-                    overall * 100.0
-                );
-                let stage_text = match progress.stage {
-                    InstallStage::Download => "Downloading Java Edition 26.3 client.jar",
-                    other => other.label(),
-                };
-                draw_my3_progress_view(
+                let (sub_right, speed, eta) =
+                    if progress.stage == InstallStage::Download && progress.total > 0 {
+                        let done = progress.done as f64 / 1_048_576.0;
+                        let total = progress.total as f64 / 1_048_576.0;
+                        self.install_transfer.observe(done, paused);
+                        (
+                            format!("{done:.1} / {total:.1} MiB"),
+                            self.install_transfer.speed_label(),
+                            self.install_transfer.eta_label(done, total),
+                        )
+                    } else {
+                        (String::new(), String::new(), String::new())
+                    };
+                draw_transfer(
                     &mut ui,
                     &mut self.targets,
                     content_x,
@@ -1461,300 +1374,21 @@ impl Launcher {
                     "Getting your game ready",
                     &sub_left,
                     &sub_right,
-                    &self.install_transfer.speed_label(),
-                    &self.install_transfer.eta_label(done_mib, total_mib),
+                    &speed,
+                    &eta,
                     current,
                     &[
-                        "Manifest",
-                        "Metadata",
-                        "Client JAR",
-                        "Verify",
-                        "Extract",
-                        "Ready",
+                        "Version", "Download", "Extract", "Worlds", "Controls", "Finish",
                     ],
-                    smooth_overall,
-                    self.anim.shimmer_phase,
-                    stage_text,
+                    overall,
+                    progress.stage.label(),
                     paused,
+                    true,
                     Action::PauseInstall,
                     Action::CancelInstall,
                 );
             } else {
-                let card_y = 66.0 + slide_y;
-                let card_h = (h - 178.0).clamp(220.0, 280.0);
-                ui.rounded(content_x, card_y, content_w, card_h, 20.0, my3_surface());
-                ui.border(content_x, card_y, content_w, card_h, 20.0, my3_border());
-
-                ui.text(
-                    Face::SemiBold,
-                    23.0,
-                    content_x + 22.0,
-                    card_y + 18.0,
-                    my3_text(),
-                    if installed {
-                        "Ready to play"
-                    } else if compact {
-                        "Your Java worlds"
-                    } else {
-                        "Your Java worlds, on Android"
-                    },
-                );
-                ui.text(
-                    Face::Regular,
-                    14.0,
-                    content_x + 22.0,
-                    card_y + 52.0,
-                    my3_muted(),
-                    &format!(
-                        "Minecraft 26.3 • Profile {} • {}",
-                        self.catalog.config.profile + 1,
-                        self.catalog.config.renderer.label()
-                    ),
-                );
-
-                // Kyorin Home Card: Safe Launch shader crash guard, update pill, device health,
-                // and 1-tap local world / settings ZIP backup controls.
-                let inner_x = content_x + 18.0;
-                let inner_w = (content_w - 36.0).max(160.0);
-                let mut cur_y = card_y + 78.0;
-
-                if let Some(crash) = self.shader_crash.clone() {
-                    let banner_h = 40.0;
-                    ui.rounded(
-                        inner_x,
-                        cur_y,
-                        inner_w,
-                        banner_h,
-                        12.0,
-                        crate::ha_launcher::client::hud::rgba(72, 34, 28, 220),
-                    );
-                    ui.stroke_rounded(
-                        inner_x,
-                        cur_y,
-                        inner_w,
-                        banner_h,
-                        12.0,
-                        1.2,
-                        crate::ha_launcher::client::hud::rgba(235, 130, 96, 220),
-                    );
-                    let action_w = 118.0_f32.min(inner_w * 0.42);
-                    let label = format!("Shader crash: {}", crash.pack);
-                    let fit = ui.fit_text(
-                        Face::SemiBold,
-                        12.0,
-                        &label,
-                        (inner_w - action_w - 22.0).max(60.0),
-                    );
-                    ui.text(
-                        Face::SemiBold,
-                        12.0,
-                        inner_x + 12.0,
-                        cur_y + 7.0,
-                        crate::ha_launcher::client::hud::rgba(255, 220, 200, 255),
-                        &fit,
-                    );
-                    let fit_sub = ui.fit_text(
-                        Face::Regular,
-                        10.5,
-                        &crash.detail,
-                        (inner_w - action_w - 22.0).max(60.0),
-                    );
-                    ui.text(
-                        Face::Regular,
-                        10.5,
-                        inner_x + 12.0,
-                        cur_y + 22.0,
-                        crate::ha_launcher::client::hud::rgba(235, 185, 165, 230),
-                        &fit_sub,
-                    );
-                    button(
-                        &mut ui,
-                        &mut self.targets,
-                        [
-                            inner_x + inner_w - action_w - 6.0,
-                            cur_y + 5.0,
-                            action_w,
-                            30.0,
-                        ],
-                        "Disable Shader",
-                        Action::DisableCrashedShader,
-                        true,
-                    );
-                    cur_y += banner_h + 8.0;
-                } else if let Some(update) = self.available_update.clone() {
-                    let banner_h = 36.0;
-                    ui.rounded(inner_x, cur_y, inner_w, banner_h, 12.0, my3_accent_soft());
-                    ui.stroke_rounded(
-                        inner_x,
-                        cur_y,
-                        inner_w,
-                        banner_h,
-                        12.0,
-                        1.2,
-                        my3_accent(),
-                    );
-                    let action_w = 112.0_f32.min(inner_w * 0.40);
-                    let msg = format!("Kyorin {} available", update.version);
-                    let fit = ui.fit_text(
-                        Face::SemiBold,
-                        12.5,
-                        &msg,
-                        (inner_w - action_w - 22.0).max(60.0),
-                    );
-                    ui.text(
-                        Face::SemiBold,
-                        12.5,
-                        inner_x + 12.0,
-                        cur_y + 10.0,
-                        my3_text(),
-                        &fit,
-                    );
-                    let dl_label = if self.update_download.is_some() {
-                        "Downloading…"
-                    } else {
-                        "Update APK"
-                    };
-                    button(
-                        &mut ui,
-                        &mut self.targets,
-                        [
-                            inner_x + inner_w - action_w - 6.0,
-                            cur_y + 4.0,
-                            action_w,
-                            28.0,
-                        ],
-                        dl_label,
-                        Action::DownloadKyorinUpdate,
-                        true,
-                    );
-                    cur_y += banner_h + 8.0;
-                }
-
-                // Compact Device Health + 1-tap Diagnostics bar
-                if cur_y + 34.0 <= card_y + card_h - 46.0 {
-                    let health_h = 32.0;
-                    ui.rounded(inner_x, cur_y, inner_w, health_h, 10.0, my3_card_bg());
-                    ui.border(inner_x, cur_y, inner_w, health_h, 10.0, my3_card_border());
-                    let diag_w = 96.0_f32.min(inner_w * 0.34);
-                    let fit_h = ui.fit_text(
-                        Face::Regular,
-                        11.5,
-                        &self.health_line,
-                        (inner_w - diag_w - 22.0).max(60.0),
-                    );
-                    ui.text(
-                        Face::Regular,
-                        11.5,
-                        inner_x + 10.0,
-                        cur_y + 9.0,
-                        my3_muted(),
-                        &fit_h,
-                    );
-                    button(
-                        &mut ui,
-                        &mut self.targets,
-                        [
-                            inner_x + inner_w - diag_w - 4.0,
-                            cur_y + 3.0,
-                            diag_w,
-                            26.0,
-                        ],
-                        if self.diagnostic_export.is_some() {
-                            "Exporting…"
-                        } else {
-                            "Diagnostics"
-                        },
-                        Action::ExportDiagnostics,
-                        false,
-                    );
-                    cur_y += health_h + 8.0;
-                }
-
-                // Local-first Backup & Restore strip (Worlds ZIP + Settings & Layouts ZIP)
-                if cur_y + 32.0 <= card_y + card_h - 8.0 {
-                    let gap = 6.0;
-                    let bw = ((inner_w - gap * 3.0) / 4.0).max(52.0);
-                    let items = [
-                        (
-                            if compact { "World ZIP" } else { "Backup World" },
-                            Action::BackupWorldChooser,
-                        ),
-                        (
-                            if compact { "Import W." } else { "Import World" },
-                            Action::ImportWorldZip,
-                        ),
-                        (
-                            if compact { "Cfg ZIP" } else { "Backup Config" },
-                            Action::BackupConfigZip,
-                        ),
-                        (
-                            if compact { "Restore" } else { "Restore Config" },
-                            Action::RestoreConfigZip,
-                        ),
-                    ];
-                    for (idx, (lbl, act)) in items.into_iter().enumerate() {
-                        button(
-                            &mut ui,
-                            &mut self.targets,
-                            [inner_x + idx as f32 * (bw + gap), cur_y, bw, 30.0],
-                            lbl,
-                            act,
-                            false,
-                        );
-                    }
-                }
-
-                let btn_y = (h - 92.0).max(card_y + card_h + 12.0);
-                let play_w = content_w.min(256.0);
-                let is_launching = self.launching;
-                if is_launching {
-                    let radius = 19.0;
-                    ui.rounded(content_x, btn_y, play_w, 46.0, radius, my3_accent_soft());
-                    ui.stroke_rounded(content_x, btn_y, play_w, 46.0, radius, 1.6, my3_accent());
-                    let bar_w = (play_w - 28.0).max(40.0);
-                    let bar_x = content_x + 14.0;
-                    let bar_y = btn_y + 34.0;
-                    ui.rounded(bar_x, bar_y, bar_w, 5.0, 2.5, my3_track());
-                    let sw = (bar_w * 0.36).clamp(24.0, bar_w);
-                    let sx = bar_x + (bar_w - sw) * self.anim.shimmer_phase.clamp(0.0, 1.0);
-                    ui.rounded(sx, bar_y, sw, 5.0, 2.5, my3_accent());
-                    ui.centered_fit(
-                        Face::SemiBold,
-                        15.0,
-                        [content_x + 12.0, btn_y + 4.0, play_w - 24.0, 26.0],
-                        my3_text(),
-                        if installed {
-                            "Starting Kyorin…"
-                        } else {
-                            "Opening setup…"
-                        },
-                    );
-                } else {
-                    button(
-                        &mut ui,
-                        &mut self.targets,
-                        [content_x, btn_y, play_w, 46.0],
-                        if self.error.is_some() {
-                            "Try again"
-                        } else if installed {
-                            "Play Minecraft 26.3"
-                        } else {
-                            "Set up Kyorin"
-                        },
-                        Action::Play,
-                        true,
-                    );
-                }
-                if content_w > 390.0 && !is_launching {
-                    button(
-                        &mut ui,
-                        &mut self.targets,
-                        [content_x + play_w + 12.0, btn_y, 134.0, 46.0],
-                        &format!("Profile {} v", self.catalog.config.profile + 1),
-                        Action::Profile,
-                        false,
-                    );
-                }
+                self.draw_journal(&mut ui, content_x, content_w, h, installed);
             }
         } else if page == Page::Skins {
             self.wardrobe.draw(
@@ -1778,7 +1412,11 @@ impl Launcher {
                 if page == Page::Mods {
                     "Mods"
                 } else if page == Page::Shaders {
-                    "Shader Packs"
+                    if content_w < 355.0 {
+                        "Shaders"
+                    } else {
+                        "Shader Packs"
+                    }
                 } else {
                     "Resource Packs"
                 },
@@ -1786,7 +1424,7 @@ impl Launcher {
             // Starling: only shader packs have two sources; the Mods page lists the registry alone.
             if page == Page::Shaders {
                 use crate::ha_launcher::shader_catalog::Origin;
-                let seg_w = 100.0;
+                let seg_w = ((content_w - 96.0) * 0.5).clamp(64.0, 100.0);
                 for (i, origin) in [Origin::Sunrise, Origin::Modrinth].into_iter().enumerate() {
                     let rx = content_x + content_w - (2 - i) as f32 * (seg_w + 6.0) + 6.0;
                     let rect = [rx, header_y - 2.0, seg_w, 30.0];
@@ -1812,7 +1450,7 @@ impl Launcher {
 
             // Search bar + Search button + Open folder / Import file pills
             let search_y = 98.0 + slide_y;
-            let search_btn_w = 98.0;
+            let search_btn_w = if compact { 74.0 } else { 98.0 };
             let field_w = (content_w - search_btn_w - 8.0).max(120.0);
             let search_hint = if page == Page::Mods {
                 "Search mods or paste .smod HTTPS link..."
@@ -1942,8 +1580,7 @@ impl Launcher {
                 if y + 64.0 < top || y > bottom {
                     continue;
                 }
-                ui.rounded(content_x, y, content_w, 64.0, 14.0, my3_card_bg());
-                ui.border(content_x, y, content_w, 64.0, 14.0, my3_card_border());
+                ui.fill(content_x, y + 64.0, content_w, 1.0, my3_card_border());
 
                 // Project icon: fetched Modrinth PFP if available, else MY3 vector icon badge.
                 let drawn_icon = if let Some((iw, ih, rgba)) = self.catalog.icons.get(*id) {
@@ -2027,8 +1664,7 @@ impl Launcher {
                 if y + 64.0 < top || y > bottom {
                     continue;
                 }
-                ui.rounded(content_x, y, content_w, 64.0, 14.0, my3_card_bg());
-                ui.border(content_x, y, content_w, 64.0, 14.0, my3_card_border());
+                ui.fill(content_x, y + 64.0, content_w, 1.0, my3_card_border());
 
                 // Project icon: fetched RGBA icon if ready, else MY3 vector icon badge.
                 let drawn_icon = if let Some((iw, ih, rgba)) = self.catalog.icons.get(&p.id) {
@@ -2189,8 +1825,8 @@ impl Launcher {
                 || (page == Page::Settings
                     && self.catalog.settings_category == SettingsCategory::Overview);
             let status = self.error.as_deref().unwrap_or(&self.catalog.status);
-            if !status.is_empty() && !page.is_catalog() {
-                let reserved = if links { 216.0 } else { 116.0 };
+            if !status.is_empty() && !page.is_catalog() && page != Page::Skins {
+                let reserved = if links { 164.0 } else { 0.0 };
                 let fitted = ui.fit_text(
                     Face::Regular,
                     12.5,
@@ -2210,7 +1846,7 @@ impl Launcher {
                 button(
                     &mut ui,
                     &mut self.targets,
-                    [w - 218.0, h - 38.0, 92.0, 28.0],
+                    [content_x + content_w - 154.0, h - 38.0, 76.0, 32.0],
                     "Discord",
                     Action::Discord,
                     false,
@@ -2218,7 +1854,7 @@ impl Launcher {
                 button(
                     &mut ui,
                     &mut self.targets,
-                    [w - 118.0, h - 38.0, 92.0, 28.0],
+                    [content_x + content_w - 72.0, h - 38.0, 72.0, 32.0],
                     "GitHub",
                     Action::Repository,
                     false,
@@ -2282,8 +1918,8 @@ impl Launcher {
             let width = (w - 32.0).min(440.0);
             let x = (w - width) * 0.5;
             let y = (h - 176.0) * 0.5;
-            ui.rounded(x, y, width, 176.0, 20.0, my3_surface());
-            ui.border(x, y, width, 176.0, 20.0, my3_border());
+            ui.rounded(x, y, width, 176.0, 8.0, my3_surface());
+            ui.border(x, y, width, 176.0, 8.0, my3_border());
             ui.text(
                 Face::SemiBold,
                 20.0,
@@ -2300,11 +1936,12 @@ impl Launcher {
                 my3_muted(),
                 "What should open after setup?",
             );
-            ui.text(
+            ui.text_clipped(
                 Face::Regular,
                 13.0,
                 x + 22.0,
                 y + 81.0,
+                width - 44.0,
                 my3_muted(),
                 "Change this later in Settings > Launcher.",
             );
@@ -2336,6 +1973,7 @@ impl Launcher {
             }
         }
         if self.exit_confirmation {
+            clear_slider_input();
             self.targets.clear();
             self.list_targets.clear();
             self.list_view = None;
@@ -2352,8 +1990,8 @@ impl Launcher {
             let width = (w - 32.0).min(360.0) * scale_in;
             let x = (w - width) * 0.5;
             let y = (h - 160.0) * 0.5 + (1.0 - modal_t) * 8.0;
-            ui.rounded(x, y, width, 160.0, 20.0, my3_surface());
-            ui.border(x, y, width, 160.0, 20.0, my3_border());
+            ui.rounded(x, y, width, 160.0, 8.0, my3_surface());
+            ui.border(x, y, width, 160.0, 8.0, my3_border());
             ui.text(
                 Face::SemiBold,
                 20.0,
@@ -2466,21 +2104,27 @@ impl Launcher {
         use crate::ha_launcher::client::content_files::Kind;
 
         let header_y = 60.0 + slide_y;
-        ui.text(
-            Face::SemiBold,
-            19.0,
-            content_x,
-            header_y + 2.0,
-            my3_text(),
-            if self.catalog.installed_sub_tab == InstalledSubTab::Library {
-                "Content Library"
+        if content_w >= 465.0 {
+            let name = if self.catalog.installed_sub_tab == InstalledSubTab::Library {
+                "Content library"
             } else {
-                "Profile File Manager"
-            },
-        );
-
+                "Profile files"
+            };
+            ui.text(
+                Face::SemiBold,
+                19.0,
+                content_x,
+                header_y + 2.0,
+                my3_text(),
+                name,
+            );
+        }
         // Top right segmented sub-tab switcher (Library vs File Manager)
-        let tab_w = if compact { 104.0 } else { 126.0 };
+        let tab_w = if content_w < 465.0 {
+            (content_w - 6.0) * 0.5
+        } else {
+            126.0
+        };
         let lib_rect = [
             content_x + content_w - tab_w * 2.0 - 6.0,
             header_y - 1.0,
@@ -2508,9 +2152,9 @@ impl Launcher {
         if self.catalog.installed_sub_tab == InstalledSubTab::Library {
             // Row 1: Search filter input + Sort selector + Quick Import CTA
             let row1_y = 96.0 + slide_y;
-            let sort_w = if compact { 96.0 } else { 114.0 };
-            let imp_w = if compact { 78.0 } else { 94.0 };
-            let search_w = (content_w - sort_w - imp_w - 14.0).max(100.0);
+            let sort_w = if compact { 74.0 } else { 114.0 };
+            let imp_w = if compact { 69.0 } else { 94.0 };
+            let search_w = (content_w - sort_w - imp_w - 14.0).max(65.0);
             let search_r = ui.text_field(
                 content_x,
                 row1_y,
@@ -3842,46 +3486,24 @@ impl Launcher {
         let mx = (w - mw) * 0.5;
         let my = (h - mh) * 0.5 + (1.0 - modal_t) * 10.0;
 
-        ui.rounded(
-            mx + 2.0,
-            my + 6.0,
-            mw,
-            mh,
-            22.0,
-            crate::ha_launcher::client::hud::rgba(0, 0, 0, 175),
-        );
-        ui.rounded(mx, my, mw, mh, 22.0, my3_surface());
-        ui.border(mx, my, mw, mh, 22.0, my3_accent());
-
-        // Header icon & title
-        ui.rounded(mx + 18.0, my + 14.0, 36.0, 36.0, 11.0, my3_accent_soft());
-        ui.icon(Icon::Terminal, mx + 27.0, my + 23.0, 18.0, my3_accent());
+        ui.rounded(mx, my, mw, mh, 8.0, my3_surface());
+        ui.border(mx, my, mw, mh, 8.0, my3_border());
         ui.text(
             Face::SemiBold,
-            17.0,
-            mx + 64.0,
-            my + 13.0,
+            18.0,
+            mx + 18.0,
+            my + 11.0,
             my3_text(),
-            "Diagnostics & Runtime Health Summary",
+            "Diagnostics",
         );
-        ui.text(
-            Face::Regular,
-            11.5,
-            mx + 64.0,
-            my + 33.0,
-            my3_muted(),
-            "Live renderer pipeline, profile state, error log & telemetry status",
-        );
+        ui.fill(mx + 18.0, my + 41.0, mw - 36.0, 1.0, my3_border());
 
-        ui.rounded(mx + 16.0, my + 58.0, mw - 32.0, 1.0, 0.0, my3_border());
-
-        // 2x2 Metric Grid Cards
         let c = &self.catalog.config;
         let gx = mx + 18.0;
         let gw = mw - 36.0;
         let half_w = (gw - 10.0) * 0.5;
-        let card1_y = my + 68.0;
-        let card2_y = card1_y + 52.0;
+        let card1_y = my + 44.0;
+        let card2_y = card1_y + 42.0;
 
         let gpu_txt = format!(
             "{}  •  {}% Scale",
@@ -3914,28 +3536,22 @@ impl Launcher {
             if c.device.gpu_profile { "ON" } else { "OFF" }
         );
 
-        for (r_idx, (title, val, x_off, y_pos)) in [
-            ("GRAPHICS & DISPLAY PIPELINE", gpu_txt.as_str(), gx, card1_y),
+        for (title, val, x_off, y_pos) in [
+            ("Graphics", gpu_txt.as_str(), gx, card1_y),
             (
-                "ACTIVE PROFILE & INPUT HOST",
+                "Profile and input",
                 prof_txt.as_str(),
                 gx + half_w + 10.0,
                 card1_y,
             ),
-            ("ANIMATION & MOTION STATE", anim_txt.as_str(), gx, card2_y),
+            ("Motion", anim_txt.as_str(), gx, card2_y),
             (
-                "PERFORMANCE & UPLOAD BOOST",
+                "Performance",
                 perf_txt.as_str(),
                 gx + half_w + 10.0,
                 card2_y,
             ),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let _ = r_idx;
-            ui.rounded(x_off, y_pos, half_w, 46.0, 12.0, my3_card_bg());
-            ui.border(x_off, y_pos, half_w, 46.0, 12.0, my3_card_border());
+        ] {
             ui.text(
                 Face::SemiBold,
                 9.5,
@@ -3956,8 +3572,8 @@ impl Launcher {
         }
 
         // Summary & Error Log Box
-        let log_y = card2_y + 54.0;
-        let log_h = (mh - (log_y - my) - 60.0).max(52.0);
+        let log_y = card2_y + 46.0;
+        let log_h = (mh - (log_y - my) - 52.0).max(56.0);
         ui.rounded(gx, log_y, gw, log_h, 12.0, my3_card_bg());
         ui.border(gx, log_y, gw, log_h, 12.0, my3_card_border());
 
@@ -3970,9 +3586,7 @@ impl Launcher {
             let err = std::fs::read_to_string(self.home.join("android-error.txt"))
                 .ok()
                 .map(|e| crate::ha_launcher::diagnostics::redact(&e))
-                .unwrap_or_else(|| {
-                    "None — last session exited cleanly with zero unhandled errors.".into()
-                });
+                .unwrap_or_else(|| "No error report available.".into());
             self.cached_diag_modal = Some((Instant::now(), sum.clone(), err.clone()));
             (sum, err)
         };
@@ -3983,7 +3597,7 @@ impl Launcher {
             gx + 12.0,
             log_y + 6.0,
             my3_accent(),
-            "DIAGNOSTICS SUMMARY & LAST HANDLED ERROR",
+            "Last report",
         );
         let fit_sum = ui.fit_text(Face::Regular, 11.0, &summary_str, gw - 24.0);
         ui.text(
@@ -3997,7 +3611,7 @@ impl Launcher {
         let fit_err = ui.fit_text(
             Face::Mono,
             10.2,
-            &format!("Last Error: {err_str}"),
+            &format!("Last error: {err_str}"),
             gw - 24.0,
         );
         ui.text(
@@ -4024,7 +3638,7 @@ impl Launcher {
             ui,
             &mut self.targets,
             [gx + bw3 + 8.0, btn_y, bw3, 36.0],
-            "Open Reports",
+            "Reports",
             Action::OpenReportsFolder,
             false,
         );
@@ -4038,8 +3652,7 @@ impl Launcher {
         );
     }
 
-    /// Revamped Settings tab matching `45062.jpg` with 2-column MY3 category cards
-    /// and dedicated sub-pages for Video, Launcher, Controls, Experimental, and Diagnostics.
+    /// Settings share one scroll model with directional focus, including the overview.
     #[allow(clippy::too_many_arguments)]
     fn draw_settings_page(
         &mut self,
@@ -4072,19 +3685,19 @@ impl Launcher {
                 (
                     Icon::Gear,
                     "Launcher Settings",
-                    "Theme customization, profiles, DPI scale & preferences",
+                    "Themes, profiles, sounds and interface size",
                     Action::SettingsCat(SettingsCategory::Launcher),
                 ),
                 (
                     Icon::Gamepad,
                     "Controls",
-                    "HUD touch layout, buttons, sensitivity and profiles",
+                    "Touch layout, sensitivity and presets",
                     Action::SettingsCat(SettingsCategory::Controls),
                 ),
                 (
                     Icon::Flask,
-                    "Experimental Stuff",
-                    "Unstable features. We put the weird shit here.",
+                    "Experimental",
+                    "Features in testing that may affect stability",
                     Action::SettingsCat(SettingsCategory::Experimental),
                 ),
                 (
@@ -4101,70 +3714,52 @@ impl Launcher {
                 ),
             ];
 
-            let grid_top = 98.0 + slide_y;
-            let gap_x = 14.0;
-            let gap_y = 12.0;
-            let cols = if compact { 1 } else { 2 };
-            let card_w = if cols == 2 {
-                (content_w - gap_x) * 0.5
-            } else {
-                content_w
-            };
-            let card_h = ((h - grid_top - 52.0 - gap_y * 2.0) / 3.0).clamp(68.0, 92.0);
-
+            let top = 96.0 + slide_y;
+            let bottom = h - 44.0;
+            let columns = if content_w >= 480.0 { 2 } else { 1 };
+            let gap = if columns == 2 { 24.0 } else { 0.0 };
+            let width = (content_w - gap) / columns as f32;
+            let rows = cards.len().div_ceil(columns);
+            let step = ((bottom - top) / rows as f32).clamp(54.0, 82.0);
+            let max_scroll = (rows as f32 * step - (bottom - top)).max(0.0);
+            self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
+            self.list_view = Some([top, bottom, max_scroll]);
+            ui.set_clip(Some([content_x, top, content_w, (bottom - top).max(1.0)]));
             for (idx, (icon, title, subtitle, action)) in cards.into_iter().enumerate() {
-                let col = idx % cols;
-                let row = idx / cols;
-                let cx = content_x + col as f32 * (card_w + gap_x);
-                let cy = grid_top + row as f32 * (card_h + gap_y);
-                let rect = [cx, cy, card_w, card_h];
-
-                ui.rounded(cx, cy, card_w, card_h, 16.0, my3_card_bg());
-                ui.border(cx, cy, card_w, card_h, 16.0, my3_card_border());
-
-                // Left vector icon + vertical divider line matching 45062.jpg
-                let icon_size = 20.0;
-                ui.icon(
-                    icon,
-                    cx + 20.0,
-                    cy + (card_h - icon_size) * 0.5,
-                    icon_size,
-                    my3_accent(),
-                );
-                ui.rounded(
-                    cx + 54.0,
-                    cy + card_h * 0.26,
-                    1.5,
-                    card_h * 0.48,
-                    0.75,
-                    my3_border(),
-                );
-
-                let text_x = cx + 68.0;
-                let text_max = (card_w - 82.0).max(60.0);
-                let fitted_title = ui.fit_text(Face::SemiBold, 15.5, title, text_max);
-                let fitted_sub = ui.fit_text(Face::Regular, 12.5, subtitle, text_max);
-                let text_block_y = cy + (card_h - 40.0) * 0.5;
-                ui.text(
-                    Face::SemiBold,
-                    15.5,
-                    text_x,
-                    text_block_y,
-                    my3_text(),
-                    &fitted_title,
-                );
+                let x = content_x + (idx % columns) as f32 * (width + gap);
+                let y = top + (idx / columns) as f32 * step - self.catalog.scroll;
+                let rect = [x, y, width, step];
+                self.list_targets.push((rect, action));
+                let Some(hit) = ui.clip_rect(rect) else {
+                    continue;
+                };
+                if ui.pressed == Some(hit) {
+                    ui.fill(x, y, width, step, my3_surface_high());
+                }
+                ui.fill(x, y, width, 1.0, my3_border());
+                ui.icon(icon, x + 5.0, y + (step - 19.0) * 0.5, 19.0, my3_muted());
+                let name = ui.fit_text(Face::SemiBold, 15.0, title, width - 58.0);
+                let info = ui.fit_text(Face::Regular, 12.0, subtitle, width - 42.0);
+                let text_y = y + (step - 40.0) * 0.5;
+                ui.text(Face::SemiBold, 15.0, x + 35.0, text_y, my3_text(), &name);
                 ui.text(
                     Face::Regular,
-                    12.5,
-                    text_x,
-                    text_block_y + 22.0,
+                    12.0,
+                    x + 35.0,
+                    text_y + 22.0,
                     my3_muted(),
-                    &fitted_sub,
+                    &info,
                 );
-
-                self.list_targets.push((rect, action));
-                self.targets.push((rect, action));
+                ui.icon(
+                    Icon::ArrowRight,
+                    x + width - 18.0,
+                    text_y + 4.0,
+                    13.0,
+                    my3_muted(),
+                );
+                self.targets.push((hit, action));
             }
+            ui.set_clip(None);
             return;
         }
 
@@ -4216,7 +3811,12 @@ impl Launcher {
             let touch = crate::ha_launcher::client::touch::Settings::load_from(
                 &game_home.join("sunrise-touch.json"),
             );
-            self.cached_settings = Some((game_home.clone(), Instant::now(), opts.clone(), touch.clone()));
+            self.cached_settings = Some((
+                game_home.clone(),
+                Instant::now(),
+                opts.clone(),
+                touch.clone(),
+            ));
             (opts, touch)
         };
 
@@ -5576,7 +5176,7 @@ impl Launcher {
             }
             SettingsCategory::Diagnostics => {
                 let c = &self.catalog.config;
-                let count = 7;
+                let count = 9;
                 let max_scroll = (count as f32 * step_y - (list_bottom - list_top)).max(0.0);
                 self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
                 self.list_view = Some([list_top, list_bottom, max_scroll]);
@@ -5588,7 +5188,25 @@ impl Launcher {
                     "Runtime Healthy"
                 };
 
-                let rows: [(&str, &str, SettingControl<'_>); 7] = [
+                let start = crate::lang::get("kyorin.benchmark.start");
+                let saved = crate::lang::get("kyorin.benchmark.saved");
+                let quick = crate::lang::get("starling.diagnostics.export");
+                let rows: [(&str, &str, SettingControl<'_>); 9] = [
+                    (
+                        &start,
+                        "04:45 • 5 scenes • Local ZIP",
+                        SettingControl::Button("Benchmark", Action::Benchmark, true),
+                    ),
+                    (
+                        &saved,
+                        "Avg FPS • 1% Low • Max °C",
+                        SettingControl::Button("ZIP", Action::SavedBenchmarks, false),
+                    ),
+                    (
+                        &quick,
+                        "Logs + hardware",
+                        SettingControl::Button("Export ZIP", Action::ExportDiagnostics, false),
+                    ),
                     (
                         "RUNTIME HEALTH & CRASH DIAGNOSTICS",
                         "Live engine summary, shader/Vulkan health check, crash logs & ZIP bundle export",
@@ -5598,11 +5216,6 @@ impl Launcher {
                         "Inspect logs & device summary",
                         "Open interactive Diagnostics & Runtime Health Summary dialog",
                         SettingControl::Button("View Summary", Action::Logs, true),
-                    ),
-                    (
-                        "Export diagnostic report (.zip)",
-                        "Packages logs and device info into a local ZIP for troubleshooting",
-                        SettingControl::Button("Export ZIP", Action::ExportDiagnostics, false),
                     ),
                     (
                         "FRAME TELEMETRY & WORLD STORAGE",
@@ -5681,7 +5294,12 @@ impl Launcher {
         if crate::ha_launcher::documents::busy() {
             return Ok(());
         }
-        if self.catalog.busy()
+        // An exit prompt owns input even when a paused download keeps the catalog busy.
+        if self.exit_confirmation {
+            if !matches!(action, Some(Action::Dismiss | Action::ConfirmExit)) {
+                return Ok(());
+            }
+        } else if self.catalog.busy()
             && !matches!(
                 action,
                 Some(
@@ -5738,7 +5356,9 @@ impl Launcher {
                 self.catalog.cancel_download();
             }
             Some(Action::ConfirmExit) => {
-                events.exit();
+                if self.exit_confirmation {
+                    events.exit();
+                }
             }
             Some(Action::SettingsCat(cat)) => {
                 self.catalog.settings_category = cat;
@@ -6415,6 +6035,8 @@ impl Launcher {
                 self.catalog.browse(&self.home);
             }
             Some(Action::Play) => self.action(events)?,
+            Some(Action::Benchmark) => self.request_launch(true)?,
+            Some(Action::SavedBenchmarks) => crate::android::show_benchmarks(),
             Some(Action::ChooseSetupDestination(directly)) => {
                 self.setup_destination_open = false;
                 self.catalog.config.open_directly = directly;
@@ -6576,6 +6198,7 @@ impl Launcher {
                 self.open_chooser(chooser::Kind::Profile);
             }
             Some(Action::Dismiss) => {
+                self.targets.clear();
                 self.setup_destination_open = false;
                 self.exit_confirmation = false;
                 self.chooser = None;
@@ -7120,12 +6743,13 @@ impl Launcher {
             }
             Some(Action::DisableCrashedShader) => {
                 let game_home = self.catalog.config.game_home(&self.home);
-                match crate::ha_launcher::kyorin_tools::disable_shader_pack(&game_home) {
+                let Some(crash) = &self.shader_crash else {
+                    return Ok(());
+                };
+                match crash.disable(&game_home) {
                     Ok(()) => {
-                        let name = self
-                            .shader_crash
-                            .take()
-                            .map_or_else(|| "Shader pack".into(), |c| c.pack);
+                        let name = crash.pack.clone();
+                        self.shader_crash = None;
                         self.catalog.status =
                             format!("Disabled '{name}'. Safe Launch ready — press Play.");
                     }
@@ -7146,7 +6770,7 @@ impl Launcher {
             Some(Action::ExportWorld(idx)) if self.backup_export.is_none() => {
                 self.chooser = None;
                 if let Some(world) = self.worlds_cache.get(idx).cloned() {
-                    let private_home = self.home.clone();
+                    let private_home = crate::ha_launcher::client::logging::private_home();
                     let game_home = self.catalog.config.game_home(&self.home);
                     let folder = world.folder;
                     let (tx, rx) = mpsc::channel();
@@ -7173,7 +6797,8 @@ impl Launcher {
                 }
             }
             Some(Action::BackupConfigZip) if self.backup_export.is_none() => {
-                let private_home = self.home.clone();
+                let launcher_home = self.home.clone();
+                let private_home = crate::ha_launcher::client::logging::private_home();
                 let game_home = self.catalog.config.game_home(&self.home);
                 let (tx, rx) = mpsc::channel();
                 self.backup_export = Some(rx);
@@ -7181,6 +6806,7 @@ impl Launcher {
                 std::thread::spawn(move || {
                     let res = crate::ha_launcher::kyorin_tools::export_config_zip(
                         &private_home,
+                        &launcher_home,
                         &game_home,
                     )
                     .map(|name| (name, "Kyorin settings & layouts".into()));
@@ -7190,15 +6816,17 @@ impl Launcher {
             Some(Action::BackupConfigZip) => {}
             Some(Action::RestoreConfigZip) => {
                 let game_home = self.catalog.config.game_home(&self.home);
-                if let Err(e) =
-                    crate::ha_launcher::documents::begin_config_zip(self.home.clone(), game_home)
-                {
+                if let Err(e) = crate::ha_launcher::documents::begin_config_zip(
+                    self.home.clone(),
+                    game_home,
+                    self.catalog.config.profile,
+                ) {
                     self.catalog.status = e;
                 }
             }
             Some(Action::DownloadKyorinUpdate) if self.update_download.is_none() => {
                 if let Some(release) = self.available_update.clone() {
-                    let private_home = self.home.clone();
+                    let private_home = crate::ha_launcher::client::logging::private_home();
                     let ver = release.version.clone();
                     let (tx, rx) = mpsc::channel();
                     self.update_download = Some(rx);
@@ -7331,7 +6959,11 @@ impl Launcher {
     }
 
     pub(super) fn touch_event(&mut self, events: &ActiveEventLoop, t: Touch) -> Result<()> {
-        if self.catalog.page == Page::Skins
+        if !self.exit_confirmation
+            && self.chooser.is_none()
+            && !self.diagnostics_modal_open
+            && self.catalog.downloading.is_none()
+            && self.catalog.page == Page::Skins
             && !self.login.visible
             && self.wardrobe.gesture(&t, self.ui_density())
         {

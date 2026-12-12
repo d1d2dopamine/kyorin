@@ -359,9 +359,9 @@ impl Chooser {
                 (
                     [
                         32.0,
-                        137.0 + i as f32 * 84.0 - self.scroll,
+                        102.0 + i as f32 * 76.0 - self.scroll,
                         width - 64.0,
-                        76.0,
+                        72.0,
                     ],
                     *action,
                 )
@@ -370,9 +370,9 @@ impl Chooser {
     }
     pub(super) fn viewport(&self, height: f32) -> [f32; 3] {
         [
-            137.0,
-            height - 100.0,
-            (self.choices.len() as f32 * 84.0 - (height - 237.0)).max(0.0),
+            102.0,
+            height - 68.0,
+            (self.choices.len() as f32 * 76.0 - (height - 170.0)).max(0.0),
         ]
     }
     pub fn draw(&mut self, ui: &mut Ui, targets: &mut Vec<([f32; 4], Action)>, modal_anim: f32) {
@@ -381,62 +381,39 @@ impl Chooser {
         let slide = (1.0 - modal_anim.clamp(0.0, 1.0)) * 16.0;
         targets.clear();
         ui.draw_theme_background(0.0, 0.0, w, h, &theme);
-        ui.text(
+        ui.text_clipped(
             Face::SemiBold,
-            24.0,
+            21.0,
             32.0,
-            32.0 + slide,
+            14.0 + slide,
+            w - 64.0,
             theme.text_primary,
             self.title,
         );
-        ui.text(
+        ui.text_clipped(
             Face::Regular,
-            14.0,
+            13.0,
             32.0,
-            74.0 + slide,
+            47.0 + slide,
+            w - 64.0,
             theme.text_muted,
             self.help,
         );
         if let Some(device) = &self.device {
-            ui.hint_line(32.0, 100.0 + slide, w - 64.0, device, theme.accent);
+            ui.hint_line(32.0, 70.0 + slide, w - 64.0, device, theme.accent_text);
         }
-        let top = 132.0 + slide;
-        let bottom = h - 94.0;
-        self.scroll = self.scroll.clamp(
-            0.0,
-            (self.choices.len() as f32 * 84.0 - (bottom - top)).max(0.0),
-        );
+        let [top, bottom, max_scroll] = self.viewport(h);
+        self.scroll = self.scroll.clamp(0.0, max_scroll);
         ui.set_clip(Some([0.0, top, w, (bottom - top).max(1.0)]));
         for (i, (label, detail, action, selected)) in self.choices.iter().enumerate() {
-            let y = top + i as f32 * 84.0 - self.scroll;
-            if y + 76.0 < top || y > bottom {
+            let y = top + i as f32 * 76.0 - self.scroll;
+            if y + 72.0 < top || y > bottom {
                 continue;
             }
-            ui.rounded(
-                32.0,
-                y,
-                w - 64.0,
-                74.0,
-                10.0,
-                if *selected {
-                    theme.surface_selected
-                } else {
-                    theme.surface
-                },
-            );
-            ui.stroke_rounded(
-                32.0,
-                y,
-                w - 64.0,
-                74.0,
-                10.0,
-                if *selected { 1.6 } else { 1.0 },
-                if *selected {
-                    theme.accent
-                } else {
-                    theme.border
-                },
-            );
+            if *selected {
+                ui.fill(32.0, y, w - 64.0, 72.0, theme.surface_selected);
+            }
+            ui.fill(32.0, y + 72.0, w - 64.0, 1.0, theme.border);
             ui.stroke_rounded(
                 48.0,
                 y + 26.0,
@@ -453,27 +430,31 @@ impl Chooser {
             if *selected {
                 ui.rounded(53.0, y + 31.0, 12.0, 12.0, 6.0, theme.accent);
             }
-            ui.text(
+            let delete = self.deletes.get(i).copied().flatten();
+            let text_w = w - 130.0 - if delete.is_some() { 110.0 } else { 0.0 };
+            ui.text_clipped(
                 Face::SemiBold,
-                17.0,
+                16.0,
                 84.0,
                 y + 11.0,
+                text_w,
                 theme.text_primary,
                 label,
             );
-            ui.text(
+            ui.text_clipped(
                 Face::Regular,
                 13.0,
                 84.0,
                 y + 40.0,
+                text_w,
                 theme.text_muted,
                 detail,
             );
-            if let Some(c) = ui.clip_rect([32.0, y, w - 64.0, 74.0]) {
+            if let Some(c) = ui.clip_rect([32.0, y, w - 64.0, 72.0]) {
                 targets.push((c, *action));
             }
             // After the card's own target: the last one under a finger wins.
-            if let Some(delete) = self.deletes.get(i).copied().flatten() {
+            if let Some(delete) = delete {
                 let r = [w - 48.0 - 96.0, y + 17.0, 96.0, 40.0];
                 ui.rounded(r[0], r[1], r[2], r[3], 10.0, with_alpha(theme.danger, 0.16));
                 ui.border(r[0], r[1], r[2], r[3], 10.0, theme.danger);
@@ -487,7 +468,7 @@ impl Chooser {
         button_rounded(
             ui,
             targets,
-            [32.0, h - 74.0, 160.0, 44.0],
+            [32.0, h - 56.0, 160.0, 44.0],
             "Cancel",
             Action::Dismiss,
             false,

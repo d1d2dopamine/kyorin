@@ -1,15 +1,13 @@
 //! Mobile launcher state. Browser operations reuse the desktop backend unchanged.
 use crate::ha_launcher::browser::{self, Kind, Project, Query, Source, installed::Installed};
 use serde::{Deserialize, Serialize};
+#[path = "install_gate.rs"]
+mod install_gate;
+use install_gate::InstallGate;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
-    time::Duration,
+    sync::{Arc, Mutex, mpsc},
 };
 
 pub fn source_only_mod(project: &Project) -> bool {
@@ -438,7 +436,7 @@ impl Page {
         match self {
             Self::Play => "Play",
             Self::Mods => "Mods",
-            Self::Packs => "Resource Pack",
+            Self::Packs => "Resource Packs",
             Self::Shaders => "Shaders",
             Self::Installed => "Installed",
             Self::Settings => "Settings",
@@ -473,7 +471,7 @@ impl SettingsCategory {
             Self::Launcher => "Launcher Settings",
             Self::Theme => "Theme Customization",
             Self::Controls => "Controls & HUD Layout",
-            Self::Experimental => "Experimental Stuff",
+            Self::Experimental => "Experimental",
             Self::Diagnostics => "Diagnostics & Logs",
             Self::Account => "Account",
         }
@@ -707,8 +705,7 @@ pub struct Catalog {
     pub downloading_size_mib: f32,
     progress: Arc<Mutex<f32>>,
     progress_stage: Arc<Mutex<String>>,
-    paused: Arc<AtomicBool>,
-    cancelled: Arc<AtomicBool>,
+    install_gate: Arc<InstallGate>,
     failed: Option<(browser::SourceId, String)>,
     pub page: Page,
     pub query: String,
@@ -800,8 +797,7 @@ impl Catalog {
             downloading_size_mib: 4.8,
             progress: Arc::new(Mutex::new(0.0)),
             progress_stage: Arc::new(Mutex::new(String::new())),
-            paused: Arc::new(AtomicBool::new(false)),
-            cancelled: Arc::new(AtomicBool::new(false)),
+            install_gate: Arc::default(),
             failed: None,
             page: Page::Play,
             query: String::new(),
@@ -1269,6 +1265,13 @@ impl Catalog {
         *self.progress.lock().unwrap_or_else(|e| e.into_inner())
     }
     pub fn progress_stage(&self) -> String {
+        if self.busy() && !self.transfer_controls_enabled() {
+            return if self.install_gate.cancelled() {
+                "Cancelling download…".into()
+            } else {
+                "Finishing installation…".into()
+            };
+        }
         let s = self
             .progress_stage
             .lock()
@@ -1276,20 +1279,29 @@ impl Catalog {
             .clone();
         if s.is_empty() { self.status.clone() } else { s }
     }
+    pub fn transfer_controls_enabled(&self) -> bool {
+        self.install_gate.controls_enabled()
+    }
     pub fn is_paused(&self) -> bool {
-        self.paused.load(Ordering::Relaxed)
+        self.install_gate.paused()
     }
     pub fn toggle_pause(&mut self) {
-        let next = !self.is_paused();
-        self.paused.store(next, Ordering::Relaxed);
+        self.install_gate.toggle_pause();
     }
     pub fn cancel_download(&mut self) {
-        self.cancelled.store(true, Ordering::Relaxed);
-        self.paused.store(false, Ordering::Relaxed);
-        self.worker = None;
-        self.downloading = None;
-        self.downloading_title.clear();
-        self.status = "Download cancelled.".into();
+        if self.busy() {
+            // Keep the receiver until the worker has disposed of staging files.
+            // Neither Retry nor a second import may reuse this operation's state.
+            self.install_gate.cancel();
+        }
+    }
+    fn begin_transfer(&mut self, fraction: f32) -> Arc<InstallGate> {
+        self.install_gate = Arc::default();
+        self.progress = Arc::new(Mutex::new(fraction));
+        self.progress_stage = Arc::default();
+        self.transfer.reset();
+        self.failed = None;
+        self.install_gate.clone()
     }
     pub fn download_label(&self, project: &Project) -> Option<String> {
         if native_unsupported(project) {
@@ -1430,6 +1442,11 @@ impl Catalog {
             self.worker = None;
             let downloading = self.downloading.take();
             self.downloading_title.clear();
+            let reply = if self.install_gate.cancelled() {
+                Err("Download cancelled.".into())
+            } else {
+                reply
+            };
             if reply.is_err() {
                 self.failed = downloading;
             }
@@ -1802,19 +1819,21 @@ impl Catalog {
         });
     }
     pub fn import_native(&mut self, home: &Path) {
+        if self.busy() {
+            return;
+        }
         let url = self.query.trim().to_owned();
         let game = self.config.game_home(home);
         self.downloading = Some((browser::SourceId::Sunrise, "https-import".into()));
         self.downloading_title = "Custom .smod Package".into();
         self.downloading_size_mib = 2.4;
-        self.paused.store(false, Ordering::Relaxed);
-        self.cancelled.store(false, Ordering::Relaxed);
-        *self.progress.lock().unwrap_or_else(|e| e.into_inner()) = 0.15;
+        let gate = self.begin_transfer(0.15);
         let progress = self.progress.clone();
         self.job("Downloading sandboxed .smod over HTTPS...", move || {
             use std::io::Read;
             let mut bytes = Vec::new();
-            ureq::AgentBuilder::new()
+            gate.checkpoint()?;
+            let mut reader = ureq::AgentBuilder::new()
                 .https_only(true)
                 .timeout_connect(std::time::Duration::from_secs(20))
                 .timeout_read(std::time::Duration::from_secs(90))
@@ -1823,25 +1842,34 @@ impl Catalog {
                 .call()
                 .map_err(|e| e.to_string())?
                 .into_reader()
-                .take(32 * 1024 * 1024 + 1)
-                .read_to_end(&mut bytes)
-                .map_err(|e| e.to_string())?;
+                .take(32 * 1024 * 1024 + 1);
+            let mut buffer = [0; 32 * 1024];
+            loop {
+                gate.checkpoint()?;
+                let count = reader.read(&mut buffer).map_err(|e| e.to_string())?;
+                if count == 0 { break; }
+                bytes.extend_from_slice(&buffer[..count]);
+            }
             if bytes.len() > 32 * 1024 * 1024 {
                 return Err("Sunrise mod exceeds 32 MiB".into());
             }
             *progress.lock().unwrap_or_else(|e| e.into_inner()) = 0.85;
             let dir = game.join("sunrise-mods");
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-            let stage = dir.join("import.partial");
-            std::fs::write(&stage, bytes).map_err(|e| e.to_string())?;
+            gate.checkpoint()?;
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|e| e.to_string())?
+                .as_nanos();
+            let stage = dir.join(format!("import-{stamp}.partial"));
+            let mut out = std::fs::File::create_new(&stage).map_err(|e| e.to_string())?;
             let result = (|| {
+                use std::io::Write;
+                out.write_all(&bytes).map_err(|e| e.to_string())?;
+                drop(out);
                 let package = sunrise_mod_package::Package::read(&stage)?;
                 let destination = dir.join(format!("{}.smod", package.manifest.id));
-                if destination.exists() {
-                    std::fs::copy(&destination, destination.with_extension("smod.previous"))
-                        .map_err(|e| e.to_string())?;
-                }
-                std::fs::rename(&stage, destination).map_err(|e| e.to_string())?;
+                gate.publish_import(&stage, &destination)?;
                 *progress.lock().unwrap_or_else(|e| e.into_inner()) = 1.0;
                 Ok(Reply::Done(
                     format!(
@@ -1879,15 +1907,9 @@ impl Catalog {
             Kind::Mod => 3.8,
             _ => 5.0,
         };
-        self.transfer.reset();
-        self.failed = None;
-        self.paused.store(false, Ordering::Relaxed);
-        self.cancelled.store(false, Ordering::Relaxed);
-        *self.progress.lock().unwrap_or_else(|e| e.into_inner()) = 0.0;
+        let gate = self.begin_transfer(0.0);
         let progress = self.progress.clone();
         let progress_stage = self.progress_stage.clone();
-        let paused = self.paused.clone();
-        let cancelled = self.cancelled.clone();
         let status = match (project.kind, project.source) {
             (Kind::Shader, browser::SourceId::Modrinth) => "Downloading shader pack ZIP...",
             (Kind::Mod, browser::SourceId::Modrinth) => "Downloading and porting Modrinth mod...",
@@ -1897,8 +1919,8 @@ impl Catalog {
         self.job(status, move || {
             std::fs::create_dir_all(&game).map_err(|e| e.to_string())?;
             let report = |stage: &str, p: f32| {
-                while paused.load(Ordering::Relaxed) && !cancelled.load(Ordering::Relaxed) {
-                    std::thread::sleep(Duration::from_millis(50));
+                if gate.checkpoint().is_err() {
+                    return;
                 }
                 if !stage.is_empty() {
                     *progress_stage.lock().unwrap_or_else(|e| e.into_inner()) = stage.to_owned();
@@ -1907,41 +1929,55 @@ impl Catalog {
                     *progress.lock().unwrap_or_else(|e| e.into_inner()) = p.clamp(0.0, 1.0);
                 }
             };
+            gate.checkpoint()?;
+            let publish = || gate.publish();
             let source = browser::source(project.source).ok_or("Unsupported download source")?;
             // A native mod waits in `sunrise-native-mods/` for the game's Compile.
             let mut native = false;
-            let count = if project.kind == Kind::Shader
-                && project.source == browser::SourceId::Modrinth
-            {
-                crate::ha_launcher::shader_catalog::install(
-                    source.as_ref(),
-                    &project,
-                    &game,
-                    &report,
-                )?
-            } else {
-                match browser::installed::install(source.as_ref(), &project, true, &game, &report) {
-                    Ok(entries) => {
-                        native = entries
-                            .iter()
-                            .any(|e| e.file.starts_with("sunrise-native-mods"));
-                        entries.len()
-                    }
-                    Err(first_err)
-                        if project.kind == Kind::Mod
-                            && project.source == browser::SourceId::Modrinth =>
-                    {
-                        // Fallback for Modrinth Java mods without port-pack content: download the
-                        // primary .jar into sunrise-mods/ and register it in Installed.
-                        install_modrinth_jar_fallback(source.as_ref(), &project, &game, &report)
+            let count =
+                if project.kind == Kind::Shader && project.source == browser::SourceId::Modrinth {
+                    crate::ha_launcher::shader_catalog::install(
+                        source.as_ref(),
+                        &project,
+                        &game,
+                        &report,
+                        &publish,
+                    )?
+                } else {
+                    match browser::installed::install(
+                        source.as_ref(),
+                        &project,
+                        true,
+                        &game,
+                        &report,
+                        &publish,
+                    ) {
+                        Ok(entries) => {
+                            native = entries
+                                .iter()
+                                .any(|e| e.file.starts_with("sunrise-native-mods"));
+                            entries.len()
+                        }
+                        Err(first_err)
+                            if project.kind == Kind::Mod
+                                && project.source == browser::SourceId::Modrinth =>
+                        {
+                            // Fallback for Modrinth Java mods without port-pack content: download the
+                            // primary .jar into sunrise-mods/ and register it in Installed.
+                            gate.checkpoint()?;
+                            install_modrinth_jar_fallback(
+                                source.as_ref(),
+                                &project,
+                                &game,
+                                &report,
+                                &publish,
+                            )
                             .map_err(|_| first_err)?
+                        }
+                        Err(e) => return Err(e),
                     }
-                    Err(e) => return Err(e),
-                }
-            };
-            if cancelled.load(Ordering::Relaxed) {
-                return Err("Download cancelled".into());
-            }
+                };
+            gate.checkpoint()?;
             Ok(Reply::Done(
                 if native {
                     format!(
@@ -2290,6 +2326,7 @@ fn install_modrinth_jar_fallback(
     project: &Project,
     home: &Path,
     progress: &dyn Fn(&str, f32),
+    publish: &dyn Fn() -> Result<(), String>,
 ) -> Result<usize, String> {
     let versions = source.versions(project)?;
     let version = browser::pick(Kind::Mod, &versions, true)
@@ -2322,6 +2359,9 @@ fn install_modrinth_jar_fallback(
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
+    publish().inspect_err(|_| {
+        let _ = std::fs::remove_file(&downloaded);
+    })?;
     std::fs::rename(&downloaded, &target).map_err(|e| e.to_string())?;
     browser::java::set_enabled(home, &slug, true)?;
     let (algo, hash) = file.checksum().unwrap_or(("SHA-1", ""));

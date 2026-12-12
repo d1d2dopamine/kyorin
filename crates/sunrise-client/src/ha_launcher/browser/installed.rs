@@ -202,12 +202,13 @@ pub fn install(
     everything: bool,
     home: &Path,
     progress: &dyn Fn(&str, f32),
+    publish: &dyn Fn() -> Result<(), String>,
 ) -> Result<Vec<Entry>, String> {
     if project.source == SourceId::Sunrise {
-        return super::sunrise::install(project, home, progress);
+        return super::sunrise::install(project, home, progress, publish);
     }
     if project.kind == Kind::Mod {
-        return super::java::install(source, project, everything, home, progress);
+        return super::java::install(source, project, everything, home, progress, publish);
     }
     let steps = plan(source, project, everything)?;
     put(
@@ -216,6 +217,7 @@ pub fn install(
         home,
         &|kind| kind.folder().expect("plan keeps folder kinds"),
         progress,
+        publish,
     )
 }
 
@@ -227,6 +229,7 @@ pub(super) fn put(
     home: &Path,
     folder: &dyn Fn(Kind) -> &'static str,
     progress: &dyn Fn(&str, f32),
+    publish: &dyn Fn() -> Result<(), String>,
 ) -> Result<Vec<Entry>, String> {
     let mut installed = Installed::load(home);
     let mut done = Vec::new();
@@ -263,11 +266,22 @@ pub(super) fn put(
             });
         }
         let line = format!("{} {}", p.title, step.version.number);
-        let path = if already {
-            home.join(&relative)
+        // Source::fetch publishes in its destination folder. Keep even a verified
+        // download out of the game's live pack directory until publication wins.
+        let path = home.join(&relative);
+        if already {
+            publish()?;
         } else {
-            source.fetch(file, &home.join(folder_name), &|f| progress(&line, f))?
-        };
+            let folder = home.join(folder_name);
+            fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+            let stage = home.join("mod-browser/downloads/packs");
+            let downloaded = source.fetch(file, &stage, &|f| progress(&line, f))?;
+            publish()
+                .and_then(|_| fs::rename(&downloaded, &path).map_err(|e| e.to_string()))
+                .inspect_err(|_| {
+                    let _ = fs::remove_file(&downloaded);
+                })?;
+        }
         let (algo, hash) = file.checksum().expect("fetch checks for one");
         if let Some(old) = old.as_ref().filter(|old| old.file != relative) {
             let _ = fs::remove_file(home.join(&old.file));

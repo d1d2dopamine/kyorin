@@ -17,8 +17,58 @@ def count(value):
     return value
 
 
+def benchmark(archive):
+    info = archive.getinfo("benchmark-summary.json")
+    if info.file_size > 128 * 1024:
+        raise ValueError("summary budget exceeded")
+    doc = json.loads(archive.read(info))
+    stages = doc["stages"]
+    if (doc["schema"], doc["route"], len(stages)) != (1, 1, 5):
+        raise ValueError("unknown benchmark route")
+    commit = doc.get("source_commit") or ""
+    print("benchmark route 1, commit", commit if re.fullmatch("[0-9a-f]{7,64}", commit) else "unknown")
+    print("stage frames fps 1pct_low p99_ms worst_ms cpu_ms gpu_ms battery_max_c thermal_max")
+    keys = "avg_fps low_1pct_fps p99_ms worst_ms cpu_ms gpu_ms battery_max_c thermal_max".split()
+    for i, stage in enumerate(stages, 1):
+        if stage["stage"] != i or not count(stage["frames"]):
+            raise ValueError("invalid stage")
+        print(i, stage["frames"], *(fmt(stage.get(key)) for key in keys))
+    delta = doc["thermal_comparison"]
+    print("warm minus cold (first 45 s) fps gpu_ms max_battery_c:",
+          *(fmt(delta.get("warm_minus_cold_" + key)) for key in ("fps", "gpu_ms", "battery_c")))
+    trace = archive.getinfo("frames.jsonl")
+    if trace.file_size > 64 * 1024 * 1024:
+        raise ValueError("frame budget exceeded")
+    windows = {t: [] for t in (15, 30, 255, 270)}
+    last = -1
+    n = 0
+    with archive.open(trace) as stream:
+        while line := stream.readline(4097):
+            n += 1
+            if len(line) > 4096 or n > 100_000:
+                raise ValueError("frame budget exceeded")
+            frame = json.loads(line)
+            t = count(frame["t_ms"])
+            ms = frame["frame_ms"]
+            if not last <= t < 285_000 or frame["stage"] != 1 + t // 60_000 or not math.isfinite(ms) or ms <= 0:
+                raise ValueError("invalid frame")
+            last = t
+            for turn, times in windows.items():
+                if turn * 1000 <= t < turn * 1000 + 2000:
+                    times.append(ms)
+    if n != sum(stage["frames"] for stage in stages):
+        raise ValueError("truncated trace")
+    print("after_turn_s frames p99_ms worst_ms (next 2 s)")
+    for turn, times in windows.items():
+        times.sort()
+        print(turn, len(times), fmt(times[math.ceil(0.99 * len(times)) - 1] if times else None),
+              fmt(max(times, default=None)))
+
+
 def summarize(path):
     with zipfile.ZipFile(path) as archive:
+        if "benchmark-summary.json" in archive.namelist():
+            return benchmark(archive)
         files = [f for f in archive.infolist() if re.fullmatch(r"sunrise-performance-\d+\.jsonl", f.filename)]
         if not files:
             print("No windowed capture; perf-sessions.json is cumulative, not a trace.")

@@ -1,0 +1,13 @@
+<resources>
+    <string name="benchmark_saved">Сохранённые бенчмарки</string>
+    <string name="benchmark_empty">Пока нет бенчмарков.</string>
+    <string name="benchmark_share">Поделиться ZIP</string>
+    <string name="benchmark_save">Сохранить ZIP</string>
+    <string name="benchmark_delete">Удалить</string>
+    <string name="benchmark_confirm">Удалить бенчмарк?</string>
+    <string name="benchmark_privacy">В архиве есть сведения об устройстве, настройки, замеры и журнал бенчмарка. Проверьте его перед отправкой.</string>
+    <string name="benchmark_unreadable">Не удалось открыть результаты.</string>
+    <string name="benchmark_error">Не удалось выполнить операцию.</string>
+    <string name="benchmark_exported">ZIP сохранён.</string>
+    <string name="benchmark_install_first">Сначала завершите установку игры.</string>
+</resources>

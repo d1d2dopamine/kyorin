@@ -2062,6 +2062,9 @@ impl crate::game::ClientGame<'_> {
                     self.follow_retry()?;
                     self.apply_mouse_look();
                     self.advance_flight();
+                    if self.kyorin_benchmark_active() {
+                        self.kyorin_benchmark_camera();
+                    }
                     self.tick_world_icon();
                     let ticked = Instant::now();
                     let limit = self.framerate_limit();
@@ -3150,7 +3153,11 @@ impl crate::game::ClientGame<'_> {
             &self.client.gui.atlas,
             self.client.title.0.is_some() || self.client.screen != Screen::Playing,
         );
-        self.draw_performance_overlays(&mut batch);
+        if self.kyorin_benchmark_active() {
+            self.kyorin_benchmark_draw(&mut batch);
+        } else {
+            self.draw_performance_overlays(&mut batch);
+        }
         self.draw_menu_focus(&mut batch);
         self.lift_over_keyboard(&mut batch);
         self.preview_display_safe_zone(&mut batch);

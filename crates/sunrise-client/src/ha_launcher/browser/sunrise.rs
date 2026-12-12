@@ -598,9 +598,10 @@ pub fn install(
     project: &Project,
     home: &Path,
     progress: &dyn Fn(&str, f32),
+    publish: &dyn Fn() -> Result<(), String>,
 ) -> Result<Vec<installed::Entry>, String> {
     let level = crate::ha_launcher::backend::game_mod_api_level();
-    install_from(&*index()?, local(), level, project, home, progress)
+    install_from(&*index()?, local(), level, project, home, progress, publish)
 }
 
 /// [`install`] from `index`, for a game serving mod API `level`.
@@ -611,6 +612,7 @@ fn install_from(
     project: &Project,
     home: &Path,
     progress: &dyn Fn(&str, f32),
+    publish: &dyn Fn() -> Result<(), String>,
 ) -> Result<Vec<installed::Entry>, String> {
     let p = index
         .project(&project.id)
@@ -622,7 +624,7 @@ fn install_from(
         _ => Default::default(),
     };
     let v = newest(index, p, level, &built)?;
-    install_version(index, local, p, v, home, progress).map(|e| vec![e])
+    install_version(index, local, p, v, home, progress, publish).map(|e| vec![e])
 }
 
 /// A project's newest version for this game that wasn't taken down and that a game serving mod
@@ -676,6 +678,7 @@ fn install_version(
     v: &index::Version,
     home: &Path,
     progress: &dyn Fn(&str, f32),
+    publish: &dyn Fn() -> Result<(), String>,
 ) -> Result<installed::Entry, String> {
     let project = project_of(p).ok_or_else(|| format!("{} can't be installed here.", p.name))?;
     if let Some(r) = index.revoked(&p.id, &v.file.sha256) {
@@ -727,6 +730,9 @@ fn install_version(
         }
     });
     let trust = checked.inspect_err(|_| {
+        let _ = fs::remove_file(&path);
+    })?;
+    publish().inspect_err(|_| {
         let _ = fs::remove_file(&path);
     })?;
     if let Some(dir) = target.parent() {

@@ -289,6 +289,13 @@ pub fn start(private: &Path, home: &Path) -> Start {
     if !open && owner && (play || config.open_directly) {
         let instance = config.profile_home(home);
         let _ = std::fs::create_dir_all(&instance);
+        // Preserve the usual recovery marker, but never loop into a stress run after a crash.
+        let marker = private.join(PLAY);
+        if play && std::fs::read(&marker).as_deref().ok() == Some(b"benchmark")
+            && std::fs::write(&marker, b"").is_ok()
+        {
+            crate::benchmark::mobile::request();
+        }
         return Start::Game(instance);
     }
     Start::Launcher
@@ -315,9 +322,9 @@ pub fn acknowledge_play(private: &Path) {
 
 /// The game's next start, in the instance the launcher chose: the app starts again
 /// (`StarlingActivity.restart`).
-pub fn play(installed: bool) -> Result<(), String> {
+pub fn play(installed: bool, benchmark: bool) -> Result<(), String> {
     let marker = sunrise_client::logging::private_home().join(PLAY);
-    std::fs::write(&marker, b"")
+    std::fs::write(&marker, if benchmark { "benchmark" } else { "" })
         .map_err(|error| format!("Could not save the launch request. {error}"))?;
     let message = if installed {
         sunrise_client::lang::get_or("starling.restart.play", "Starting Kyorin…")

@@ -688,6 +688,14 @@ impl Loading {
     pub fn menu_option_events(&mut self, events: Vec<Event>) {
         for event in events {
             match event {
+                Event::DiagnosticsBenchmark => {
+                    self.menu.options_open = false;
+                    sunrise_client::benchmark::mobile::request();
+                }
+                Event::DiagnosticsRuns => {
+                    #[cfg(target_os = "android")]
+                    crate::android::show_benchmarks();
+                }
                 Event::DiagnosticsExport => super::diagnostics::export_diagnostics(),
                 Event::DiagnosticsOpen => super::diagnostics::open_diagnostics(),
                 Event::DiagnosticsRecord => {

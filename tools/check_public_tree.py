@@ -37,6 +37,8 @@ ORIGINAL_ANDROID = {
     "packaging/android/java/io/github/juanluci/starling/GameActivity.java",
     "packaging/android/java/io/github/juanluci/starling/LauncherActivity.java",
     "packaging/android/java/io/github/juanluci/starling/DiagnosticsActivity.java",
+    # Original Android handler for private, locally generated benchmark reports.
+    "packaging/android/java/io/github/juanluci/starling/BenchmarkFiles.java",
     "packaging/android/java/io/github/juanluci/starling/StartupRecovery.java",
     "packaging/android/java/io/github/juanluci/starling/TextMirror.java",
     "packaging/android/java/io/github/juanluci/starling/UpdateProvider.java",

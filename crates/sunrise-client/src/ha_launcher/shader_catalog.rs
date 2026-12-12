@@ -39,6 +39,7 @@ pub fn install(
     project: &Project,
     home: &Path,
     progress: &dyn Fn(&str, f32),
+    publish: &dyn Fn() -> Result<(), String>,
 ) -> Result<usize, String> {
     if project.kind != Kind::Shader
         || project.source != SourceId::Modrinth
@@ -96,6 +97,7 @@ pub fn install(
                 skipped: vec![],
                 namespaces: vec![],
             });
+            publish()?;
             list.save(home)?;
             return Ok(1);
         }
@@ -125,6 +127,7 @@ pub fn install(
             return Err("This ZIP is a native Sunrise shader pack. Use Import file to install it as .sshader".into());
         }
         let (algo, hash) = file.checksum().ok_or("The source supplies no checksum")?;
+        publish()?;
         if replacing {
             fs::rename(&path, &target).map_err(|e| e.to_string())?;
         } else {
@@ -296,20 +299,23 @@ mod tests {
         fs::create_dir_all(home.join("shaderpacks")).unwrap();
         let target = home.join("shaderpacks/fixture.zip");
         fs::write(&target, b"player file").unwrap();
-        assert!(install(&source, &project, &home, &|_, _| {}).is_err());
+        assert!(install(&source, &project, &home, &|_, _| {}, &|| Ok(())).is_err());
         assert_eq!(fs::read(&target).unwrap(), b"player file");
         fs::remove_file(&target).unwrap();
-        assert_eq!(install(&source, &project, &home, &|_, _| {}).unwrap(), 1);
+        assert_eq!(
+            install(&source, &project, &home, &|_, _| {}, &|| Ok(())).unwrap(),
+            1
+        );
         let original = fs::read(&target).unwrap();
         assert_eq!(
             installed::Installed::load(&home).entries[0].kind,
             Kind::Shader
         );
         source.bytes = b"not a ZIP".to_vec();
-        assert!(install(&source, &project, &home, &|_, _| {}).is_err());
+        assert!(install(&source, &project, &home, &|_, _| {}, &|| Ok(())).is_err());
         source.versions[0].files[0].size = source.bytes.len() as u64;
         source.versions[0].files[0].sha512 = Some(format!("{:x}", Sha512::digest(&source.bytes)));
-        assert!(install(&source, &project, &home, &|_, _| {}).is_err());
+        assert!(install(&source, &project, &home, &|_, _| {}, &|| Ok(())).is_err());
         assert_eq!(fs::read(&target).unwrap(), original);
         assert_eq!(
             fs::read_dir(home.join("mod-browser/downloads"))

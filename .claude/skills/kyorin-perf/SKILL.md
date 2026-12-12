@@ -7,6 +7,12 @@ description: Diagnose Kyorin Android frame-pacing and far-terrain CPU problems f
 
 Run `python3 .claude/skills/kyorin-perf/scripts/profile.py before.zip after.zip` from the repository root. Read only the counters needed for diagnosis. Do not copy a player's logs, identifiers, world data or archives into the repository.
 
+## Five-stage Android benchmark
+
+From Launcher or title → Diagnostics, run Benchmark and compare two exported ZIPs with the same command. The reader never needs the log. Compare matching builds/settings on one phone, account for frame caps and battery mode, and report unknown GPU samples as unavailable. One run lasts 285 seconds after world entry. Verify cancellation leaves no report and never modifies a player world.
+
+The first 45 seconds repeat at 240 s. Compare the two seconds after each camera cut (15 vs 255, 30 vs 270) separately from sustained flight. If tails shrink on repetition while draw counts match, check cold chunk work in a windowed capture; if not, check CPU/GPU pacing. A warm-minus-cold delta alone cannot distinguish throttling from cached terrain, weather transitions or changed rendering scale.
+
 ## Identify comparable windows
 
 - Use each JSONL header's `source_commit` and dirty flag, not the APK named by the enclosing archive. An export can contain older captures. `perf-sessions.json` is cumulative and may overlap across exports; never sum the exports.

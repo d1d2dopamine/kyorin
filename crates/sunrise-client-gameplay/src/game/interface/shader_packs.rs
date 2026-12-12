@@ -213,7 +213,7 @@ pub(super) fn settle_shader_pack(
 fn identity(mode: IrisCompat, path: &Path, name: &str, wait: bool) -> Option<Option<String>> {
     match mode {
         IrisCompat::Off => Some(None),
-        IrisCompat::On => Some(Some("turned on in Sunrise Settings".into())),
+        IrisCompat::On => Some(Some("turned on in Kyorin Settings".into())),
         IrisCompat::Auto => auto_identity(path, name, wait).map(|asked| asked.map(asks)),
     }
 }

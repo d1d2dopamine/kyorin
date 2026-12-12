@@ -26,6 +26,8 @@ public final class UpdateProvider extends ContentProvider {
 
     private File file(Uri uri) throws FileNotFoundException {
         String name = uri.getLastPathSegment();
+        if (uri.getPathSegments().size() == 2 && "benchmarks".equals(uri.getPathSegments().get(0)))
+            return BenchmarkFiles.report(getContext().getFilesDir(), name);
         boolean report = uri.getPathSegments().size() == 2
                 && "diagnostics".equals(uri.getPathSegments().get(0));
         boolean export = uri.getPathSegments().size() == 2
@@ -55,7 +57,7 @@ public final class UpdateProvider extends ContentProvider {
     public String getType(Uri uri) {
         if (uri.getPathSegments().size() == 2) {
             String dir = uri.getPathSegments().get(0);
-            if ("diagnostics".equals(dir) || "exports".equals(dir)) {
+            if ("benchmarks".equals(dir) || "diagnostics".equals(dir) || "exports".equals(dir)) {
                 return "application/zip";
             }
         }

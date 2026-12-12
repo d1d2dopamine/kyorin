@@ -185,6 +185,23 @@ public class StarlingActivity extends NativeActivity {
         });
     }
 
+    private final BenchmarkFiles benchmarks = new BenchmarkFiles(this);
+
+    public void showBenchmarks() { benchmarks.show(); }
+
+    public void benchmarkInstallFirst() {
+        benchmarkMessage(getString(R.string.benchmark_install_first));
+    }
+
+    public void benchmarkMessage(String text) {
+        runOnUiThread(() -> Toast.makeText(this, text, Toast.LENGTH_LONG).show());
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putString("benchmarkExport", benchmarks.pending);
+    }
+
     /** Only the explicitly exported diagnostic ZIP is shared; no app data directory grant. */
     public void shareDiagnostic(final String name) {
         if (!name.matches("(kyorin|starling)-diagnostics-[0-9]+\\.zip")) return;
@@ -224,6 +241,7 @@ public class StarlingActivity extends NativeActivity {
         // Before super.onCreate starts the game's thread, which reads it first thing.
         onStorage(sharedFolder(this));
         super.onCreate(savedInstanceState);
+        if (savedInstanceState != null) benchmarks.pending = savedInstanceState.getString("benchmarkExport");
         displayPreferences = new DisplayPreferences(this);
         // Made here, on the UI thread: the game reads and writes it from its own.
         clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
@@ -525,7 +543,9 @@ public class StarlingActivity extends NativeActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == PICK_FILE && resultCode == RESULT_OK && data != null
+        if (requestCode == BenchmarkFiles.EXPORT) {
+            benchmarks.result(resultCode == RESULT_OK && data != null ? data.getData() : null);
+        } else if (requestCode == PICK_FILE && resultCode == RESULT_OK && data != null
                 && data.getData() != null) {
             // The game shows the copy arriving in its inbox, then the import.
             LauncherActivity.receive(this, data.getData(), null);

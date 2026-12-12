@@ -60,7 +60,26 @@ impl Capture {
         &self.frames[self.frames.len().saturating_sub(120)..]
     }
 
-    fn summary(&self, version: &str, device: &Value, graphics: &Value) -> io::Result<Value> {
+    fn summary(
+        &self,
+        version: &str,
+        device: &Value,
+        graphics: &Value,
+        elapsed_ms: u64,
+    ) -> io::Result<Value> {
+        // The last rendered frame precedes the final clock tick. Do not invent a
+        // duration from its timestamp or require a minimum FPS on slow devices.
+        if elapsed_ms < u64::from(DURATION_MS) {
+            return Err(io::Error::other("benchmark stopped before the finish"));
+        }
+        // Every matching camera leg must have data on both passes. A short
+        // post-resume tail is not a thermal comparison against a complete flight.
+        for start in [0, 15_000, 30_000, 240_000, 255_000, 270_000] {
+            let at = self.frames.partition_point(|f| f.t_ms < start);
+            if self.frames.get(at).is_none_or(|f| f.t_ms >= start + 15_000) {
+                return Err(io::Error::other("missing benchmark control leg"));
+            }
+        }
         let mut stages = Vec::new();
         for (i, name) in STAGES.iter().enumerate() {
             let from = self.frames.partition_point(|f| f.stage < i as u8 + 1);
@@ -81,24 +100,21 @@ impl Capture {
         Ok(
             json!({"schema":1,"route":1,"version":version,"source_commit":option_env!("SUNRISE_ANDROID_BUILD_COMMIT"),
             "source_dirty":option_env!("SUNRISE_ANDROID_BUILD_DIRTY"),"device":device,"graphics":graphics,
-            "seed":super::SEED,"duration_ms":DURATION_MS,"stages":stages,"overall":metrics(&self.frames),
-            "thermal_comparison":comparison,"note":"GPU timestamps can lag; null means unavailable. Temperatures are sampled, not measured per frame. Delta also reflects terrain cache and other changes. Logs are bounded and redacted on a best-effort basis."}),
+            "seed":super::SEED,"duration_ms":elapsed_ms,"planned_duration_ms":DURATION_MS,"stages":stages,"overall":metrics(&self.frames),
+            "thermal_comparison":comparison,"note":"GPU timestamps can lag; null means unavailable. Temperatures are sampled, not measured per frame. Delta also reflects terrain cache and other changes. latest.log records only benchmark stage timings and frame counts."}),
         )
     }
 
     /// Finalization runs on a worker, with no writes to the selected world's directory.
-    pub fn save(self, version: &str, device: &Value, graphics: &Value) -> Result<PathBuf, String> {
+    pub fn save(
+        self,
+        version: &str,
+        device: &Value,
+        graphics: &Value,
+        elapsed_ms: u64,
+    ) -> Result<PathBuf, String> {
         let home = crate::logging::private_home().join("performance/benchmarks");
-        crate::logging::flush();
-        let log = crate::logging::player_dir().join("logs/latest.log");
-        let text = if log.symlink_metadata().is_ok_and(|m| m.is_file()) {
-            crate::diagnostics::tail(&log, 512 * 1024)
-                .map(|bytes| crate::diagnostics::redact(&String::from_utf8_lossy(&bytes)))
-                .unwrap_or_default()
-        } else {
-            String::new()
-        };
-        self.write(&home, version, device, graphics, &text)
+        self.write(&home, version, device, graphics, elapsed_ms)
             .map_err(|e| e.to_string())
     }
 
@@ -108,25 +124,12 @@ impl Capture {
         version: &str,
         device: &Value,
         graphics: &Value,
-        log: &str,
+        elapsed_ms: u64,
     ) -> io::Result<PathBuf> {
-        let summary = self.summary(version, device, graphics)?;
+        let summary = self.summary(version, device, graphics, elapsed_ms)?;
         std::fs::create_dir_all(dir)?;
-        let version: String = version
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || ".-_".contains(*c))
-            .take(80)
-            .collect();
-        let stamp = chrono::Utc::now().format("%Y%m%d-%H%M");
-        let path = dir.join(format!("benchmark_{version}_{stamp}.zip"));
-        let stage = path.with_extension("partial");
-        if path.try_exists()? {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                "benchmark already exists",
-            ));
-        }
-        let file = std::fs::File::create_new(&stage)?;
+        let stamp = chrono::Utc::now().format("%Y%m%d-%H%M").to_string();
+        let (path, stage, file) = reserve(dir, version, &stamp)?;
         let result = (|| -> io::Result<()> {
             let mut zip = ZipWriter::new(io::BufWriter::new(file));
             let opts =
@@ -139,7 +142,21 @@ impl Capture {
                 zip.write_all(b"\n")?;
             }
             zip.start_file("latest.log", opts)?;
-            zip.write_all(log.as_bytes())?;
+            // A tail of the process log can start mid-message and contain unrelated
+            // chat, player names or world paths. Only emit our own fixed event schema.
+            let mut first = 0;
+            for (index, name) in STAGES.iter().enumerate() {
+                let end = self.frames.partition_point(|f| f.stage <= index as u8 + 1);
+                writeln!(
+                    zip,
+                    "stage={} name={name} first_ms={} last_ms={} frames={}",
+                    index + 1,
+                    self.frames[first].t_ms,
+                    self.frames[end - 1].t_ms,
+                    end - first
+                )?;
+                first = end;
+            }
             let mut out = zip.finish()?;
             out.flush()?;
             out.get_ref().sync_all()?;
@@ -150,6 +167,47 @@ impl Capture {
         }
         result.map(|_| path)
     }
+}
+
+// A clock adjustment or a stale partial file must never replace a completed report.
+fn reserve(
+    dir: &Path,
+    version: &str,
+    stamp: &str,
+) -> io::Result<(PathBuf, PathBuf, std::fs::File)> {
+    let mut version: String = version
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || ".-_".contains(*c))
+        .take(76)
+        .collect();
+    if version.is_empty() {
+        version.push_str("unknown");
+    }
+    for number in 1..=99 {
+        let suffix = if number == 1 {
+            String::new()
+        } else {
+            format!("-r{number}")
+        };
+        let path = dir.join(format!("benchmark_{version}{suffix}_{stamp}.zip"));
+        let stage = path.with_extension("partial");
+        if path.try_exists()? {
+            continue;
+        }
+        match std::fs::File::create_new(&stage) {
+            Ok(file) if !path.try_exists()? => return Ok((path, stage, file)),
+            Ok(file) => {
+                drop(file);
+                std::fs::remove_file(stage)?;
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "benchmark name unavailable",
+    ))
 }
 
 fn metrics(frames: &[Frame]) -> Value {
@@ -223,18 +281,45 @@ mod tests {
         assert!(m["gpu_ms"].is_null());
         let mut cap = Capture::default();
         assert!(!cap.record(frame(0, f32::NAN)));
-        assert!(cap.summary("v", &Value::Null, &Value::Null).is_err());
+        assert!(
+            cap.summary("v", &Value::Null, &Value::Null, 285_000)
+                .is_err()
+        );
     }
+    #[test]
+    fn completion_requires_elapsed_time_and_both_control_routes() {
+        let mut capture = Capture::default();
+        for t in (0..240_100).step_by(17) {
+            assert!(capture.record(frame(t, 17.)));
+        }
+        let summary = |c: &Capture, elapsed| c.summary("v", &Value::Null, &Value::Null, elapsed);
+        assert!(summary(&capture, 240_100).is_err());
+        assert!(summary(&capture, 285_000).is_err());
+        // A slow but complete run can have a long final frame and overshoot.
+        for t in (240_100..285_000).step_by(1_200) {
+            assert!(capture.record(frame(t, 1_200.)));
+        }
+        assert!(summary(&capture, 284_999).is_err());
+        let report = summary(&capture, 285_700).unwrap();
+        assert_eq!(report["duration_ms"], 285_700);
+        assert_eq!(report["planned_duration_ms"], 285_000);
+        assert_eq!(report["stages"][4]["worst_ms"], 1_200.);
+    }
+
     #[test]
     fn completed_zip_has_five_stages_and_only_its_own_files() {
         let mut cap = Capture::default();
         for (t, ms) in [
             (0, 10.),
+            (15000, 10.),
+            (30000, 10.),
             (50000, 40.),
             (60000, 10.),
             (120000, 10.),
             (180000, 10.),
             (240000, 20.),
+            (255000, 20.),
+            (270000, 20.),
         ] {
             assert!(cap.record(frame(t, ms)));
         }
@@ -244,7 +329,7 @@ mod tests {
             crate::diagnostics::timestamp()
         ));
         let path = cap
-            .write(&dir, "0.9.1-dev.18", &Value::Null, &Value::Null, "test log")
+            .write(&dir, "0.9.1-dev.18", &Value::Null, &Value::Null, 285_001)
             .unwrap();
         let mut zip = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
         assert_eq!(zip.len(), 3);
@@ -258,12 +343,41 @@ mod tests {
             .unwrap()
             .read_to_string(&mut lines)
             .unwrap();
-        assert_eq!(lines.lines().count(), 6);
+        assert_eq!(lines.lines().count(), 10);
         for line in lines.lines() {
             serde_json::from_str::<Value>(line).unwrap();
         }
-        assert_eq!(zip.by_name("latest.log").unwrap().size(), 8);
+        let mut log = String::new();
+        zip.by_name("latest.log")
+            .unwrap()
+            .read_to_string(&mut log)
+            .unwrap();
+        assert_eq!(log.lines().count(), 5);
+        assert!(log.starts_with("stage=1 name=flight first_ms=0 last_ms=50000 frames=4\n"));
+        assert!(
+            log.ends_with("stage=5 name=warm_flight first_ms=240000 last_ms=270000 frames=3\n")
+        );
         drop(zip);
+        let stamp = path
+            .file_stem()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .rsplit('_')
+            .next()
+            .unwrap();
+        let (duplicate, partial, output) = reserve(&dir, "0.9.1-dev.18", stamp).unwrap();
+        assert_ne!(duplicate, path);
+        assert!(
+            duplicate
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .contains("-r2_")
+        );
+        drop(output);
+        std::fs::remove_file(partial).unwrap();
         std::fs::remove_file(path).unwrap();
         std::fs::remove_dir(dir).unwrap();
     }

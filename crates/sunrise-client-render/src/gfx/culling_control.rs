@@ -70,7 +70,8 @@ impl Renderer {
     pub fn gpu_occluding(&self) -> bool {
         self.gpu_frame && self.gpu_culling.as_ref().is_some_and(|g| g.occluding())
     }
-    /// Whether the last frame drew them so.
+    /// Whether the last submitted frame used GPU culling, even if Auto
+    /// switched it off before an asynchronous device-loss notification.
     pub fn gpu_frame(&self) -> bool {
         self.gpu_frame
     }
@@ -94,7 +95,6 @@ impl Renderer {
                 forget_records(&mut self.sections, self.layout.sections());
                 self.sourced.clear();
             }
-            self.gpu_frame = false;
             return Ok(());
         }
         if self.gpu_culling.is_some() {

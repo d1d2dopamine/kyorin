@@ -76,6 +76,9 @@ impl Loading {
         {
             crate::diagnostics::heartbeat("suspended", || serde_json::json!({}));
             crate::diagnostics::request_flush();
+            if let Some(audio) = &mut self.audio {
+                audio.suspend_output();
+            }
         }
         self.suspended = true;
         if let Some(r) = &mut self.renderer {

@@ -19,6 +19,9 @@
 //! culling, hidden faces) a few seconds at a time, interleaved. It keeps the fastest where it
 //! beats the device's own by [`WORTH_IT`], deletes the world and opens its page again with what
 //! it found. Nothing is sent: what it measured stays in `perf-lab.json`.
+#[path = "kyorin_run.rs"]
+mod kyorin_run;
+pub(super) use kyorin_run::temporary_world;
 use super::Screen;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -278,6 +281,8 @@ impl Guided {
 
 #[derive(Default)]
 pub(super) struct PerfLab {
+    run: Option<Box<kyorin_run::Run>>,
+    finishing: Option<thread::JoinHandle<Result<bool, String>>>,
     loaded: bool,
     choices: Choices,
     guided_done: Option<String>,
@@ -618,6 +623,10 @@ impl crate::game::ClientGame<'_> {
     pub(super) fn perf_lab_frame(&mut self, sample: Option<(f32, f32, Option<f32>)>) {
         if !self.client.perf_lab.loaded {
             self.client.perf_lab.load();
+        }
+        if self.kyorin_benchmark_active() {
+            self.kyorin_bench_sample(sample);
+            return;
         }
         self.perf_calibrate_frame();
         if let Some(r) = self.client.renderer.0.as_mut() {
@@ -1534,7 +1543,7 @@ impl crate::game::ClientGame<'_> {
 
     /// Whether Calibrate... runs: the touch controls hide and take no finger meanwhile.
     pub(super) fn perf_calibrating(&self) -> bool {
-        self.client.perf_lab.calibration.is_some()
+        self.client.perf_lab.calibration.is_some() || self.kyorin_benchmark_active()
     }
 
     /// Each frame while Calibrate... runs: the player counts as present (no idle frame cap), the

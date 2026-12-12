@@ -2308,6 +2308,8 @@ impl Audio {
                 self.reopen_output(false);
             } else if self.backend.owner == 0 && self.reopen.due() {
                 self.reopen_output(true);
+            } else if self._stream.is_some() && self.output_state.resume_due() {
+                self.sync_output();
             }
         }
         self.sync_volumes();

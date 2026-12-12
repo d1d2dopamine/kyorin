@@ -1,0 +1,13 @@
+<resources>
+    <string name="benchmark_saved">Saved benchmarks</string>
+    <string name="benchmark_empty">No benchmarks yet.</string>
+    <string name="benchmark_share">Share ZIP</string>
+    <string name="benchmark_save">Save ZIP</string>
+    <string name="benchmark_delete">Delete</string>
+    <string name="benchmark_confirm">Delete this benchmark?</string>
+    <string name="benchmark_privacy">Archive includes device details, settings, timings and a benchmark log. Review before sharing.</string>
+    <string name="benchmark_unreadable">Unable to open the benchmark summary.</string>
+    <string name="benchmark_error">Could not complete the operation.</string>
+    <string name="benchmark_exported">ZIP saved.</string>
+    <string name="benchmark_install_first">Finish installing the game first.</string>
+</resources>

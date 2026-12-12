@@ -61,6 +61,9 @@ impl Renderer {
             self.readback.present(&self.device, &mut encoder, image);
         }
         let commands = crate::spans::time("encode", || encoder.finish());
+        // A cached menu submits no world culling work.
+        self.gpu_frame = false;
+        self.gpu_sourced_frame = false;
         let submission = crate::spans::time("submit", || self.queue.submit([commands]));
         self.last_wait += self.queue.take_waited();
         let present = Instant::now();

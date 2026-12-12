@@ -2139,3 +2139,28 @@ fn adopt_horizon_names(dir: &std::path::Path) -> Vec<String> {
     }
     notes
 }
+
+pub fn show_benchmarks() {
+    with_activity(|env, activity| env.call_method(activity, "showBenchmarks", "()V", &[]).map(drop));
+}
+
+pub fn benchmark_install_first() {
+    with_activity(|env, activity| {
+        env.call_method(activity, "benchmarkInstallFirst", "()V", &[]).map(drop)
+    });
+}
+
+pub fn benchmark_message(message: &str) {
+    with_activity(|env, activity| {
+        let text = env.new_string(message)?;
+        env.call_method(activity, "benchmarkMessage", "(Ljava/lang/String;)V",
+            &[jni::objects::JValue::Object(&text)]).map(drop)
+    });
+}
+
+pub fn benchmark_device() -> Option<String> {
+    with_activity(|env, _| {
+        let model = env.get_static_field("android/os/Build","MODEL","Ljava/lang/String;")?.l()?;
+        Ok(String::from(env.get_string(&model.into())?))
+    })
+}

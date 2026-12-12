@@ -163,12 +163,14 @@ pub fn install(
     everything: bool,
     home: &Path,
     progress: &dyn Fn(&str, f32),
+    publish: &dyn Fn() -> Result<(), String>,
 ) -> Result<Vec<Entry>, String> {
     let job = Job {
         source,
         everything,
         home,
         progress,
+        publish,
     };
     let mut done = Vec::new();
     job.add(project, false, 0, &mut done)?;
@@ -181,6 +183,7 @@ struct Job<'a> {
     everything: bool,
     home: &'a Path,
     progress: &'a dyn Fn(&str, f32),
+    publish: &'a dyn Fn() -> Result<(), String>,
 }
 
 impl Job<'_> {
@@ -196,6 +199,7 @@ impl Job<'_> {
             everything,
             home,
             progress,
+            publish,
         } = *self;
         if done.iter().any(|e| e.project == project.id) {
             return Ok(());
@@ -251,6 +255,9 @@ impl Job<'_> {
         let part = home.join(MODS_DIR).join(format!(".{}.part", check.mod_id));
         let _ = fs::remove_dir_all(&part);
         copy_dir(&carry, &part).inspect_err(|_| {
+            let _ = fs::remove_dir_all(&part);
+        })?;
+        publish().inspect_err(|_| {
             let _ = fs::remove_dir_all(&part);
         })?;
         if let Some(old) = &old {

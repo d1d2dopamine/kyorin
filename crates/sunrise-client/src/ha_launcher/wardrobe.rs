@@ -537,6 +537,10 @@ impl Wardrobe {
         }
     }
 
+    pub fn cancel_gesture(&mut self) {
+        self.fingers.clear();
+    }
+
     pub fn gesture(&mut self, touch: &winit::event::Touch, density: f32) -> bool {
         use winit::event::TouchPhase;
         let point = [
@@ -595,35 +599,18 @@ impl Wardrobe {
         let slide_y = (1.0 - tab_t) * 8.0;
 
         let h = ui.h;
-        let wide = w >= 580.0;
-
-        // 1. Header & Segmented Skins / Capes Switcher
-        ui.text(
-            Face::SemiBold,
-            19.0,
-            x,
-            top,
-            theme.text_primary,
-            "Skins & Capes Studio",
-        );
-        let subtitle = ui.fit_text(
-            Face::Regular,
-            11.5,
-            if self.capes {
-                "Preview 3D capes, manage local cape overrides, or activate cloud account capes."
-            } else {
-                "Inspect your 3D character model, switch arm styles, and manage local or cloud skins."
-            },
-            w,
-        );
-        ui.text(
-            Face::Regular,
-            11.5,
-            x,
-            top + 24.0,
-            theme.text_muted,
-            &subtitle,
-        );
+        let short = h < 360.0;
+        let wide = w >= 500.0 || (w >= 335.0 && h < 515.0);
+        if !short {
+            ui.text(
+                Face::SemiBold,
+                19.0,
+                x,
+                top,
+                theme.text_primary,
+                "Appearance",
+            );
+        }
 
         let skin_count = self
             .library
@@ -643,9 +630,9 @@ impl Wardrobe {
                 0
             };
 
-        let tabs_y = top + 46.0;
-        ui.rounded(x, tabs_y, w, 38.0, 12.0, theme.surface_dim);
-        ui.border(x, tabs_y, w, 38.0, 12.0, theme.border);
+        let tabs_y = top + if short { 0.0 } else { 33.0 };
+        ui.rounded(x, tabs_y, w, 38.0, 5.0, theme.surface_dim);
+        ui.border(x, tabs_y, w, 38.0, 5.0, theme.border);
         let tw = (w - 8.0) * 0.5;
         for (i, (lbl, is_cape, active)) in [
             (format!("Skins ({skin_count})"), false, !self.capes),
@@ -657,7 +644,7 @@ impl Wardrobe {
             let tx = x + 3.0 + i as f32 * (tw + 2.0);
             let tr = [tx, tabs_y + 3.0, tw, 32.0];
             if active {
-                ui.rounded(tr[0], tr[1], tr[2], tr[3], 9.0, theme.accent);
+                ui.rounded(tr[0], tr[1], tr[2], tr[3], 4.0, theme.accent);
                 ui.centered_fit(Face::SemiBold, 12.0, tr, theme.on_accent, &lbl);
             } else {
                 ui.centered_fit(Face::Medium, 12.0, tr, theme.text_muted, &lbl);
@@ -682,99 +669,29 @@ impl Wardrobe {
         let preview_y = tabs_y + 48.0;
         let preview_w = if wide { 248.0_f32.min(w * 0.41) } else { w };
         let preview_h = if wide {
-            (h - preview_y - 84.0).clamp(165.0, 276.0)
+            (h - preview_y - 87.0).clamp(68.0, 276.0)
         } else {
-            (h * 0.30).clamp(138.0, 192.0)
+            (h - preview_y - 245.0).clamp(85.0, 192.0)
         };
         let px = x;
-        self.rect = [px, preview_y, preview_w, preview_h];
-
-        // Studio stage background with subtle inner rim and pedestal
-        ui.rounded(px, preview_y, preview_w, preview_h, 16.0, theme.surface);
-        ui.rounded(
-            px + 4.0,
-            preview_y + 4.0,
-            preview_w - 8.0,
-            preview_h - 8.0,
-            13.0,
-            theme.surface_dim,
-        );
-        ui.stroke_rounded(px, preview_y, preview_w, preview_h, 16.0, 1.2, theme.border);
-
-        // Studio floor pedestal oval beneath the character
-        let ped_w = (preview_w * 0.46).clamp(72.0, 124.0);
-        let ped_h = 12.0;
-        let ped_x = px + (preview_w - ped_w) * 0.5;
-        let ped_y = preview_y + preview_h - 48.0;
-        ui.rounded(ped_x, ped_y, ped_w, ped_h, 6.0, theme.accent_soft);
-        ui.stroke_rounded(ped_x, ped_y, ped_w, ped_h, 6.0, 1.0, theme.border);
-
-        // Top-left status badge inside studio card
-        let badge_txt = if self.capes {
-            if selection.hide_cape {
-                "Cape Hidden"
-            } else {
-                "3D Cape View"
-            }
-        } else if model == Model::Slim {
-            "Slim (3px Arms)"
-        } else {
-            "Classic (4px Arms)"
-        };
-        let badge_w = (ui.measure(Face::SemiBold, 9.5, badge_txt) + 16.0).min(preview_w * 0.55);
-        ui.rounded(
-            px + 10.0,
-            preview_y + 10.0,
-            badge_w,
-            20.0,
-            6.0,
-            theme.surface_selected,
-        );
-        ui.border(
-            px + 10.0,
-            preview_y + 10.0,
-            badge_w,
-            20.0,
-            6.0,
-            theme.accent,
-        );
-        ui.centered_fit(
-            Face::SemiBold,
-            9.5,
-            [px + 10.0, preview_y + 10.0, badge_w, 20.0],
-            theme.text_primary,
-            badge_txt,
-        );
-
-        // Top-right orbit & zoom hint
-        let hint = format!("{:.0}%", self.camera.zoom * 100.0);
-        let hint_w = 42.0;
-        ui.rounded(
-            px + preview_w - hint_w - 10.0,
-            preview_y + 10.0,
-            hint_w,
-            20.0,
-            6.0,
-            theme.surface,
-        );
-        ui.centered_fit(
-            Face::Mono,
-            9.0,
-            [
-                px + preview_w - hint_w - 10.0,
-                preview_y + 10.0,
-                hint_w,
-                20.0,
-            ],
-            theme.text_muted,
-            &hint,
-        );
-
-        // Render 3D character bitmap with subtle selection pop scale
+        // Camera drags must not consume taps on the rotation buttons.
+        self.rect = [px, preview_y, preview_w, preview_h - 36.0];
+        ui.fill(px, preview_y, preview_w, preview_h, theme.surface_dim);
+        if preview_h >= 148.0 {
+            let zoom = format!("{:.0}%", self.camera.zoom * 100.0);
+            ui.text(
+                Face::Mono,
+                10.0,
+                px + 10.0,
+                preview_y + 7.0,
+                theme.text_muted,
+                &zoom,
+            );
+        }
         let pop = 0.97 + 0.03 * sel_t;
-        let scale = ((preview_w / 160.0).min((preview_h - 18.0) / 200.0)) * pop;
+        let scale = ((preview_w / 160.0).min((preview_h - 42.0) / 200.0)) * pop;
         let ox = px + (preview_w - 160.0 * scale) * 0.5;
-        let oy = preview_y + (preview_h - 14.0 - 200.0 * scale) * 0.5;
+        let oy = preview_y + (preview_h - 36.0 - 200.0 * scale) * 0.5;
         if self.bitmap.is_empty() {
             ui.centered_fit(
                 Face::Regular,
@@ -835,9 +752,9 @@ impl Wardrobe {
                 targets,
                 [px, primary_toggle_y, preview_w, 34.0],
                 if selection.hide_cape {
-                    "Cape Visibility: Hidden (Tap to Show)"
+                    "Show cape"
                 } else {
-                    "Cape Visibility: Shown (Tap to Hide)"
+                    "Hide cape"
                 },
                 Action::WardrobeHideCape,
                 !selection.hide_cape,
@@ -848,9 +765,9 @@ impl Wardrobe {
                 targets,
                 [px, primary_toggle_y, preview_w, 34.0],
                 if model == Model::Slim {
-                    "Arm Model: Alex / Slim (3px)"
+                    "Slim arms (3 px)"
                 } else {
-                    "Arm Model: Steve / Classic (4px)"
+                    "Classic arms (4 px)"
                 },
                 Action::WardrobeModel,
                 false,
@@ -893,7 +810,11 @@ impl Wardrobe {
         let detail_h = 46.0;
         ui.rounded(lx, listtop, lw, detail_h, 12.0, theme.surface);
         ui.border(lx, listtop, lw, detail_h, 12.0, theme.border);
-        let import_w = (lw * 0.42).clamp(118.0, 168.0);
+        let import_w = if lw < 255.0 {
+            78.0
+        } else {
+            (lw * 0.42).clamp(118.0, 168.0)
+        };
         let info_w = (lw - import_w - 24.0).max(60.0);
         let fitted_active = ui.fit_text(Face::SemiBold, 11.5, &active_title, info_w);
         ui.text(
@@ -930,7 +851,9 @@ impl Wardrobe {
             ui,
             targets,
             [lx + lw - import_w - 8.0, listtop + 7.0, import_w, 32.0],
-            if self.capes {
+            if lw < 255.0 {
+                "Import"
+            } else if self.capes {
                 "+ Import Cape PNG"
             } else {
                 "+ Import Skin PNG"
@@ -1003,7 +926,7 @@ impl Wardrobe {
                     theme.text_muted,
                 );
             }
-            let max_tw = (lw - 132.0).max(60.0);
+            let max_tw = (lw - 122.0).max(30.0);
             let t_fit = ui.fit_text(Face::SemiBold, 12.0, title, max_tw);
             ui.text(
                 Face::SemiBold,
@@ -1023,7 +946,7 @@ impl Wardrobe {
                 } else {
                     theme.text_muted
                 },
-                badge,
+                &ui.fit_text(Face::Regular, 9.5, badge, max_tw),
             );
 
             let pill_txt = if is_selected { "Active" } else { "Apply" };
@@ -1123,18 +1046,18 @@ impl Wardrobe {
                     row + 10.0,
                     theme.text_primary,
                     if self.capes {
-                        "No custom capes in your gallery yet"
+                        "No custom capes"
                     } else {
-                        "No custom skins in your gallery yet"
+                        "No custom skins"
                     },
                 );
                 let empty_sub = ui.fit_text(
                     Face::Regular,
                     10.0,
                     if self.capes {
-                        "Tap '+ Import Cape PNG' above to add a 64×32 cape texture from your device."
+                        "Import a 64×32 PNG."
                     } else {
-                        "Tap '+ Import Skin PNG' above to add a 64×64 skin texture from your device."
+                        "Import a 64×64 PNG."
                     },
                     lw - 28.0,
                 );

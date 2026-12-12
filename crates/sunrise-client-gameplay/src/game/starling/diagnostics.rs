@@ -199,3 +199,7 @@ pub(super) fn status() -> Vec<String> {
     }
     lines
 }
+
+pub(super) fn benchmark_notice(key: &'static str) {
+    *NOTICE.lock().unwrap_or_else(|e| e.into_inner()) = Some(key);
+}

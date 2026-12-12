@@ -352,16 +352,8 @@ impl Login {
             ui.h,
             color::with_alpha(theme.bg_solid, 0.65 * modal_t),
         );
-        ui.rounded(
-            x + 2.0,
-            y + 8.0,
-            w,
-            h,
-            26.0,
-            color::hex(0x000000, (90.0 * modal_t) as u8),
-        );
-        ui.rounded(x, y, w, h, 26.0, theme.bg_solid);
-        ui.border(x, y, w, h, 26.0, login_border());
+        ui.rounded(x, y, w, h, 8.0, theme.bg_solid);
+        ui.border(x, y, w, h, 8.0, login_border());
 
         let (title, subtitle): (&str, String) = if self.providers {
             ("Accounts", "Choose how you want to play".into())
@@ -435,7 +427,15 @@ impl Login {
         );
         targets.push((close, Action::CloseLogin));
         let text_x = if self.providers { x + 22.0 } else { x + 64.0 };
-        ui.text(Face::SemiBold, 20.0, text_x, y + 14.0, login_text(), title);
+        ui.text_clipped(
+            Face::SemiBold,
+            20.0,
+            text_x,
+            y + 14.0,
+            x + w - 60.0 - text_x,
+            login_text(),
+            title,
+        );
         let fitted = ui.fit_text(
             Face::Regular,
             12.5,
@@ -459,9 +459,19 @@ impl Login {
         let field_h = ((content_h - 116.0) / 3.0 - gap).clamp(42.0, 56.0);
 
         if self.providers {
-            let gap = 12.0;
-            let cw = ((w - 40.0 - gap) * 0.5).max(120.0);
-            let ch = ((content_h - 54.0 - gap) * 0.5).clamp(84.0, 96.0);
+            let gap = 6.0;
+            let cols = if starling_account::OFFLINE && h < 352.0 {
+                2
+            } else {
+                1
+            };
+            let rows = if starling_account::OFFLINE {
+                4 / cols
+            } else {
+                2
+            };
+            let cw = (w - 40.0 + gap) / cols as f32 - gap;
+            let ch = ((footer_y - content_y) / rows as f32 - gap).min(76.0);
             for (i, (label, note, action, mark)) in [
                 (
                     "Microsoft",
@@ -491,36 +501,59 @@ impl Login {
             })
             .enumerate()
             {
-                let cx = x + 20.0 + (i % 2) as f32 * (cw + gap);
-                let cy = content_y + (i / 2) as f32 * (ch + gap);
-                ui.rounded(cx, cy, cw, ch, 16.0, login_surface());
-                ui.border(cx, cy, cw, ch, 16.0, login_border());
-                ui.rounded(cx + 14.0, cy + 14.0, 34.0, 34.0, 11.0, login_accent_soft());
-                ui.text(
+                let cx = x + 20.0 + (i % cols) as f32 * (cw + gap);
+                let cy = content_y + (i / cols) as f32 * (ch + gap);
+                let show_note = ch >= 44.0;
+                let tx = if cw >= 190.0 {
+                    ui.rounded(
+                        cx,
+                        cy + (ch - 30.0) * 0.5,
+                        30.0,
+                        30.0,
+                        5.0,
+                        login_accent_soft(),
+                    );
+                    ui.centered_fit(
+                        Face::SemiBold,
+                        15.0,
+                        [cx, cy, 30.0, ch],
+                        login_accent(),
+                        mark,
+                    );
+                    cx + 42.0
+                } else {
+                    cx + 2.0
+                };
+                let title_y = cy + (ch - if show_note { 39.0 } else { 21.0 }) * 0.5;
+                let available = cx + cw - tx - 22.0;
+                ui.text_clipped(
                     Face::SemiBold,
-                    15.0,
-                    cx + 23.0,
-                    cy + 21.0,
-                    login_accent(),
-                    mark,
-                );
-                ui.text(
-                    Face::SemiBold,
-                    15.0,
-                    cx + 14.0,
-                    cy + 50.0,
+                    14.0,
+                    tx,
+                    title_y,
+                    available,
                     login_text(),
                     label,
                 );
-                let note = ui.fit_text(Face::Regular, 11.5, note, cw - 28.0);
-                ui.text(
-                    Face::Regular,
-                    11.5,
-                    cx + 14.0,
-                    cy + 68.0,
+                if show_note {
+                    ui.text_clipped(
+                        Face::Regular,
+                        11.5,
+                        tx,
+                        title_y + 20.0,
+                        available,
+                        login_muted(),
+                        note,
+                    );
+                }
+                ui.icon(
+                    Icon::ArrowRight,
+                    cx + cw - 17.0,
+                    cy + (ch - 14.0) * 0.5,
+                    14.0,
                     login_muted(),
-                    &note,
                 );
+                ui.fill(cx, cy + ch, cw, 1.0, login_border());
                 targets.push(([cx, cy, cw, ch], action));
             }
             button(

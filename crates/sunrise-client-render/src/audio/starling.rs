@@ -7,12 +7,16 @@ use super::*;
 
 impl Audio {
     /// Suspend output until the Android surface returns.
-    pub fn suspend_output(&mut self) {
+    /// Returns false if the device rejected the pause and may still mix sound.
+    pub fn suspend_output(&mut self) -> bool {
         #[cfg(feature = "audio")]
         {
             self.output_state.surface_suspended = true;
             self.sync_output();
+            self._stream.is_none() || self.output_state.stream_paused
         }
+        #[cfg(not(feature = "audio"))]
+        true
     }
 
     pub fn resume_output(&mut self) {

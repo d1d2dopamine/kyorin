@@ -292,6 +292,11 @@ impl crate::game::ClientGame<'_> {
     /// menu items go back (Player.closeContainer), then the world is saved,
     /// once.
     pub(in crate::game::client_side) fn finish_perf(&mut self) {
+        // A synthetic run is local only, even when normal gameplay statistics are enabled.
+        if self.kyorin_benchmark_active() {
+            self.client.perf = Default::default();
+            return;
+        }
         let s = &self.client.settings;
         let settings = sunrise_telemetry::payload::Settings {
             render_distance: s.render_distance.clamp(0, 255) as u8,
