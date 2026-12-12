@@ -10,6 +10,8 @@ const IDLE: Duration = Duration::from_millis(250);
 pub(super) struct FrameClock {
     last_draw: Option<Instant>,
     animating: bool,
+    missed: u8,
+    retry_at: Option<Instant>,
 }
 
 impl FrameClock {
@@ -17,16 +19,44 @@ impl FrameClock {
         self.last_draw = Some(now);
     }
 
+    // A redraw callback is not proof of presentation. A reconfigured surface
+    // needs another frame even when the last animation has already stopped.
+    pub(super) fn surface_result(&mut self, presented: bool) {
+        if presented {
+            self.retry_at = None;
+            self.missed = 0;
+        } else {
+            let delay = (FRAME * (1 << self.missed)).min(IDLE);
+            self.missed = (self.missed + 1).min(4);
+            self.retry_at = self.last_draw.map(|start| start + delay);
+        }
+    }
+
     pub(super) fn schedule(
         &mut self,
         now: Instant,
         animating: bool,
         dirty: bool,
+        focused: bool,
     ) -> (bool, Instant) {
+        let animating = animating && focused;
+        if !focused {
+            self.retry_at = None;
+            self.missed = 0;
+        }
         // The last poll can consume a result that removes the very reason
         // to animate (atlas ready, download finished). Paint it once.
         let finished = self.animating && !animating;
         self.animating = animating;
+        if let Some(retry) = self.retry_at {
+            if dirty || now >= retry {
+                // A delivered callback sets a fresh deadline or clears the
+                // retry. Until then, unrelated wakes must not queue copies.
+                self.retry_at = Some(now + IDLE);
+                return (true, now + IDLE);
+            }
+            return (false, retry);
+        }
         if !animating {
             return (dirty || finished, now + IDLE);
         }
@@ -51,9 +81,9 @@ mod tests {
         let mut now = start;
         let mut clock = FrameClock::default();
         for _ in 0..60 {
-            assert!(clock.schedule(now, true, false).0);
+            assert!(clock.schedule(now, true, false, true).0);
             clock.drawn(now);
-            let (request, next) = clock.schedule(now + Duration::from_millis(2), true, false);
+            let (request, next) = clock.schedule(now + Duration::from_millis(2), true, false, true);
             assert!(!request);
             assert_eq!(next, now + FRAME);
             now = next;
@@ -66,10 +96,10 @@ mod tests {
         let now = Instant::now();
         let mut clock = FrameClock::default();
         clock.drawn(now);
-        assert!(clock.schedule(now, true, true).0);
-        assert!(clock.schedule(now, false, false).0);
-        assert_eq!(clock.schedule(now, false, false), (false, now + IDLE));
-        assert!(clock.schedule(now, false, true).0);
+        assert!(clock.schedule(now, true, true, true).0);
+        assert!(clock.schedule(now, false, false, true).0);
+        assert_eq!(clock.schedule(now, false, false, true), (false, now + IDLE));
+        assert!(clock.schedule(now, false, true, true).0);
     }
 
     #[test]
@@ -77,8 +107,50 @@ mod tests {
         let now = Instant::now();
         let mut clock = FrameClock::default();
         clock.drawn(now - Duration::from_secs(2));
-        assert_eq!(clock.schedule(now, true, false), (true, now + FRAME));
+        assert_eq!(clock.schedule(now, true, false, true), (true, now + FRAME));
         clock.drawn(now);
-        assert_eq!(clock.schedule(now, true, false), (false, now + FRAME));
+        assert_eq!(clock.schedule(now, true, false, true), (false, now + FRAME));
+    }
+
+    #[test]
+    fn lost_last_frame_retries_once_and_stops_after_present() {
+        let now = Instant::now();
+        for active in [true, false] {
+            let mut clock = FrameClock::default();
+            assert!(clock.schedule(now, active, true, true).0);
+            clock.drawn(now);
+            clock.surface_result(false);
+            assert_eq!(
+                clock.schedule(now, false, false, true),
+                (false, now + FRAME)
+            );
+            let due = now + FRAME;
+            assert!(clock.schedule(due, false, false, true).0);
+            assert!(!clock.schedule(due, false, false, true).0);
+            clock.drawn(due);
+            clock.surface_result(true);
+            assert_eq!(clock.schedule(due, false, false, true), (false, due + IDLE));
+        }
+    }
+
+    #[test]
+    fn unavailable_surface_backs_off_but_input_and_focus_still_win() {
+        let mut now = Instant::now();
+        let mut clock = FrameClock::default();
+        for delay in [FRAME, FRAME * 2, FRAME * 4, FRAME * 8, IDLE, IDLE] {
+            clock.drawn(now);
+            clock.surface_result(false);
+            assert_eq!(clock.schedule(now, true, false, true), (false, now + delay));
+            now += delay;
+            assert!(clock.schedule(now, true, false, true).0);
+        }
+        clock.drawn(now);
+        clock.surface_result(false);
+        assert!(clock.schedule(now, true, true, true).0);
+        clock.drawn(now);
+        clock.surface_result(false);
+        clock.schedule(now, false, true, false);
+        assert!(!clock.schedule(now + IDLE, true, false, false).0);
+        assert!(clock.schedule(now + IDLE, false, true, true).0);
     }
 }

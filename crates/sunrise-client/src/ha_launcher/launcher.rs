@@ -1022,7 +1022,7 @@ impl ApplicationHandler for Launcher {
         }
         let (redraw, mut next) = self
             .frame_clock
-            .schedule(now, animating && !self.unfocused, self.dirty);
+            .schedule(now, animating, self.dirty, !self.unfocused);
         if !self.unfocused
             && !animating
             && (self.login.pending()

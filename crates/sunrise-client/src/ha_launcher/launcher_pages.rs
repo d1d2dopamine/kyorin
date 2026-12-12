@@ -1027,7 +1027,9 @@ impl Launcher {
             if let Some(prev) = prev_cwd {
                 let _ = std::env::set_current_dir(prev);
             }
-            if !r.render(&game::loading_frame(&b))? && !b.patches.is_empty() {
+            let presented = r.render(&game::loading_frame(&b))?;
+            self.frame_clock.surface_result(presented);
+            if !presented && !b.patches.is_empty() {
                 crate::ha_launcher::client::ui_theme::reset_atlas();
             }
             return Ok(());
@@ -1619,7 +1621,9 @@ impl Launcher {
         crate::ha_launcher::documents::draw_ui(&mut ui);
         ui.finish();
 
-        if !r.render(&game::loading_frame(&b))? && !b.patches.is_empty() {
+        let presented = r.render(&game::loading_frame(&b))?;
+        self.frame_clock.surface_result(presented);
+        if !presented && !b.patches.is_empty() {
             // A suspended/lost surface skips the frame, including its glyph
             // uploads. Rebuild them next time instead of caching invisible text.
             crate::ha_launcher::client::ui_theme::reset_atlas();

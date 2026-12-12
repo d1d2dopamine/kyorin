@@ -9,6 +9,8 @@ mod benchmark_wait;
 mod gfx {
     pub use crate::benchmark_wait::WaitPhases;
 }
+#[path = "../../crates/sunrise-client/src/ha_launcher/launcher_pacing.rs"]
+mod launcher_pacing;
 #[path = "../../crates/sunrise-client/src/benchmark/mobile.rs"]
 mod mobile;
 
