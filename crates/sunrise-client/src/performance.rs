@@ -28,9 +28,40 @@ struct Recorder {
     dropped: u64,
 }
 
+static FAILURE: Mutex<Option<&'static str>> = Mutex::new(None);
+
+/// Last attempt in this process only. Never include a path or OS error in the ZIP.
+pub fn failure() -> Option<&'static str> {
+    *FAILURE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn elapsed_secs() -> Option<u64> {
+    let recorder = RECORDER.lock().unwrap_or_else(|e| e.into_inner());
+    recorder
+        .as_ref()
+        .filter(|_| active())
+        .map(|r| r.start.elapsed().as_secs())
+}
+
+fn failed(reason: &'static str) {
+    *FAILURE.lock().unwrap_or_else(|e| e.into_inner()) = Some(reason);
+}
+
+fn flush_failed(_: &std::io::Error) {
+    failed("Could not flush the performance report to storage. The file may be incomplete.");
+}
+
 pub fn start(home: &Path, metadata: Value) -> sunrise_client::Result<()> {
     stop();
-    PROFILE_OWNS_RECORDER.store(false, Ordering::Relaxed);
+    *FAILURE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    start_inner(home, metadata).inspect_err(|_| {
+        ACTIVE.store(false, Ordering::Relaxed);
+        spans::record_timings(false);
+        failed("Could not start recording. Check free space and access to app storage.");
+    })
+}
+
+fn start_inner(home: &Path, metadata: Value) -> sunrise_client::Result<()> {
     let dir = home.join("performance");
     std::fs::create_dir_all(&dir)?;
     let mut files = reports(home);
@@ -43,28 +74,24 @@ pub fn start(home: &Path, metadata: Value) -> sunrise_client::Result<()> {
         .create_new(true)
         .open(dir.join(format!("sunrise-performance-{stamp}.jsonl")))?;
     let (sender, receiver) = mpsc::sync_channel::<Value>(8);
-    let worker = std::thread::Builder::new().name("Performance report".into()).spawn(move || {
-        let mut file = std::io::BufWriter::new(file);
-        let header = json!({"type":"header", "schema":1, "version":crate::crash::version(),
-            "source_commit":option_env!("SUNRISE_ANDROID_BUILD_COMMIT"),"source_dirty":option_env!("SUNRISE_ANDROID_BUILD_DIRTY"),"abi":std::env::consts::ARCH,
-            "max_seconds":MAX_SECONDS, "metadata":metadata,
-            "timing_notes":"CPU spans are nested and must not be summed. Worker totals span concurrent jobs. GPU timestamps are delayed and may be unavailable. Wall minus thread CPU includes waiting and scheduling; it is not proof of lock contention."});
-        let mut bytes = write_line(&mut file, &header)?;
-        file.flush()?;
-        for row in receiver {
-            let encoded = serde_json::to_vec(&row)?;
-            if bytes + encoded.len() + 1 + 128 > MAX_BYTES {
-                write_line(&mut file, &json!({"type":"end","reason":"size_limit"}))?;
-                return file.flush();
+    // Publish before spawn: an immediate header failure must not be overwritten by start().
+    spans::record_timings(true);
+    ACTIVE.store(true, Ordering::Relaxed);
+    let worker = std::thread::Builder::new()
+        .name("Performance report".into())
+        .spawn(move || {
+            let result = write_report(std::io::BufWriter::new(file), metadata, receiver);
+            match &result {
+                Ok(false) => failed("Recording stopped before any samples were saved."),
+                Err(_) if failure().is_none() => {
+                    failed("Could not write the performance report. Check free space.")
+                }
+                _ => {}
             }
-            file.write_all(&encoded)?;
-            file.write_all(b"\n")?;
-            bytes += encoded.len() + 1;
-            file.flush()?;
-        }
-        write_line(&mut file, &json!({"type":"end","reason":"stopped"}))?;
-        file.flush()
-    })?;
+            ACTIVE.store(false, Ordering::Relaxed);
+            spans::record_timings(false);
+            result.map(|_| ())
+        })?;
     *RECORDER.lock().unwrap_or_else(|e| e.into_inner()) = Some(Recorder {
         start: Instant::now(),
         interval: Instant::now(),
@@ -74,10 +101,37 @@ pub fn start(home: &Path, metadata: Value) -> sunrise_client::Result<()> {
         worker,
         dropped: 0,
     });
-    spans::record_timings(true);
-
-    ACTIVE.store(true, Ordering::Relaxed);
     Ok(())
+}
+
+fn write_report(
+    mut file: impl Write,
+    metadata: Value,
+    receiver: mpsc::Receiver<Value>,
+) -> std::io::Result<bool> {
+    let header = json!({"type":"header", "schema":1, "version":crate::crash::version(),
+        "source_commit":option_env!("SUNRISE_ANDROID_BUILD_COMMIT"),"source_dirty":option_env!("SUNRISE_ANDROID_BUILD_DIRTY"),"abi":std::env::consts::ARCH,
+        "max_seconds":MAX_SECONDS, "metadata":metadata,
+        "timing_notes":"CPU spans are nested and must not be summed. Worker totals span concurrent jobs. GPU timestamps are delayed and may be unavailable. Wall minus thread CPU includes waiting and scheduling; it is not proof of lock contention."});
+    let mut bytes = write_line(&mut file, &header)?;
+    file.flush().inspect_err(flush_failed)?;
+    let mut samples = false;
+    for row in receiver {
+        let encoded = serde_json::to_vec(&row)?;
+        if bytes + encoded.len() + 1 + 128 > MAX_BYTES {
+            write_line(&mut file, &json!({"type":"end","reason":"size_limit"}))?;
+            file.flush().inspect_err(flush_failed)?;
+            return Ok(samples);
+        }
+        file.write_all(&encoded)?;
+        file.write_all(b"\n")?;
+        bytes += encoded.len() + 1;
+        samples |= row["type"] == "sample";
+        file.flush().inspect_err(flush_failed)?;
+    }
+    write_line(&mut file, &json!({"type":"end","reason":"stopped"}))?;
+    file.flush().inspect_err(flush_failed)?;
+    Ok(samples)
 }
 fn write_line(file: &mut impl Write, row: &Value) -> std::io::Result<usize> {
     let bytes = serde_json::to_vec(row)?;
@@ -156,7 +210,8 @@ pub fn stop() {
     PROFILE_OWNS_RECORDER.store(false, Ordering::Relaxed);
     if let Some(r) = RECORDER.lock().unwrap_or_else(|e| e.into_inner()).take() {
         if !r.frames.frame_millis().is_empty() {
-            let _ = r.sender.try_send(json!({"type":"sample","partial":true,
+            // Stop already joins the worker. Let it drain the queue before the final sample.
+            let _ = r.sender.send(json!({"type":"sample","partial":true,
                 "t_ms":r.start.elapsed().as_millis(),"window_wall_ms":r.interval.elapsed().as_millis(),
                 "frames":r.frames.summary(),"timings":spans::drain_timings(),
                 "slow_events":r.slow,"dropped_samples":r.dropped}));
@@ -164,6 +219,9 @@ pub fn stop() {
         spans::record_timings(false);
         drop(r.sender);
         if !matches!(r.worker.join(), Ok(Ok(()))) {
+            if failure().is_none() {
+                failed("Performance recording ended unexpectedly. The file may be incomplete.");
+            }
             log::warn!("Performance report writer failed");
         }
     }
@@ -188,6 +246,9 @@ fn reports(home: &Path) -> Vec<PathBuf> {
 }
 pub fn export(home: &Path) -> std::result::Result<(), String> {
     stop();
+    if let Some(reason) = failure() {
+        return Err(reason.into());
+    }
     reports(home)
         .pop()
         .ok_or("No performance report. Enable recording, then launch and play first.")?;
@@ -323,6 +384,53 @@ mod tests {
         configure_gpu_profile(true, &home);
         assert!(active());
         stop();
+        // Keep these checks in the same test: the recorder is process-wide.
+        assert!(failure().unwrap().contains("before any samples"));
+        assert!(elapsed_secs().is_none());
+        assert!(export(&home).is_err());
+        let blocked = home.join("not-a-directory");
+        std::fs::write(&blocked, b"").unwrap();
+        assert!(start(&blocked, json!({})).is_err());
+        assert!(failure().unwrap().contains("start"));
+        assert!(!active());
+        assert!(export(&home).is_err()); // previously retained files cannot mask a failed start
+
+        struct NoFlush;
+        impl Write for NoFlush {
+            fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+                Ok(data.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Err(std::io::Error::other("private file path"))
+            }
+        }
+        let (_, receiver) = mpsc::sync_channel(1);
+        assert!(write_report(NoFlush, json!({}), receiver).is_err());
+        let reason = failure().unwrap();
+        assert!(reason.contains("flush") && !reason.contains("private file path"));
+
+        start(&home, json!({})).unwrap();
+        assert!(failure().is_none());
+        assert!(elapsed_secs().is_some());
+        record(17., 4., &[], [0.; 4]);
+        stop();
+        assert!(failure().is_none());
+        let zip_path = crate::diagnostics::export_from(&home, &home).unwrap();
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(zip_path).unwrap()).unwrap();
+        let manifest: Value =
+            serde_json::from_reader(zip.by_name("manifest.json").unwrap()).unwrap();
+        assert!(manifest["performance_recording"]["last_failure_this_process"].is_null());
+        let last = reports(&home).pop().unwrap();
+        let name = last.file_name().unwrap().to_str().unwrap();
+        let text = std::io::read_to_string(zip.by_name(name).unwrap()).unwrap();
+        let rows: Vec<Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(rows[1]["type"], "sample");
+        assert_eq!(rows[1]["partial"], true);
+        assert_eq!(rows[2]["reason"], "stopped");
+        drop(zip);
         std::fs::remove_dir_all(home).unwrap();
     }
 }

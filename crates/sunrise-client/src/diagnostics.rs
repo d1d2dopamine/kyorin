@@ -302,6 +302,7 @@ fn recording_info(found: usize, included: usize, samples: usize) -> Value {
     json!({
         "status": status, "files_found": found, "files_included": included,
         "sample_rows": samples,
+        "last_failure_this_process": crate::performance::failure(),
         "note": "perf-sessions.json is a summary, not a timeline. Recordings can be from earlier sessions. For a fresh timeline, start performance recording, reproduce the issue, stop recording, then export Quick diagnostics."
     })
 }
