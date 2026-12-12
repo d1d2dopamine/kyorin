@@ -304,8 +304,7 @@ fn recording_info(found: usize, included: usize, samples: usize) -> Value {
     json!({
         "status": status, "files_found": found, "files_included": included,
         "sample_rows": samples,
-        "last_failure_this_process": crate::performance::failure(),
-        "note": "perf-sessions.json is a summary, not a timeline. Recordings can be from earlier sessions. For a fresh timeline, start performance recording, reproduce the issue, stop recording, then export Quick diagnostics."
+        "note": "perf-sessions.json is a summary, not a timeline. Totals cover all retained files in this ZIP. Only a file marked last_attempt_this_process matches the exporting process. After a restart or in a recovery process, no current recording is inferred."
     })
 }
 
@@ -320,6 +319,8 @@ pub fn export_from(home: &Path, player: &Path) -> Result<PathBuf, String> {
     let path = dir.join(format!("kyorin-diagnostics-{}.zip", timestamp()));
     let stage = path.with_extension("partial");
     let result = (|| -> Result<(), Box<dyn std::error::Error>> {
+        let attempt = crate::performance::attempt();
+        let mut attempt_rows = None;
         let mut files = Vec::new();
         for folder in [&dir, &player.join("crash-reports"), &player.join("logs")] {
             if let Ok(entries) = fs::read_dir(folder) {
@@ -440,7 +441,12 @@ pub fn export_from(home: &Path, player: &Path) -> Result<PathBuf, String> {
             }
             let mut detail = json!({"file":name,"source_bytes":source_size,"input_truncated_by_export":source_size>if name.ends_with("summary.txt") { 1024*1024 } else { FILE_LIMIT },"source_modified_ms":modified_ms});
             let text = if recording(&name) {
-                let (clean, count, coverage) = recording_export::prepare(&text);
+                let (clean, count, mut coverage) = recording_export::prepare(&text);
+                let matches = attempt.path.as_ref() == Some(&file);
+                coverage["last_attempt_this_process"] = json!(matches);
+                if matches {
+                    attempt_rows = Some(count);
+                }
                 samples += count;
                 detail["recording_coverage"] = coverage;
                 clean
@@ -454,7 +460,13 @@ pub fn export_from(home: &Path, player: &Path) -> Result<PathBuf, String> {
             included.push(name);
         }
         let reports = included.iter().filter(|name| recording(name)).count();
-        let recording = recording_info(recordings, reports, samples);
+        let mut recording = recording_info(recordings, reports, samples);
+        recording["last_failure_this_process"] = json!(attempt.failure);
+        recording["last_attempt_this_process"] = json!({
+            "state_at_export_start": attempt.state,
+            "file_included": attempt_rows.is_some(),
+            "sample_rows": attempt_rows,
+        });
         archive.start_file("manifest.json", options)?;
         archive.write_all(&serde_json::to_vec_pretty(&json!({"schema":1,"version":crate::crash::version(),"source_commit":option_env!("SUNRISE_ANDROID_BUILD_COMMIT"),"included":included,"files":details,"omitted":omitted,"performance_recording":recording,"note":"Logs are bounded tails with best-effort redaction. Review before sharing. Binary Android tombstones contribute a bounded crashed-thread summary; original memory/register dumps are excluded and remain private on device. No account files, worlds or configuration are included."}))?)?;
         archive.finish()?;

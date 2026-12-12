@@ -28,11 +28,28 @@ struct Recorder {
     dropped: u64,
 }
 
-static FAILURE: Mutex<Option<&'static str>> = Mutex::new(None);
+// Identity is process-local. Never infer the latest attempt from a filename sort,
+// a shared profile folder, or wall-clock order after a restart.
+#[derive(Clone, Default)]
+pub(crate) struct Attempt {
+    pub(crate) path: Option<PathBuf>,
+    pub(crate) failure: Option<&'static str>,
+    pub(crate) state: &'static str,
+}
+
+static ATTEMPT: Mutex<Attempt> = Mutex::new(Attempt {
+    path: None,
+    failure: None,
+    state: "none",
+});
+
+pub(crate) fn attempt() -> Attempt {
+    ATTEMPT.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
 
 /// Last attempt in this process only. Never include a path or OS error in the ZIP.
 pub fn failure() -> Option<&'static str> {
-    *FAILURE.lock().unwrap_or_else(|e| e.into_inner())
+    ATTEMPT.lock().unwrap_or_else(|e| e.into_inner()).failure
 }
 
 pub fn elapsed_secs() -> Option<u64> {
@@ -44,7 +61,9 @@ pub fn elapsed_secs() -> Option<u64> {
 }
 
 fn failed(reason: &'static str) {
-    *FAILURE.lock().unwrap_or_else(|e| e.into_inner()) = Some(reason);
+    let mut attempt = ATTEMPT.lock().unwrap_or_else(|e| e.into_inner());
+    attempt.failure = Some(reason);
+    attempt.state = "failed";
 }
 
 fn flush_failed(_: &std::io::Error) {
@@ -53,7 +72,10 @@ fn flush_failed(_: &std::io::Error) {
 
 pub fn start(home: &Path, metadata: Value) -> sunrise_client::Result<()> {
     stop();
-    *FAILURE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *ATTEMPT.lock().unwrap_or_else(|e| e.into_inner()) = Attempt {
+        state: "starting",
+        ..Attempt::default()
+    };
     start_inner(home, metadata).inspect_err(|_| {
         ACTIVE.store(false, Ordering::Relaxed);
         spans::record_timings(false);
@@ -69,10 +91,16 @@ fn start_inner(home: &Path, metadata: Value) -> sunrise_client::Result<()> {
         std::fs::remove_file(files.remove(0))?;
     }
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let path = dir.join(format!("sunrise-performance-{stamp}.jsonl"));
     let file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(dir.join(format!("sunrise-performance-{stamp}.jsonl")))?;
+        .open(&path)?;
+    {
+        let mut attempt = ATTEMPT.lock().unwrap_or_else(|e| e.into_inner());
+        attempt.path = Some(path);
+        attempt.state = "active";
+    }
     let (sender, receiver) = mpsc::sync_channel::<Value>(8);
     // Publish before spawn: an immediate header failure must not be overwritten by start().
     spans::record_timings(true);
@@ -86,6 +114,7 @@ fn start_inner(home: &Path, metadata: Value) -> sunrise_client::Result<()> {
                 Err(_) if failure().is_none() => {
                     failed("Could not write the performance report. Check free space.")
                 }
+                Ok(true) => ATTEMPT.lock().unwrap_or_else(|e| e.into_inner()).state = "finished",
                 _ => {}
             }
             ACTIVE.store(false, Ordering::Relaxed);
@@ -209,6 +238,12 @@ pub fn stop() {
     PROFILE_SWITCH.store(false, Ordering::Relaxed);
     PROFILE_OWNS_RECORDER.store(false, Ordering::Relaxed);
     if let Some(r) = RECORDER.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        {
+            let mut attempt = ATTEMPT.lock().unwrap_or_else(|e| e.into_inner());
+            if attempt.state == "active" {
+                attempt.state = "finalizing";
+            }
+        }
         if !r.frames.frame_millis().is_empty() {
             // Stop already joins the worker. Let it drain the queue before the final sample.
             let _ = r.sender.send(json!({"type":"sample","partial":true,
@@ -431,6 +466,36 @@ mod tests {
         assert_eq!(rows[1]["partial"], true);
         assert_eq!(rows[2]["reason"], "stopped");
         drop(zip);
+        let current = &manifest["performance_recording"]["last_attempt_this_process"];
+        assert_eq!(current["state_at_export_start"], "finished");
+        assert_eq!(current["sample_rows"], 1);
+
+        // A profile change does not clear the shared directory. An older
+        // sample is not evidence that the new attempt has written a frame.
+        let profile = home.join("profiles/profile-2");
+        let snapshot = || {
+            let path = crate::diagnostics::export_from(&home, &profile).unwrap();
+            let mut archive = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+            let manifest: Value =
+                serde_json::from_reader(archive.by_name("manifest.json").unwrap()).unwrap();
+            manifest["performance_recording"].clone()
+        };
+        start(&home, json!({})).unwrap();
+        let recording = snapshot();
+        assert!(recording["sample_rows"].as_u64().unwrap() >= 1);
+        assert_eq!(
+            recording["last_attempt_this_process"]["state_at_export_start"],
+            "active"
+        );
+        assert_eq!(recording["last_attempt_this_process"]["sample_rows"], 0);
+        stop();
+        assert!(start(&blocked, json!({})).is_err());
+        let recording = snapshot();
+        assert_eq!(
+            recording["last_attempt_this_process"]["state_at_export_start"],
+            "failed"
+        );
+        assert!(recording["last_attempt_this_process"]["sample_rows"].is_null());
         std::fs::remove_dir_all(home).unwrap();
     }
 }
