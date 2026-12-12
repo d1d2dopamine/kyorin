@@ -37,7 +37,7 @@ mod missing_mods;
 mod onboarding;
 pub mod preset_editors;
 pub(crate) mod row_tap;
-pub use row_tap::RowPress;
+pub use row_tap::{RowPress, RowTarget};
 mod splash;
 #[cfg(test)]
 mod tests;
@@ -1258,6 +1258,20 @@ impl Title {
         let content_y = top + 4.0 + row * ROW_HEIGHT - offset;
         Some((row as usize, (x - left - 2.0, y - content_y)))
     }
+    pub fn row_target_at(&self, point: (f32, f32), size: (f32, f32)) -> Option<RowTarget> {
+        match &self.mode {
+            Mode::Select { worlds, .. } => {
+                let (row, _) = self.world_row_at(worlds, point, size)?;
+                let (_, world) = self.visible_worlds(worlds).nth(row)?;
+                Some(RowTarget::World(world.folder.clone()))
+            }
+            Mode::Multiplayer(screen) => {
+                screen.row_target_at(point, (size.0.ceil(), size.1.ceil()))
+            }
+            _ => None,
+        }
+    }
+
     /// The pointer moved with the button held (`mouseDragged`).
     pub fn drag(&mut self, cursor: (f32, f32), size: (f32, f32)) -> bool {
         if let Some(rules) = self.rules.get_mut() {

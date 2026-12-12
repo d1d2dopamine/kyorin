@@ -1047,6 +1047,21 @@ fn preparing_takes_no_input() {
 }
 
 #[test]
+fn same_row_after_filtering_does_not_mean_the_same_world() {
+    let mut f = Fixture::new();
+    f.world("alpha", "My World");
+    f.world("beta", "My World");
+    f.title.enter_singleplayer();
+    for folder in ["alpha", "beta"] {
+        f.title.search = folder.into();
+        assert_eq!(
+            f.title.row_target_at((240., 60.), (480., 262.)),
+            Some(RowTarget::World(folder.into()))
+        );
+    }
+}
+
+#[test]
 fn a_direct_world_tap_does_not_need_selection_and_the_menu_never_plays() {
     for x in [None, Some(347.0), Some(374.9)] {
         let mut f = Fixture::new();

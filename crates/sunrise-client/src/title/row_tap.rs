@@ -8,6 +8,16 @@ pub enum RowPress {
     Hold,
 }
 
+/// A list can change without opening a new screen (filtering or LAN discovery).
+/// The target follows the save folder or server address, not the visible index.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RowTarget {
+    World(String),
+    Server { address: String, name: String },
+    Lan(String),
+    Empty,
+}
+
 const MENU_WIDTH: f32 = 28.0;
 pub(crate) const MENU_INSET: f32 = if cfg!(target_os = "android") {
     MENU_WIDTH

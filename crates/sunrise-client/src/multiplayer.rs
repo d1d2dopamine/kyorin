@@ -1469,6 +1469,38 @@ impl Screen {
         true
     }
 
+    pub(crate) fn row_target_at(
+        &self,
+        point: (f32, f32),
+        size: (f32, f32),
+    ) -> Option<crate::title::RowTarget> {
+        use crate::title::RowTarget;
+        let Self::List {
+            servers,
+            lan,
+            scroll,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let (top, bottom, left) = list_area(size.0, size.1);
+        if !(top..bottom).contains(&point.1) || !(left..left + ROW_WIDTH).contains(&point.0) {
+            return None;
+        }
+        // One snapshot: the listener can append a new game at any time.
+        let games = lan.games();
+        match row_at(servers.len(), games.len(), point, size, scroll.amount) {
+            Some(Row::Server(i)) => Some(RowTarget::Server {
+                address: servers[i].ip.clone(),
+                name: servers[i].name.clone(),
+            }),
+            Some(Row::Lan(i)) => Some(RowTarget::Lan(games[i].address.clone())),
+            Some(Row::LanHeader) => None,
+            None => Some(RowTarget::Empty),
+        }
+    }
+
     /// Only a direct touch on a playable row comes here. Select first via
     /// the trailing button or a hold to expose the saved server's move arrows.
     pub(crate) fn touch_row(
@@ -2361,6 +2393,16 @@ mod tests {
             scroll: Default::default(),
             held: None,
         };
+        use crate::title::RowTarget;
+        assert_eq!(
+            screen.row_target_at((200., 117.), size),
+            Some(RowTarget::Lan("127.0.0.1:25566".into()))
+        );
+        assert_eq!(
+            screen.row_target_at((200., 153.), size),
+            Some(RowTarget::Empty)
+        );
+        assert_eq!(screen.row_target_at((200., 211.), size), None);
         assert!(matches!(
             screen.touch_row(200.0, 45.0, size, RowPress::Tap),
             Some(Outcome::Connect { lan: false, .. })

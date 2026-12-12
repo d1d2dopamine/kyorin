@@ -31,6 +31,7 @@ struct MenuContact {
     finger: u64,
     screen: Screen,
     title: Option<u64>,
+    target: Option<sunrise_client::title::RowTarget>,
     at: Instant,
     start: winit::dpi::PhysicalPosition<f64>,
 }
@@ -2597,6 +2598,12 @@ impl crate::game::ClientGame<'_> {
                 finger: t.id,
                 screen: self.client.screen,
                 title: mode,
+                target: self
+                    .client
+                    .title
+                    .0
+                    .as_ref()
+                    .and_then(|title| title.row_target_at((x, y), (b.width, b.height))),
                 at: Instant::now(),
                 start: t.location,
             });
@@ -2649,6 +2656,21 @@ impl crate::game::ClientGame<'_> {
                 return;
             };
             position = contact.start;
+            let tap = self.interface_point([position.x as f32, position.y as f32], b.scale);
+            let current = self
+                .client
+                .title
+                .0
+                .as_ref()
+                .and_then(|title| title.row_target_at(tap, (b.width, b.height)));
+            // A blank part of the LAN list can fill even between this check and
+            // the click. It cannot own an action until the next fresh touch.
+            if contact.target != current
+                || matches!(current, Some(sunrise_client::title::RowTarget::Empty))
+            {
+                self.android_menu_touch_release(t.phase);
+                return;
+            }
             row_press = sunrise_client::title::RowPress::from_hold(contact.at.elapsed());
         }
         self.handle_window_event(
