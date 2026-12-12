@@ -6,6 +6,8 @@
 mod exit_reports;
 #[path = "native_tombstone.rs"]
 pub(crate) mod native_tombstone;
+#[path = "recording_export.rs"]
+mod recording_export;
 #[cfg(target_os = "android")]
 pub fn collect_exits(home: &Path) {
     exit_reports::collect(home);
@@ -436,20 +438,19 @@ pub fn export_from(home: &Path, player: &Path) -> Result<PathBuf, String> {
             if included.contains(&name) {
                 continue;
             }
+            let mut detail = json!({"file":name,"source_bytes":source_size,"input_truncated_by_export":source_size>if name.ends_with("summary.txt") { 1024*1024 } else { FILE_LIMIT },"source_modified_ms":modified_ms});
+            let text = if recording(&name) {
+                let (clean, count, coverage) = recording_export::prepare(&text);
+                samples += count;
+                detail["recording_coverage"] = coverage;
+                clean
+            } else {
+                text
+            };
             archive.start_file(&name, options)?;
             archive.write_all(text.as_bytes())?;
-            if recording(&name) {
-                #[derive(serde::Deserialize)]
-                struct Row {
-                    r#type: String,
-                }
-                samples += text
-                    .lines()
-                    .filter(|line| serde_json::from_str::<Row>(line).is_ok_and(|r| r.r#type == "sample"))
-                    .count();
-            }
             total += text.len();
-            details.push(json!({"file":name,"source_bytes":source_size,"input_truncated_by_export":source_size>if name.ends_with("summary.txt") { 1024*1024 } else { FILE_LIMIT },"source_modified_ms":modified_ms}));
+            details.push(detail);
             included.push(name);
         }
         let reports = included.iter().filter(|name| recording(name)).count();

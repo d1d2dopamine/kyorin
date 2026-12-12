@@ -13,6 +13,8 @@ mod gfx {
 mod launcher_pacing;
 #[path = "../../crates/sunrise-client/src/benchmark/mobile.rs"]
 mod mobile;
+#[path = "../../crates/sunrise-client/src/recording_export.rs"]
+mod recording_export;
 
 // Host wiring only: a fixture seed, an isolated output directory and a
 // timestamp for unique test paths. No measurement or report code lives here.
