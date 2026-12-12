@@ -202,6 +202,20 @@ pub(super) struct Touch {
 }
 
 impl Touch {
+    /// Back dismisses the editor, not the screen. A pending tap must not reopen it
+    /// after the next draw. Keep the context so chat does not auto-open it again.
+    #[cfg(any(target_os = "android", test))]
+    fn dismiss_text_keyboard(&mut self) -> bool {
+        if !self.keyboard && !self.keyboard_request {
+            return false;
+        }
+        self.wanted = false;
+        self.keyboard_request = false;
+        self.field_tap = None;
+        self.ime_seen = false;
+        true
+    }
+
     pub(super) fn toggle_quick_move(&mut self) {
         self.slots.toggle_quick_move();
     }
@@ -1044,6 +1058,15 @@ impl crate::game::ClientGame<'_> {
     /// Android's back key: Escape (pause, close a screen), or Done in the layout editor.
     pub(super) fn touch_back_key(&mut self, event: &KeyEvent) -> bool {
         #[cfg(target_os = "android")]
+        if event.logical_key == Key::Named(NamedKey::BrowserBack)
+            && !self.mobile_keyboard_active()
+            && (event.state != ElementState::Pressed
+                || event.repeat
+                || self.client.touch.dismiss_text_keyboard())
+        {
+            return true;
+        }
+        #[cfg(target_os = "android")]
         if self.mobile_back_key(event) {
             return true;
         }
@@ -1170,6 +1193,9 @@ impl crate::game::ClientGame<'_> {
             }
         }
         #[cfg(target_os = "android")]
+        // Some IMEs report a zero inset in the same frame as Send.
+        let accept_commands = self.client.touch.wanted && self.client.focused;
+        #[cfg(target_os = "android")]
         if self.client.touch.keyboard {
             if crate::android::ime_height() > 0 {
                 self.client.touch.ime_seen = true;
@@ -1183,7 +1209,7 @@ impl crate::game::ClientGame<'_> {
         // On Android the keyboard's editor shows it (text_mirror.rs).
         #[cfg(target_os = "android")]
         if self.client.window.0.is_some() {
-            self.android_keyboard(keyboard);
+            self.android_keyboard(keyboard, accept_commands);
         }
         #[cfg(not(target_os = "android"))]
         if keyboard != self.client.touch.keyboard
@@ -1191,6 +1217,8 @@ impl crate::game::ClientGame<'_> {
         {
             window.set_ime_allowed(keyboard);
         }
+        // Done or Escape from TextMirror may have dismissed it in this frame.
+        let keyboard = keyboard && self.client.touch.wanted;
         if keyboard != self.client.touch.keyboard && self.client.window.0.is_some() {
             self.client.touch.keyboard = keyboard;
             self.client.touch.ime_seen = false;
@@ -1277,7 +1305,12 @@ impl crate::game::ClientGame<'_> {
         self.client.touch.context = self.text_context().or(Some("manual"));
         self.client.touch.wanted = true;
         self.client.touch.keyboard_request = true;
-        self.android_keyboard(true);
+        if self.client.focused && self.client.window.0.is_some() {
+            self.client.touch.keyboard = true;
+            self.client.touch.ime_seen = false;
+            self.android_keyboard(true, true);
+            self.client.touch.keyboard = self.client.touch.wanted;
+        }
     }
 
     #[cfg(target_os = "android")]
@@ -2412,6 +2445,23 @@ impl crate::game::ClientGame<'_> {
 #[cfg(test)]
 mod keyboard_tap_tests {
     use super::keyboard_wanted_after_tap as wanted;
+
+    #[test]
+    fn back_cancels_pending_reopen_without_leaving_the_field() {
+        for context in ["chat", "creative", "recipe", "anvil", "dialog"] {
+            let mut touch = super::Touch {
+                context: Some(context),
+                wanted: true,
+                keyboard_request: true,
+                field_tap: Some([10., 12.]),
+                ..Default::default()
+            };
+            assert!(touch.dismiss_text_keyboard());
+            assert!(!touch.wanted && !touch.keyboard_request && touch.field_tap.is_none());
+            assert_eq!(touch.context, Some(context));
+            assert!(!touch.dismiss_text_keyboard());
+        }
+    }
 
     #[test]
     fn a_tap_beside_a_known_text_box_puts_the_keyboard_away_and_one_on_it_brings_it_back() {

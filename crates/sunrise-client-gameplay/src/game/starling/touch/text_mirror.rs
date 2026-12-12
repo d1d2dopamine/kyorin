@@ -593,11 +593,18 @@ impl crate::game::ClientGame<'_> {
             .edited(generation, text, cursor, anchor);
     }
 
+    fn mirror_command_target(&mut self) -> bool {
+        let Some(id) = self.client.touch.mirror.shown.as_ref().map(|f| f.id) else {
+            return false;
+        };
+        self.mirror_field().is_some_and(|field| field.id == id)
+    }
+
     /// The keyboard on Android, each frame once `keyboard` (wanted, the window focused) is
     /// decided: what the editor did applied in order, then the editor shown, told the field's
     /// own changes or put away; or NativeActivity's keyboard for a field it cannot read.
     #[cfg(target_os = "android")]
-    pub(in crate::game) fn android_keyboard(&mut self, keyboard: bool) {
+    pub(in crate::game) fn android_keyboard(&mut self, keyboard: bool, mut accept_commands: bool) {
         for event in crate::android::take_mirror_events() {
             match event {
                 crate::android::MirrorEvent::Edit {
@@ -606,14 +613,16 @@ impl crate::game::ClientGame<'_> {
                     anchor,
                     generation,
                 } => self.mirror_edit(&text, cursor, anchor, generation),
-                _ if self.client.touch.mirror.shown.is_none() => {}
-                crate::android::MirrorEvent::Action => self.mirror_action(),
-                // Back closes the keyboard, not the page under the catalog.
-                crate::android::MirrorEvent::Key(111) if self.catalog_typing() => {
-                    self.client.touch.wanted = false;
+                // Late edits still belong to their original field, but never send a
+                // command to a replacement field or past an explicit Back.
+                _ if !accept_commands || !self.mirror_command_target() => {}
+                crate::android::MirrorEvent::Action => {
+                    self.mirror_action();
+                    accept_commands = false;
                 }
                 crate::android::MirrorEvent::Key(111) => {
-                    let _ = self.touch_key_tap(KeyCode::Escape);
+                    self.client.touch.dismiss_text_keyboard();
+                    accept_commands = false;
                 }
                 crate::android::MirrorEvent::Key(code) => {
                     if let Some(key) = android_key(code) {
@@ -622,6 +631,7 @@ impl crate::game::ClientGame<'_> {
                 }
             }
         }
+        let keyboard = keyboard && self.client.touch.wanted;
         let field = if keyboard { self.mirror_field() } else { None };
         // A field the editor cannot read (not one that just went, with the line sent).
         let unread = keyboard && field.is_none() && self.text_context().is_some();
