@@ -33,6 +33,7 @@ edition = "2024"
 [lib]
 path = "{Path(__file__).resolve().with_suffix('.rs').as_posix()}"
 [dependencies]
+regex = "1"
 serde = {{ version = "1", features = ["derive"] }}
 serde_json = {{ version = "1.0.151", features = ["raw_value"] }}
 chrono = {{ version = "0.4.42", default-features = false, features = ["clock", "std"] }}

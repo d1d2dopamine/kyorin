@@ -11,23 +11,43 @@ mod system_stats;
 mod gfx {
     pub use crate::benchmark_wait::WaitPhases;
 }
+#[path = "../../crates/sunrise-client/src/diagnostics.rs"]
+mod diagnostics;
 #[path = "../../crates/sunrise-client/src/ha_launcher/launcher_pacing.rs"]
 mod launcher_pacing;
 #[path = "../../crates/sunrise-client/src/benchmark/mobile.rs"]
 mod mobile;
-#[path = "../../crates/sunrise-client/src/recording_export.rs"]
-mod recording_export;
 
 // Host wiring only: a fixture seed, an isolated output directory and a
-// timestamp for unique test paths. No measurement or report code lives here.
+// recovery process with no live recorder. No measurement or report code lives here.
 const SEED: i64 = 1234;
 mod logging {
     pub use std::env::temp_dir as private_home;
+    pub use std::env::temp_dir as player_dir;
 }
-mod diagnostics {
-    pub fn timestamp() -> i64 {
-        chrono::Utc::now().timestamp_millis()
+mod crash {
+    pub fn version() -> &'static str {
+        "fixture"
     }
+}
+
+// Recovery-process fixture: the recorder is not running. Test the actual
+// exporter with saved input, not a second implementation of ZIP selection.
+mod performance {
+    pub struct Attempt {
+        pub path: Option<std::path::PathBuf>,
+        pub failure: Option<&'static str>,
+        pub state: &'static str,
+    }
+
+    pub fn attempt() -> Attempt {
+        Attempt {
+            path: None,
+            failure: None,
+            state: "none",
+        }
+    }
+    pub fn finish_pending() {}
 }
 
 #[test]
@@ -91,4 +111,127 @@ fn report_distinguishes_the_submit_paths_before_and_after_a_stall() {
     }
     drop(zip);
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn benchmark_zip_exposes_only_requested_details_and_preserves_frame_data() {
+    use serde_json::Value;
+    use std::time::{Duration, Instant};
+    let mut baseline = None;
+    for detailed in [false, true] {
+        let start = Instant::now();
+        let mut run = mobile::Capture::with_details(detailed);
+        for t in (0..mobile::DURATION_MS).step_by(500) {
+            run.record_camera(t, || (7, true));
+            if let Some(thermal) = run.detailed_thermal() {
+                let at = start + Duration::from_millis(t as u64);
+                thermal.observe(
+                    start,
+                    t,
+                    (t % 1000 == 0).then_some(at),
+                    None,
+                    None,
+                    None,
+                    (t % 4000 == 0).then_some((at, Some(0), None)),
+                );
+            }
+            assert!(run.record(mobile::Frame {
+                t_ms: t,
+                stage: mobile::stage(t).unwrap() + 1,
+                frame_ms: 16.,
+                cpu_ms: 2.,
+                gpu_ms: None,
+                battery_c: None,
+                thermal_status: None,
+                rss_mib: None,
+                section_draw_calls: 0,
+                mobs: 0,
+            }));
+        }
+        let path = run
+            .save("zip-coverage", &Value::Null, &Value::Null, 285_000)
+            .unwrap();
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+        assert_eq!(zip.len(), 3);
+        let report: Value =
+            serde_json::from_reader(zip.by_name("benchmark-summary.json").unwrap()).unwrap();
+        let frames = std::io::read_to_string(zip.by_name("frames.jsonl").unwrap()).unwrap();
+        assert_eq!(frames.lines().count(), 570);
+        assert!(report["overall"].get("gpu_ms").unwrap().is_null());
+        assert_eq!(report["overall"]["battery_frames"], 0);
+        if detailed {
+            assert_eq!(baseline.as_ref(), Some(&frames));
+            let cuts = report["scene_transitions"].as_array().unwrap();
+            assert_eq!(cuts.len(), 10);
+            assert!(
+                cuts.iter()
+                    .all(|c| c["after_500ms"]["pending_uploads"] == 7)
+            );
+            let thermal = &report["thermal_timeline"];
+            let samples = thermal["samples"].as_array().unwrap();
+            assert_eq!(samples.len(), 285);
+            assert!(
+                samples
+                    .iter()
+                    .all(|row| row.get("battery_c").unwrap().is_null())
+            );
+            assert_eq!(thermal["guard_polls"].as_array().unwrap().len(), 72);
+        } else {
+            assert!(report.get("scene_transitions").is_none());
+            assert!(report.get("thermal_timeline").is_none());
+            baseline = Some(frames);
+        }
+        drop(zip);
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[test]
+fn manual_zip_distinguishes_summary_only_from_retained_gpu_samples() {
+    use serde_json::Value;
+    let home = std::env::temp_dir().join(format!("manual-zip-{}", std::process::id()));
+    let dir = home.join("performance");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("perf-sessions.json"), "{}").unwrap();
+    for with_samples in [false, true] {
+        let name = "sunrise-performance-123456.jsonl";
+        if with_samples {
+            std::fs::write(
+                dir.join(name),
+                concat!(
+                    "{\"type\":\"header\",\"schema\":1}\n",
+                    "{\"type\":\"sample\",\"t_ms\":1000,\"frames\":{\"gpu\":null}}\n",
+                    "{\"type\":\"sample\",\"t_ms\":2000,\"frames\":{\"gpu\":{\"avg_ms\":2}}}\n",
+                    "{\"type\":\"sample\",\"t_ms\":3000"
+                ),
+            )
+            .unwrap();
+        }
+        let path = diagnostics::export_from(&home, &home).unwrap();
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+        let report: Value = serde_json::from_reader(zip.by_name("manifest.json").unwrap()).unwrap();
+        let info = &report["performance_recording"];
+        assert_eq!(
+            info["last_attempt_this_process"]["state_at_export_start"],
+            "none"
+        );
+        if with_samples {
+            let text = std::io::read_to_string(zip.by_name(name).unwrap()).unwrap();
+            assert_eq!(text.lines().count(), 3);
+            assert_eq!(info["sample_rows"], 2);
+            let coverage = &report["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["file"] == name)
+                .unwrap()["recording_coverage"];
+            assert_eq!(coverage["last_sample_ms"], 2000);
+            assert_eq!(coverage["rows_with_measurement"]["gpu_ms"], 1);
+            assert_eq!(coverage["end_row_present"], false);
+        } else {
+            assert_eq!(info["status"], "not_found");
+            assert!(zip.by_name(name).is_err());
+        }
+    }
+    std::fs::remove_dir_all(home).unwrap();
 }
