@@ -286,6 +286,26 @@ pub fn redact(text: &str) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+fn recording(name: &str) -> bool {
+    name.starts_with("sunrise-performance-") && name.ends_with(".jsonl")
+}
+
+/// Describe only the files and complete samples in this export, not the
+/// recorder's state or whether any recording belongs to the current session.
+fn recording_info(found: usize, included: usize, samples: usize) -> Value {
+    let status = match (found, included, samples) {
+        (0, _, _) => "not_found",
+        (_, 0, _) => "omitted",
+        (_, _, 0) => "no_samples",
+        _ => "samples_included",
+    };
+    json!({
+        "status": status, "files_found": found, "files_included": included,
+        "sample_rows": samples,
+        "note": "perf-sessions.json is a summary, not a timeline. Recordings can be from earlier sessions. For a fresh timeline, start performance recording, reproduce the issue, stop recording, then export Quick diagnostics."
+    })
+}
+
 /// Explicit user action only. No accounts/configuration/worlds, no uploads.
 pub fn export(home: &Path) -> Result<PathBuf, String> {
     export_from(home, &crate::logging::player_dir())
@@ -306,8 +326,7 @@ pub fn export_from(home: &Path, player: &Path) -> Result<PathBuf, String> {
                         && !entry.file_type()?.is_symlink()
                         && (name.ends_with(".log")
                             || name.ends_with(".trace")
-                            || (name.starts_with("sunrise-performance-")
-                                && name.ends_with(".jsonl"))
+                            || recording(&name)
                             || name.starts_with("crash-")
                             || matches!(
                                 name.as_str(),
@@ -356,6 +375,8 @@ pub fn export_from(home: &Path, player: &Path) -> Result<PathBuf, String> {
         let mut details = Vec::new();
         let mut total = 0;
         files.dedup_by(|a, b| a.1 == b.1);
+        let recordings = files.iter().filter(|(_, name)| recording(name)).count();
+        let mut samples = 0;
         if files.len() > 32 {
             omitted.push(json!({"count":files.len()-32,"reason":"file count limit"}));
         }
@@ -416,12 +437,24 @@ pub fn export_from(home: &Path, player: &Path) -> Result<PathBuf, String> {
             }
             archive.start_file(&name, options)?;
             archive.write_all(text.as_bytes())?;
+            if recording(&name) {
+                #[derive(serde::Deserialize)]
+                struct Row {
+                    r#type: String,
+                }
+                samples += text
+                    .lines()
+                    .filter(|line| serde_json::from_str::<Row>(line).is_ok_and(|r| r.r#type == "sample"))
+                    .count();
+            }
             total += text.len();
             details.push(json!({"file":name,"source_bytes":source_size,"input_truncated_by_export":source_size>if name.ends_with("summary.txt") { 1024*1024 } else { FILE_LIMIT },"source_modified_ms":modified_ms}));
             included.push(name);
         }
+        let reports = included.iter().filter(|name| recording(name)).count();
+        let recording = recording_info(recordings, reports, samples);
         archive.start_file("manifest.json", options)?;
-        archive.write_all(&serde_json::to_vec_pretty(&json!({"schema":1,"version":crate::crash::version(),"source_commit":option_env!("SUNRISE_ANDROID_BUILD_COMMIT"),"included":included,"files":details,"omitted":omitted,"note":"Logs are bounded tails with best-effort redaction. Review before sharing. Binary Android tombstones contribute a bounded crashed-thread summary; original memory/register dumps are excluded and remain private on device. No account files, worlds or configuration are included."}))?)?;
+        archive.write_all(&serde_json::to_vec_pretty(&json!({"schema":1,"version":crate::crash::version(),"source_commit":option_env!("SUNRISE_ANDROID_BUILD_COMMIT"),"included":included,"files":details,"omitted":omitted,"performance_recording":recording,"note":"Logs are bounded tails with best-effort redaction. Review before sharing. Binary Android tombstones contribute a bounded crashed-thread summary; original memory/register dumps are excluded and remain private on device. No account files, worlds or configuration are included."}))?)?;
         archive.finish()?;
         fs::rename(&stage, &path)?;
         Ok(())
@@ -547,6 +580,33 @@ mod tests {
         drop(zip);
         fs::remove_dir_all(home).unwrap();
     }
+    #[test]
+    fn export_distinguishes_summary_empty_recording_and_complete_samples() {
+        for (contents, expected, samples) in [
+            (None, "not_found", 0),
+            (Some("{\"type\":\"header\"}\n{\"type\":\"sample\"}"), "no_samples", 0),
+            (Some("{\"type\":\"sample\"}\n{\"type\":\"end\"}\n"), "samples_included", 1),
+        ] {
+            let home = home();
+            let dir = home.join("performance");
+            fs::write(dir.join("perf-sessions.json"), "{}").unwrap();
+            if let Some(data) = contents {
+                fs::write(dir.join("sunrise-performance-123.jsonl"), data).unwrap();
+            }
+            let file = export_from(&home, &home).unwrap();
+            let mut zip = zip::ZipArchive::new(File::open(file).unwrap()).unwrap();
+            let manifest: Value = serde_json::from_reader(zip.by_name("manifest.json").unwrap()).unwrap();
+            let info = &manifest["performance_recording"];
+            assert_eq!(info["status"], expected);
+            assert_eq!(info["sample_rows"], samples);
+            assert_eq!(info["files_included"], usize::from(contents.is_some()));
+            assert_eq!(manifest["omitted"], json!([]));
+            drop(zip);
+            fs::remove_dir_all(home).unwrap();
+        }
+        assert_eq!(recording_info(1, 0, 0)["status"], "omitted");
+    }
+
     #[test]
     fn long_recordings_export_complete_rows_and_keep_recent_bounded_archives() {
         let home = home();
