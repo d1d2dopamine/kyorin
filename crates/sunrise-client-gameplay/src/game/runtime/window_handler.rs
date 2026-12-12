@@ -478,7 +478,29 @@ impl crate::game::ClientGame<'_> {
             event_loop.exit();
             return;
         }
-        if self.client.renderer.0.as_ref().is_some_and(|r| r.detached) {
+        let surface_wait = if let Some(r) = &mut self.client.renderer.0 {
+            let android_window = cfg!(target_os = "android") && !self.common.options.offscreen;
+            if android_window
+                && (self.client.surface_resume_pending || (r.suspended && !r.detached))
+                && let Some(window) = &self.client.window.0
+            {
+                // Some devices report a usable size only after InitWindow,
+                // without a matching Resized. Never attach during suspension.
+                let size = window.inner_size();
+                if size.width != 0 && size.height != 0 {
+                    if r.detached {
+                        let _ = r.resume(size.width, size.height);
+                    } else {
+                        r.resize(size.width, size.height);
+                    }
+                }
+                self.client.surface_resume_pending = r.detached;
+            }
+            r.detached || (android_window && r.suspended)
+        } else {
+            false
+        };
+        if surface_wait {
             // No window to draw in (Android in the background): wake now and then for the
             // control socket instead of spinning.
             event_loop.set_control_flow(ControlFlow::WaitUntil(
@@ -537,7 +559,11 @@ impl ApplicationHandler for crate::game::ClientGame<'_> {
                 log::warn!("Sunrise: the window's surface did not come back: {e}");
             }
             self.client.audio.0.resume_output();
-            window.request_redraw();
+            self.client.surface_resume_pending = cfg!(target_os = "android")
+                && self.client.renderer.0.as_ref().is_some_and(|r| r.detached);
+            if !self.client.surface_resume_pending {
+                window.request_redraw();
+            }
             // The next time it goes, it saves again.
             self.client.saved_for_background = false;
             return;
@@ -724,6 +750,7 @@ impl ApplicationHandler for crate::game::ClientGame<'_> {
     /// thread waits for this to return, so nothing here waits for the world's writes.
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
         self.kyorin_benchmark_suspended();
+        self.client.surface_resume_pending = false;
         #[cfg(target_os = "android")]
         {
             crate::android::suspend_thermal_guard();

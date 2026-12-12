@@ -1858,6 +1858,8 @@ pub struct ClientState {
     /// The last world frame reached the swap chain. A window the compositor
     /// stops showing gets no frames, and the event loop must not spin on it.
     pub(in crate::game::client_side) frame_drawn: bool,
+    /// Android has returned a native window, but not a usable surface yet.
+    pub(in crate::game::client_side) surface_resume_pending: bool,
     /// The world list's icon in progress (`GameRenderer.tryTakeScreenshotIfNeeded`):
     /// `None` without a local world, or once the save has its icon.png.
     pub(in crate::game::client_side) world_icon: Option<WorldIcon>,
@@ -2463,6 +2465,7 @@ impl ClientState {
             client_quit: std::cell::Cell::new(saving::ClientQuit::Running),
             saved_for_exit: false,
             frame_drawn: true,
+            surface_resume_pending: false,
             world_icon: None,
             client_pick: Default::default(),
             native_client_commands: Default::default(),
