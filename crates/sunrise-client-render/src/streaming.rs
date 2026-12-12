@@ -829,6 +829,8 @@ impl MeshStreamer {
         hz_laps.lap("st_waiting");
         // Column by column: the checks below hold for all of a column's
         // sections, and columns waiting for light cost one look per frame.
+        let room =
+            (self.chunks.workers() * 32).saturating_sub(self.meshing.len() + self.upload_backlog);
         columns.extend(world.dirty_sections.columns());
         for ((x, z), sections) in columns.iter().copied() {
             if !world.chunks.contains_key(&(x, z)) {
@@ -844,6 +846,11 @@ impl MeshStreamer {
                     }
                     self.waiting.insert(key);
                 }
+                continue;
+            }
+            // Keep unload and visibility bookkeeping above even when full. No
+            // candidate can be submitted until a later update frees a slot.
+            if room == 0 {
                 continue;
             }
             // A neighbour being lit dirties this column again when its light
@@ -882,8 +889,6 @@ impl MeshStreamer {
         // times the room. Columns are chosen nearest first, then the budget
         // is spent section by section, lowest first; a column it runs out in
         // keeps the rest of its sections dirty.
-        let room =
-            (self.chunks.workers() * 32).saturating_sub(self.meshing.len() + self.upload_backlog);
         nearest_first(&mut candidates, room);
         let mut budget = room;
         // An all-air section meshes to nothing (`Mesher::mesh_reusing`) unless
