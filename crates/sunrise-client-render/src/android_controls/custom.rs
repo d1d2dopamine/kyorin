@@ -604,6 +604,8 @@ mod tests {
     #[test]
     fn inventory_overlay_preserves_configured_visibility_and_placements() {
         let mut touch = TouchControls::default();
+        // Compare standalone controls; the drawer groups shortcuts only in play.
+        touch.settings.utility_drawer = false;
         for mode in Mode::ALL {
             touch.settings.mode = mode;
             touch.settings.button_visibility[Control::Attack as usize] = 2;
@@ -618,6 +620,16 @@ mod tests {
             }
             touch.inventory_mode = false;
         }
+    }
+    #[test]
+    fn perspective_returns_to_the_drawer_after_leaving_inventory() {
+        let mut touch = TouchControls::default();
+        touch.settings.utility_drawer = true;
+        assert!(!touch.visible(Control::Perspective));
+        touch.inventory_mode = true;
+        assert!(touch.visible(Control::Perspective));
+        touch.inventory_mode = false;
+        assert!(!touch.visible(Control::Perspective));
     }
     #[test]
     fn unassigned_button_emits_no_input() {

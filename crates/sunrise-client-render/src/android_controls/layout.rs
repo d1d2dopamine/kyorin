@@ -2637,6 +2637,7 @@ mod tests {
 
         // Fresh default is MCPE Default
         let mut settings = Settings::default();
+        let original_jump = settings.layouts[0][Control::Jump as usize].center;
         assert_eq!(settings.control_style, ControlStyle::Mcpe);
         assert!(settings.is_default_preset());
 
@@ -2701,7 +2702,7 @@ mod tests {
         let mcpe_def = Settings::load_preset(&tmp, ControlStyle::Mcpe, "default");
         assert_eq!(
             mcpe_def.layouts[0][Control::Jump as usize].center,
-            [0.92, 0.78]
+            original_jump
         );
 
         let _ = std::fs::remove_dir_all(&tmp);

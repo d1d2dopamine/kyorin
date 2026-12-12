@@ -2720,7 +2720,10 @@ mod tests {
 
     #[test]
     fn new_buttons_preserve_old_layouts_and_release_shield() {
-        let settings = Settings::default();
+        let settings = Settings {
+            offhand_button: false,
+            ..Default::default()
+        };
         let mut old = serde_json::to_value(&settings).unwrap();
         for row in old["layouts"].as_array_mut().unwrap() {
             row.as_array_mut().unwrap().truncate(12);
@@ -2733,7 +2736,10 @@ mod tests {
         let restored: Settings = serde_json::from_value(old).unwrap();
         assert_eq!(restored.layouts[0][0].center, [0.2, 0.7]);
         assert!(!restored.offhand_button);
-        let mut t = TouchControls::default();
+        let mut t = TouchControls {
+            settings: restored,
+            ..Default::default()
+        };
         assert!(!t.visible(Control::Offhand));
         t.settings.offhand_button = true;
         let p = t.placement(Control::Offhand).center;
@@ -2869,6 +2875,10 @@ mod tests {
             aspect: 16.0 / 9.0,
             ..Default::default()
         };
+        t.settings.sprint_with_joystick = true;
+        assert!(!t.visible(Control::Sprint));
+        t.settings.sprint_with_joystick = false;
+        assert!(t.visible(Control::Sprint));
         t.settings.sprint_toggle = true;
         let point = t.placement(Control::Sprint).center;
         t.update(1, point, true, false);
@@ -2975,7 +2985,9 @@ mod tests {
             .iter()
             .map(|c| touch.placement(*c).rect(touch.aspect()))
             .collect();
-        for pair in rects.windows(2) {
+        let mut ordered = rects.clone();
+        ordered.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        for pair in ordered.windows(2) {
             assert!(pair[0][0] + pair[0][2] < pair[1][0]);
         }
         touch.settings.horizontal_margin = 0.12;
@@ -3011,15 +3023,29 @@ mod tests {
         let mut t = TouchControls::default();
         t.viewport(1920, 1080);
         t.auxiliary_only = true;
+        t.settings.utility_drawer = true;
         assert!(!t.visible(Control::Move));
         assert!(!t.visible(Control::Jump));
         assert!(t.visible(Control::Debug));
         let at = t.placement(Control::Debug).center;
         assert!(t.auxiliary_at(at));
         t.update(77, at, true, false);
-        assert!(t.debug_requested);
+        assert!(t.utility_drawer_open);
+        assert!(!t.debug_requested);
         t.update(77, at, false, true);
         assert!(!t.owns_pointer(77));
+
+        let (_, _, [x, y, w, h]) = t
+            .utility_drawer_items()
+            .into_iter()
+            .find(|(label, _, _)| *label == "F3")
+            .unwrap();
+        let debug = [x + w / 2., y + h / 2.];
+        t.update(78, debug, true, false);
+        assert!(t.debug_requested);
+        assert!(!t.utility_drawer_open);
+        t.update(78, debug, false, true);
+        assert!(!t.owns_pointer(78));
     }
     #[test]
     fn attack_gauge_survives_tap_modes_and_respects_off() {
@@ -3031,6 +3057,7 @@ mod tests {
     #[test]
     fn shortcuts_consume_their_finger_and_preserve_movement() {
         let mut touch = TouchControls::default();
+        touch.settings.utility_drawer = false;
         touch.update(1, [0.13, 0.76], true, false);
         touch.update(1, [0.13, 0.68], false, false);
         let moving = touch.poll_state().left;
@@ -3060,15 +3087,17 @@ mod tests {
     fn contextual_button_is_opt_in_targeted_and_owned_until_release() {
         let mut t = TouchControls::default();
         t.settings.mode = Mode::Tap;
+        t.settings.contextual_interact = false;
         t.context_use = true;
         assert!(!t.visible(Control::Use));
         t.settings.contextual_interact = true;
         assert!(t.visible(Control::Use));
-        t.update(1, [0.92, 0.52], true, false);
+        let at = t.placement(Control::Use).center;
+        t.update(1, at, true, false);
         t.context_use = false;
         assert!(t.visible(Control::Use));
         assert_eq!(t.poll_state().triggers[0], 1.0);
-        t.update(1, [0.92, 0.52], false, true);
+        t.update(1, at, false, true);
         assert!(!t.visible(Control::Use));
         t.settings.mode = Mode::Crosshair;
         assert!(t.visible(Control::Use));
@@ -3187,12 +3216,17 @@ mod tests {
     fn auto_sprint_starts_outside_and_stops_inside_the_joystick() {
         let mut t = TouchControls::default();
         t.settings.sprint_with_joystick = true;
-        t.update(1, [0.13, 0.76], true, false);
-        t.update(1, [0.13, 0.62], false, false);
+        let stick = t.placement(Control::Move);
+        let [x, y] = stick.center;
+        let radius = stick.size / 2.;
+        let inside = [x, y - 0.8 * radius];
+        let outside = [x, y - 1.1 * radius];
+        t.update(1, stick.center, true, false);
+        t.update(1, inside, false, false);
         assert!(!t.state().held(Button::LeftStick));
-        t.update(1, [0.13, 0.58], false, false);
+        t.update(1, outside, false, false);
         assert!(t.state().held(Button::LeftStick));
-        t.update(1, [0.13, 0.62], false, false);
+        t.update(1, inside, false, false);
         assert!(!t.state().held(Button::LeftStick));
     }
     #[test]
@@ -3541,6 +3575,8 @@ mod tests {
         settings.circle_size = f32::NAN;
         settings.sanitize();
         assert_eq!(settings.circle_size, 32.0);
+        // A separate sprint button is only shown without joystick sprint.
+        settings.sprint_with_joystick = false;
         settings.sprint_button = false;
         let center = settings.placement(Control::Sprint).center;
         let mut touch = TouchControls {
