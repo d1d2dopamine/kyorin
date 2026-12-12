@@ -505,9 +505,7 @@ impl Launcher {
         }
         crate::ha_launcher::platform::hide();
         if let Some(tc) = &mut self.control_editor {
-            let game_home = self.catalog.config.game_home(&self.home);
             if tc.request_editor_back() {
-                let _ = tc.settings.save_to(&game_home.join("sunrise-touch.json"));
                 self.control_editor = None;
             }
             return;

@@ -55,6 +55,8 @@ pub struct Editor {
     pub option: Option<usize>,
     pub apply_all: bool,
     pub original: Settings,
+    /// The profile that opened this editor, independent of the process working directory.
+    pub game_home: std::path::PathBuf,
     drag: Option<(u64, Drag)>,
     pub error: Option<String>,
     pub palette: bool,
@@ -113,6 +115,9 @@ enum Drag {
 
 impl TouchControls {
     pub fn open_editor(&mut self) {
+        self.open_editor_in(std::path::PathBuf::from("."));
+    }
+    pub fn open_editor_in(&mut self, game_home: std::path::PathBuf) {
         self.clear();
         let is_default = self.settings.is_default_preset();
         self.editor = Some(Editor {
@@ -120,6 +125,7 @@ impl TouchControls {
             option: None,
             apply_all: false,
             original: self.settings.clone(),
+            game_home,
             drag: None,
             error: None,
             palette: false,
@@ -196,12 +202,14 @@ impl TouchControls {
             return false;
         }
         if e.save_dialog_open {
+            e.error = None;
             e.save_dialog_open = false;
             e.editing_save_name = false;
             e.editing_save_desc = false;
             return false;
         }
         if e.back_confirm_open {
+            e.error = None;
             e.back_confirm_open = false;
             return false;
         }
@@ -862,7 +870,6 @@ impl TouchControls {
             e.key_picker = false;
             e.picker_step = PickerStep::None;
             e.status_msg = Some(format!("Captured key '{lbl}'."));
-            let _ = self.settings.save();
             true
         } else {
             false

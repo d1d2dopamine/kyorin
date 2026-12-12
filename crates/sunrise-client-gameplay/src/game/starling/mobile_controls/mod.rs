@@ -830,16 +830,21 @@ impl crate::game::ClientGame<'_> {
             return;
         }
         if self.client.mobile.controls.editor.is_some() {
-            sunrise_client::android_control_ui::touch_hud_editor(
+            if t.phase == TouchPhase::Cancelled {
+                self.client.mobile.controls.cancel_editor_gesture();
+                return;
+            }
+            if sunrise_client::android_control_ui::touch_hud_editor(
                 &mut self.client.mobile.controls,
                 &mut b,
                 &self.client.gui.atlas,
                 t.id,
                 n,
                 t.phase == TouchPhase::Started,
-                matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled),
-            );
-            self.client.settings.touch = self.client.mobile.controls.settings.clone();
+                t.phase == TouchPhase::Ended,
+            ) {
+                self.client.settings.touch = self.client.mobile.controls.settings.clone();
+            }
             self.mobile_click_feedback();
             return;
         }
@@ -1093,7 +1098,6 @@ impl crate::game::ClientGame<'_> {
         }
         if done {
             ed.editing_label = false;
-            let _ = controls.settings.save();
         }
         true
     }

@@ -5074,6 +5074,15 @@ pub fn draw_hud_editor(
             muted_c,
             "Save your changes before leaving, or go back without saving?",
         );
+        if let Some(error) = &ed.error {
+            ui.centered_fit(
+                Face::Medium,
+                10.0,
+                [dx + 14., dy + 84., dw - 28., 30.],
+                danger_c,
+                error,
+            );
+        }
         let bw = (dw - 44.0) * 0.5;
         let by = dy + dh - 50.0;
         let save_r = [dx + 18.0, by, bw, 36.0];
@@ -5082,7 +5091,7 @@ pub fn draw_hud_editor(
         ui.centered_fit(Face::SemiBold, 11.5, save_r, accent_fg, "Save");
         ui.rounded(back_r[0], back_r[1], back_r[2], back_r[3], 10.0, bg_hi);
         ui.border(back_r[0], back_r[1], back_r[2], back_r[3], 10.0, danger_c);
-        ui.centered_fit(Face::SemiBold, 11.5, back_r, danger_c, "Back");
+        ui.centered_fit(Face::SemiBold, 11.5, back_r, danger_c, "Discard");
         ui.finish();
         return;
     }
@@ -6595,6 +6604,15 @@ pub fn draw_hud_editor(
             muted_c,
         );
 
+        if let Some(error) = &ed.error {
+            ui.centered_fit(
+                Face::Medium,
+                10.0,
+                [dx + 14., dy + dh - 67., dw - 28., 28.],
+                danger_c,
+                error,
+            );
+        }
         let create_btn_r = [dx + 14.0, dy + dh - 34.0, dw - 28.0, 26.0];
         ui.rounded(
             create_btn_r[0],
@@ -6724,7 +6742,7 @@ pub fn draw_hud_editor(
         );
         let py = ey + 50.0;
         let presets = crate::android_controls::Settings::list_presets(
-            std::path::Path::new("."),
+            &ed.game_home,
             tc.settings.control_style,
         );
         let max_show = presets.len().clamp(1, 5);
@@ -6818,8 +6836,6 @@ pub fn draw_hud_editor(
     ui.finish();
 }
 
-/// Handles touch input for the MCPE + GoyControl Editor (`draw_hud_editor`).
-/// Returns `true` when the user completes saving or discarding to exit the editor.
 fn apply_props_slider(
     tc: &mut crate::android_controls::TouchControls,
     ed: &crate::android_controls::Editor,
@@ -6878,6 +6894,31 @@ fn apply_props_slider(
     }
 }
 
+// Gestures change only the draft. The explicit save is the sole commit point.
+fn save_hud_draft(
+    tc: &mut crate::android_controls::TouchControls,
+    ed: &mut crate::android_controls::Editor,
+    new_preset: Option<(&str, &str)>,
+) -> bool {
+    tc.clicked = true;
+    let mut draft = tc.settings.clone();
+    let result = match new_preset {
+        Some((name, desc)) => draft.save_new_preset(&ed.game_home, name, desc).map(|_| ()),
+        None => draft.save_replace_preset(&ed.game_home),
+    };
+    match result {
+        Ok(()) => {
+            tc.settings = draft;
+            true
+        }
+        Err(err) => {
+            ed.error = Some(format!("Couldn't save layout: {err}"));
+            false
+        }
+    }
+}
+
+/// Returns true on save or discard. A failed save keeps the draft open.
 pub fn touch_hud_editor(
     tc: &mut crate::android_controls::TouchControls,
     b: &mut HudBatch,
@@ -6961,7 +7002,6 @@ fn touch_hud_editor_at(
                                 ed.menu_open = !ed.menu_open;
                                 ed.props_open = false;
                             }
-                            let _ = tc.settings.save();
                         } else {
                             ed.active_drag =
                                 Some((drag_id, EditorDragKind::FloatingPod { offset, moved }));
@@ -7017,7 +7057,6 @@ fn touch_hud_editor_at(
                                                         btn.custom_label = (*lbl).to_owned();
                                                     }
                                                 }
-                                                let _ = tc.settings.save();
                                             }
                                             ed.picker_step = PickerStep::None;
                                             ed.status_msg = Some(if is_mcpe {
@@ -7077,7 +7116,6 @@ fn touch_hud_editor_at(
                         }
                         if ended {
                             ed.active_drag = None;
-                            let _ = tc.settings.save();
                         }
                     }
                     EditorDragKind::Resize {
@@ -7118,7 +7156,6 @@ fn touch_hud_editor_at(
                         }
                         if ended {
                             ed.active_drag = None;
-                            let _ = tc.settings.save();
                         }
                     }
                     EditorDragKind::PropsSlider { tab, index, rect } => {
@@ -7129,7 +7166,6 @@ fn touch_hud_editor_at(
                         apply_props_slider(tc, &ed, tab, index, t);
                         if ended {
                             ed.active_drag = None;
-                            let _ = tc.settings.save();
                         }
                     }
                 }
@@ -7161,19 +7197,16 @@ fn touch_hud_editor_at(
                     tc.clicked = true;
                     return false;
                 }
-                let _ = tc.settings.save_replace_preset(std::path::Path::new("."));
-                let _ = tc.settings.save();
-                tc.clicked = true;
-                return true;
+                return save_hud_draft(tc, &mut ed, None);
             }
             if inside(back_r) {
                 tc.settings = ed.original.clone();
-                let _ = tc.settings.save();
                 tc.clicked = true;
                 return true;
             }
             if !inside([dx, dy, dw, dh]) {
                 ed.back_confirm_open = false;
+                ed.error = None;
                 tc.clicked = true;
             }
             return false;
@@ -7189,15 +7222,13 @@ fn touch_hud_editor_at(
             // Cancel button -> back to editor
             if inside([dx + dw - 76.0, dy + 8.0, 62.0, 24.0]) || !inside([dx, dy, dw, dh]) {
                 ed.save_dialog_open = false;
+                ed.error = None;
                 tc.clicked = true;
                 return false;
             }
-            // Discard & Exit -> reload saved preset from disk and exit editor
+            // The currently previewed preset may not be the one we opened.
             if inside([dx + dw - 166.0, dy + 8.0, 84.0, 24.0]) {
-                let cur_style = tc.settings.control_style;
-                let cur_id = tc.settings.preset_id.clone();
-                tc.settings
-                    .select_preset(std::path::Path::new("."), cur_style, &cur_id);
+                tc.settings = ed.original.clone();
                 tc.clicked = true;
                 return true;
             }
@@ -7213,10 +7244,7 @@ fn touch_hud_editor_at(
                     tc.clicked = true;
                     return false;
                 }
-                let _ = tc.settings.save_replace_preset(std::path::Path::new("."));
-                let _ = tc.settings.save();
-                tc.clicked = true;
-                return true;
+                return save_hud_draft(tc, &mut ed, None);
             }
 
             // Option B: Focus Name vs Description input
@@ -7248,12 +7276,7 @@ fn touch_hud_editor_at(
                 } else {
                     ed.save_desc_input.trim().to_owned()
                 };
-                let _ = tc
-                    .settings
-                    .save_new_preset(std::path::Path::new("."), &name, &desc);
-                let _ = tc.settings.save();
-                tc.clicked = true;
-                return true;
+                return save_hud_draft(tc, &mut ed, Some((&name, &desc)));
             }
             return false;
         }
@@ -7295,7 +7318,6 @@ fn touch_hud_editor_at(
                             } else {
                                 btn.set_event_slot(event_slot, String::new());
                             }
-                            let _ = tc.settings.save();
                         }
                         ed.picker_step = PickerStep::None;
                         tc.clicked = true;
@@ -7385,7 +7407,6 @@ fn touch_hud_editor_at(
                                         l.passthrough = true;
                                     }
                                 }
-                                let _ = tc.settings.save();
                             }
                             ed.picker_step = PickerStep::None;
                             ed.status_msg = Some(if is_mcpe {
@@ -7416,7 +7437,6 @@ fn touch_hud_editor_at(
                 || !inside([dx, dy, dw, dh])
             {
                 ed.props_open = false;
-                let _ = tc.settings.save();
                 tc.clicked = true;
                 return false;
             }
@@ -7433,7 +7453,6 @@ fn touch_hud_editor_at(
                     tc.settings.layouts[mode_idx][slot].center[0] = 0.5;
                 }
                 ed.status_msg = Some("Centered component horizontally (X = 50%).".into());
-                let _ = tc.settings.save();
                 tc.clicked = true;
                 return false;
             }
@@ -7471,7 +7490,6 @@ fn touch_hud_editor_at(
                             push_undo_snapshot(&mut ed, &tc.settings);
                             tc.settings.layouts[mode_idx][slot].use_goy_style =
                                 !tc.settings.layouts[mode_idx][slot].use_goy_style;
-                            let _ = tc.settings.save();
                             tc.clicked = true;
                             return false;
                         }
@@ -7493,7 +7511,6 @@ fn touch_hud_editor_at(
                                         rect,
                                     },
                                 ));
-                                let _ = tc.settings.save();
                                 tc.clicked = true;
                                 return false;
                             }
@@ -7503,7 +7520,6 @@ fn touch_hud_editor_at(
                             push_undo_snapshot(&mut ed, &tc.settings);
                             tc.settings.joystick_style.move_area =
                                 tc.settings.joystick_style.move_area.next();
-                            let _ = tc.settings.save();
                             tc.clicked = true;
                             return false;
                         }
@@ -7516,7 +7532,6 @@ fn touch_hud_editor_at(
                             if inside([sx, sw_row_y, sw_d, sw_d]) {
                                 push_undo_snapshot(&mut ed, &tc.settings);
                                 tc.settings.joystick_style.stick_color = *col;
-                                let _ = tc.settings.save();
                                 tc.clicked = true;
                                 return false;
                             }
@@ -7537,7 +7552,6 @@ fn touch_hud_editor_at(
                                 .unwrap_or(0);
                             tc.settings.joystick_style.stick_stroke_color =
                                 COLOR_SWATCHES[(cur + 1) % COLOR_SWATCHES.len()].0;
-                            let _ = tc.settings.save();
                             tc.clicked = true;
                             return false;
                         }
@@ -7556,7 +7570,6 @@ fn touch_hud_editor_at(
                                 Mode::Crosshair => Mode::Tap,
                                 Mode::Tap => Mode::Dpad,
                             };
-                            let _ = tc.settings.save();
                             tc.clicked = true;
                             return false;
                         }
@@ -7578,7 +7591,6 @@ fn touch_hud_editor_at(
                                         rect,
                                     },
                                 ));
-                                let _ = tc.settings.save();
                                 tc.clicked = true;
                                 return false;
                             }
@@ -7592,7 +7604,6 @@ fn touch_hud_editor_at(
                             if inside([sx, sw_row_y, sw_d, sw_d]) {
                                 push_undo_snapshot(&mut ed, &tc.settings);
                                 tc.settings.joystick_style.base_color = *col;
-                                let _ = tc.settings.save();
                                 tc.clicked = true;
                                 return false;
                             }
@@ -7613,7 +7624,6 @@ fn touch_hud_editor_at(
                                 .unwrap_or(0);
                             tc.settings.joystick_style.base_stroke_color =
                                 COLOR_SWATCHES[(cur + 1) % COLOR_SWATCHES.len()].0;
-                            let _ = tc.settings.save();
                             tc.clicked = true;
                             return false;
                         }
@@ -7625,7 +7635,6 @@ fn touch_hud_editor_at(
                             push_undo_snapshot(&mut ed, &tc.settings);
                             tc.settings.joystick_style.move_area =
                                 tc.settings.joystick_style.move_area.next();
-                            let _ = tc.settings.save();
                             tc.clicked = true;
                             return false;
                         }
@@ -7644,7 +7653,6 @@ fn touch_hud_editor_at(
                                     rect: sz_rect,
                                 },
                             ));
-                            let _ = tc.settings.save();
                             tc.clicked = true;
                             return false;
                         }
@@ -7653,21 +7661,18 @@ fn touch_hud_editor_at(
                         if inside([wx + 12.0, y6, third, 34.0]) {
                             push_undo_snapshot(&mut ed, &tc.settings);
                             tc.settings.layouts[mode_idx][slot].visible_in_game ^= true;
-                            let _ = tc.settings.save();
                             tc.clicked = true;
                             return false;
                         }
                         if inside([wx + 12.0 + third + 4.0, y6, third, 34.0]) {
                             push_undo_snapshot(&mut ed, &tc.settings);
                             tc.settings.layouts[mode_idx][slot].visible_in_menu ^= true;
-                            let _ = tc.settings.save();
                             tc.clicked = true;
                             return false;
                         }
                         if inside([wx + 12.0 + (third + 4.0) * 2.0, y6, third, 34.0]) {
                             push_undo_snapshot(&mut ed, &tc.settings);
                             tc.settings.apply_visibility_preset_all();
-                            let _ = tc.settings.save();
                             ed.status_msg =
                                 Some("Applied preset visibility to all controls.".into());
                             tc.clicked = true;
@@ -7701,7 +7706,6 @@ fn touch_hud_editor_at(
                     if inside([wx + ww - st_pill_w - 12.0, body_y - 2.0, st_pill_w, 24.0]) {
                         push_undo_snapshot(&mut ed, &tc.settings);
                         mutate_placement(tc, &ed, &|pl| pl.use_goy_style = !pl.use_goy_style);
-                        let _ = tc.settings.save();
                         tc.clicked = true;
                         return false;
                     }
@@ -7747,7 +7751,6 @@ fn touch_hud_editor_at(
                                     }
                                 }
                             }
-                            let _ = tc.settings.save();
                             tc.clicked = true;
                             return false;
                         }
@@ -7759,7 +7762,6 @@ fn touch_hud_editor_at(
                         mutate_placement(tc, &ed, &|pl| {
                             pl.icon_id = (pl.icon_id + 1) % 13;
                         });
-                        let _ = tc.settings.save();
                         tc.clicked = true;
                         return false;
                     }
@@ -7773,7 +7775,6 @@ fn touch_hud_editor_at(
                             push_undo_snapshot(&mut ed, &tc.settings);
                             let c_val = *col;
                             mutate_placement(tc, &ed, &move |pl| pl.button_color = c_val);
-                            let _ = tc.settings.save();
                             tc.clicked = true;
                             return false;
                         }
@@ -7792,7 +7793,6 @@ fn touch_hud_editor_at(
                             pl.on_click_stroke_color =
                                 COLOR_SWATCHES[(idx + 2) % COLOR_SWATCHES.len()].0;
                         });
-                        let _ = tc.settings.save();
                         tc.clicked = true;
                         return false;
                     }
@@ -7807,7 +7807,6 @@ fn touch_hud_editor_at(
                             pl.on_toggle_stroke_color =
                                 COLOR_SWATCHES[(idx + 3) % COLOR_SWATCHES.len()].0;
                         });
-                        let _ = tc.settings.save();
                         tc.clicked = true;
                         return false;
                     }
@@ -7817,7 +7816,6 @@ fn touch_hud_editor_at(
                     if inside([wx + ww - sh_pill_w - 12.0, body_y - 2.0, sh_pill_w, 24.0]) {
                         push_undo_snapshot(&mut ed, &tc.settings);
                         mutate_placement(tc, &ed, &|pl| pl.shape = (pl.shape + 1) % 6);
-                        let _ = tc.settings.save();
                         tc.clicked = true;
                         return false;
                     }
@@ -7838,7 +7836,6 @@ fn touch_hud_editor_at(
                                     rect,
                                 },
                             ));
-                            let _ = tc.settings.save();
                             tc.clicked = true;
                             return false;
                         }
@@ -7859,7 +7856,6 @@ fn touch_hud_editor_at(
                                     rect,
                                 },
                             ));
-                            let _ = tc.settings.save();
                             tc.clicked = true;
                             return false;
                         }
@@ -7868,7 +7864,6 @@ fn touch_hud_editor_at(
                     if inside(prev_r) {
                         push_undo_snapshot(&mut ed, &tc.settings);
                         mutate_placement(tc, &ed, &|pl| pl.shape = (pl.shape + 1) % 6);
-                        let _ = tc.settings.save();
                         tc.clicked = true;
                         return false;
                     }
@@ -7882,7 +7877,6 @@ fn touch_hud_editor_at(
                             push_undo_snapshot(&mut ed, &tc.settings);
                             let c_val = *col;
                             mutate_placement(tc, &ed, &move |pl| pl.stroke_color = c_val);
-                            let _ = tc.settings.save();
                             tc.clicked = true;
                             return false;
                         }
@@ -7904,7 +7898,6 @@ fn touch_hud_editor_at(
                             pl.stroke_size = 1.5;
                             pl.shadow_size = 4.0;
                         });
-                        let _ = tc.settings.save();
                         tc.clicked = true;
                         return false;
                     }
@@ -7988,7 +7981,6 @@ fn touch_hud_editor_at(
                                     }
                                 }
                             }
-                            let _ = tc.settings.save();
                             tc.clicked = true;
                             return false;
                         }
@@ -7998,21 +7990,18 @@ fn touch_hud_editor_at(
                     if inside([wx + 12.0, vy, third, 28.0]) {
                         push_undo_snapshot(&mut ed, &tc.settings);
                         mutate_placement(tc, &ed, &|pl| pl.visible_in_game = !pl.visible_in_game);
-                        let _ = tc.settings.save();
                         tc.clicked = true;
                         return false;
                     }
                     if inside([wx + 12.0 + third + 4.0, vy, third, 28.0]) {
                         push_undo_snapshot(&mut ed, &tc.settings);
                         mutate_placement(tc, &ed, &|pl| pl.visible_in_menu = !pl.visible_in_menu);
-                        let _ = tc.settings.save();
                         tc.clicked = true;
                         return false;
                     }
                     if inside([wx + 12.0 + (third + 4.0) * 2.0, vy, third, 28.0]) {
                         push_undo_snapshot(&mut ed, &tc.settings);
                         tc.settings.apply_visibility_preset_all();
-                        let _ = tc.settings.save();
                         ed.status_msg = Some("Applied preset visibility to all controls.".into());
                         tc.clicked = true;
                         return false;
@@ -8079,7 +8068,7 @@ fn touch_hud_editor_at(
 
             let py = ey + 50.0;
             let presets = crate::android_controls::Settings::list_presets(
-                std::path::Path::new("."),
+                &ed.game_home,
                 tc.settings.control_style,
             );
             let max_show = presets.len().clamp(1, 5);
@@ -8088,11 +8077,8 @@ fn touch_hud_editor_at(
                 let rx = dx + 14.0 + i as f32 * (pw + 4.0);
                 if inside([rx, py, pw, 28.0]) {
                     push_undo_snapshot(&mut ed, &tc.settings);
-                    tc.settings.select_preset(
-                        std::path::Path::new("."),
-                        tc.settings.control_style,
-                        &meta.id,
-                    );
+                    tc.settings
+                        .preview_preset(&ed.game_home, tc.settings.control_style, &meta.id);
                     clamp_editor_custom_selection(&mut ed, &tc.settings);
                     ed.save_name_input = tc.settings.preset_name.clone();
                     ed.save_desc_input = tc.settings.preset_description.clone();
@@ -8123,7 +8109,6 @@ fn touch_hud_editor_at(
                         2 => tc.settings.snap_to_grid = !tc.settings.snap_to_grid,
                         _ => ed.show_hidden = !ed.show_hidden,
                     }
-                    let _ = tc.settings.save();
                     tc.clicked = true;
                     return false;
                 }
@@ -8159,7 +8144,6 @@ fn touch_hud_editor_at(
                                 ed.redo_stack.push(tc.settings.clone());
                                 tc.settings = prev;
                                 clamp_editor_custom_selection(&mut ed, &tc.settings);
-                                let _ = tc.settings.save();
                                 ed.status_msg = Some("Undid last change.".into());
                             }
                         }
@@ -8169,7 +8153,6 @@ fn touch_hud_editor_at(
                                 ed.undo_stack.push(tc.settings.clone());
                                 tc.settings = next;
                                 clamp_editor_custom_selection(&mut ed, &tc.settings);
-                                let _ = tc.settings.save();
                                 ed.status_msg = Some("Redid change.".into());
                             }
                         }
@@ -8197,7 +8180,6 @@ fn touch_hud_editor_at(
                                 if !is_goy {
                                     ed.picker_step = PickerStep::AskInputType { event_slot: 0 };
                                 }
-                                let _ = tc.settings.save();
                             }
                         }
                         _ => {
@@ -8347,6 +8329,56 @@ mod tests {
             assert!(ed.undo_stack.is_empty());
             assert_eq!(tc.settings, ed.original);
         }
+    }
+
+    #[test]
+    fn hud_edits_wait_for_save_and_recover_from_a_failed_activation() {
+        use crate::android_controls::{CustomButton, Placement, Settings, TouchControls};
+        let home = std::env::temp_dir().join(format!("kyorin-hud-edit-{}", std::process::id()));
+        let mut tc = TouchControls::default();
+        tc.viewport(640, 360);
+        let mut key = CustomButton::new("key.mouse.left".into(), 0);
+        key.layouts = [Placement::new(0.65, 0.50, 0.11); 3];
+        tc.settings.custom_buttons = vec![key];
+        let meta = tc.settings.save_new_preset(&home, "Original", "").unwrap();
+        let preset = Settings::system_dir(&home, meta.system).join(format!("{}.json", meta.id));
+        let active = home.join("sunrise-touch.json");
+        let original = std::fs::read(&preset).unwrap();
+        let touch = |tc: &mut TouchControls, point, started| {
+            super::touch_hud_editor_at(tc, [640., 360.], 7, point, started, !started)
+        };
+        let edit = |tc: &mut TouchControls| {
+            tc.open_editor_in(home.clone());
+            let pos = tc.custom_placement(0).center;
+            touch(tc, pos, true);
+            touch(tc, [pos[0] - 0.07, pos[1] - 0.07], false);
+            assert!(tc.has_unsaved_changes());
+            tc.editor.as_mut().unwrap().save_dialog_open = true;
+        };
+        edit(&mut tc);
+        assert_eq!(std::fs::read(&preset).unwrap(), original);
+        assert!(touch(&mut tc, [0.72, 0.08], true)); // Discard
+        assert_eq!(
+            tc.settings.custom_buttons[0].layouts[0].center,
+            [0.65, 0.50]
+        );
+        edit(&mut tc);
+        let blocked = active.with_extension("json.tmp");
+        std::fs::create_dir(&blocked).unwrap();
+        assert!(!touch(&mut tc, [0.5, 0.19], true)); // Replace
+        assert!(tc.editor.as_ref().unwrap().error.is_some());
+        assert_eq!(std::fs::read(&preset).unwrap(), original);
+        assert_eq!(std::fs::read(&active).unwrap(), original);
+        std::fs::remove_dir(blocked).unwrap();
+        tc.editor.as_mut().unwrap().save_name_input = "Second".into();
+        assert!(touch(&mut tc, [0.5, 0.92], true)); // Save a copy
+        assert_eq!(
+            Settings::load_from(&active).preset_id,
+            tc.settings.preset_id
+        );
+        assert_ne!(tc.settings.preset_id, meta.id);
+        assert_eq!(std::fs::read(&preset).unwrap(), original);
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

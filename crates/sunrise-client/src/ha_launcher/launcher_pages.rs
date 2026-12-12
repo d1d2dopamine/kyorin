@@ -1012,9 +1012,6 @@ impl Launcher {
         // Fullscreen MCPE + GoyControl Editor with Draggable Floating Menu Pod
         if let Some(tc) = &mut self.control_editor {
             self.targets.clear();
-            let game_home = self.catalog.config.game_home(&self.home);
-            let prev_cwd = std::env::current_dir().ok();
-            let _ = std::env::set_current_dir(&game_home);
             let mut b = HudBatch::scratch([r.config.width, r.config.height]);
             tc.viewport(r.config.width, r.config.height);
             let profile_name = tc.settings.active_profile.clone();
@@ -1025,9 +1022,6 @@ impl Launcher {
                 &profile_name,
                 None,
             );
-            if let Some(prev) = prev_cwd {
-                let _ = std::env::set_current_dir(prev);
-            }
             let presented = r.render(&game::loading_frame(&b))?;
             self.frame_clock.surface_result(presented);
             if !presented && !b.patches.is_empty() {
@@ -5198,24 +5192,10 @@ impl Launcher {
                 tc.settings = crate::ha_launcher::client::touch::Settings::load_from(
                     &game_home.join("sunrise-touch.json"),
                 );
-                tc.open_editor();
+                tc.open_editor_in(game_home);
                 self.control_editor = Some(tc);
             }
-            Some(Action::CloseControlEditor) => {
-                if let Some(mut tc) = self.control_editor.take() {
-                    let game_home = self.catalog.config.game_home(&self.home);
-                    if !tc.settings.is_default_preset() {
-                        let _ = tc.settings.save_replace_preset(&game_home);
-                    } else {
-                        let _ = tc.settings.save_to(&game_home.join("sunrise-touch.json"));
-                    }
-                    self.catalog.status = format!(
-                        "Saved {} preset '{}'.",
-                        tc.settings.control_style.label(),
-                        tc.settings.preset_name
-                    );
-                }
-            }
+            Some(Action::CloseControlEditor) => self.request_back(),
             Some(Action::ControlProfileChooser) => {
                 self.open_chooser(chooser::Kind::ControlProfile);
             }
@@ -6671,15 +6651,11 @@ impl Launcher {
         }
         self.cursor = (t.location.x, t.location.y);
 
-        // Route all touches in the MCPE + GoyControl Editor through touch_hud_editor
-        // and persist changes directly to the active profile's game_home.
+        // The editor owns its profile directory and writes only on explicit save.
         if self.control_editor.is_some() {
             let (rw, rh) = self.renderer.as_ref().map_or((1920, 1080), |r| {
                 (r.config.width.max(1), r.config.height.max(1))
             });
-            let game_home = self.catalog.config.game_home(&self.home);
-            let prev_cwd = std::env::current_dir().ok();
-            let _ = std::env::set_current_dir(&game_home);
             if let (Some(tc), Some(gui)) = (&mut self.control_editor, &self.gui) {
                 tc.viewport(rw, rh);
                 let mut b = HudBatch::scratch([rw, rh]);
@@ -6687,7 +6663,10 @@ impl Launcher {
                     (t.location.x as f32 / rw as f32).clamp(0.0, 1.0),
                     (t.location.y as f32 / rh as f32).clamp(0.0, 1.0),
                 ];
-                let ended = matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled);
+                if t.phase == TouchPhase::Cancelled {
+                    tc.cancel_editor_gesture();
+                    return Ok(());
+                }
                 let closed = crate::ha_launcher::client::touch_ui::touch_hud_editor(
                     tc,
                     &mut b,
@@ -6695,7 +6674,7 @@ impl Launcher {
                     t.id,
                     norm,
                     t.phase == TouchPhase::Started,
-                    ended,
+                    t.phase == TouchPhase::Ended,
                 );
                 if let Some(ed) = &mut tc.editor
                     && std::mem::take(&mut ed.keyboard_request)
@@ -6707,22 +6686,14 @@ impl Launcher {
                     };
                     crate::ha_launcher::platform::show(&text);
                 }
-                if ended || closed {
-                    let _ = tc.settings.save_to(&game_home.join("sunrise-touch.json"));
-                }
                 if closed || tc.editor.is_none() {
                     self.catalog.status = format!(
-                        "Saved {} preset '{}' (controls/{}/{}.json).",
+                        "{}: {}",
                         tc.settings.control_style.label(),
-                        tc.settings.preset_name,
-                        tc.settings.control_style.storage_subdir(),
-                        tc.settings.preset_id
+                        tc.settings.preset_name
                     );
                     self.control_editor = None;
                 }
-            }
-            if let Some(prev) = prev_cwd {
-                let _ = std::env::set_current_dir(prev);
             }
             return Ok(());
         }

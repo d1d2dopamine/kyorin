@@ -1494,6 +1494,12 @@ impl Settings {
 
     /// Selects and activates a preset within `style`, preserving both systems' remembered selections.
     pub fn select_preset(&mut self, game_home: &std::path::Path, style: ControlStyle, id: &str) {
+        self.preview_preset(game_home, style, id);
+        let _ = self.save_to(&game_home.join("sunrise-touch.json"));
+    }
+
+    /// Preview a preset in the editor without committing the selection to this profile.
+    pub fn preview_preset(&mut self, game_home: &std::path::Path, style: ControlStyle, id: &str) {
         let prev_mcpe = self.active_mcpe_preset.clone();
         let prev_goy = self.active_goy_preset.clone();
         let prev_floating = self.floating_menu_pos;
@@ -1530,7 +1536,6 @@ impl Settings {
         loaded.show_control_hub = prev_hub;
         loaded.auto_jump = prev_auto_jump;
         *self = loaded;
-        let _ = self.save_to(&game_home.join("sunrise-touch.json"));
     }
 
     /// Switches between MCPE and GoyControl.
@@ -1586,6 +1591,44 @@ impl Settings {
         let _ = self.save_to(&game_home.join("sunrise-touch.json"));
     }
 
+    // The launcher loads the active file, while the picker reads named presets.
+    // Stage both before replacing either, then restore the named file on a failed activation.
+    fn save_editor_files(
+        &self,
+        game_home: &std::path::Path,
+        preset: &std::path::Path,
+    ) -> std::io::Result<()> {
+        use std::{fs, io::ErrorKind};
+        let previous = match fs::read(preset) {
+            Ok(bytes) => Some(bytes),
+            Err(err) if err.kind() == ErrorKind::NotFound => None,
+            Err(err) => return Err(err),
+        };
+        let active = game_home.join("sunrise-touch.json");
+        let active_tmp = active.with_extension("json.tmp");
+        let preset_tmp = preset.with_extension("json.tmp");
+        let bytes = serde_json::to_vec_pretty(self)?;
+        fs::write(&active_tmp, &bytes)?;
+        let result = (|| {
+            fs::write(&preset_tmp, &bytes)?;
+            fs::rename(&preset_tmp, preset)?;
+            if let Err(err) = fs::rename(&active_tmp, &active) {
+                if let Some(previous) = previous {
+                    fs::write(&preset_tmp, previous)?;
+                    fs::rename(&preset_tmp, preset)?;
+                } else {
+                    fs::remove_file(preset)?;
+                }
+                return Err(err);
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(active_tmp);
+        }
+        result
+    }
+
     /// Control Editor Save Option A: Replace the currently selected user-created preset.
     /// Protected: Returns PermissionDenied if the currently selected preset is `"default"`.
     pub fn save_replace_preset(&mut self, game_home: &std::path::Path) -> std::io::Result<()> {
@@ -1605,8 +1648,7 @@ impl Settings {
         }
         self.sanitize();
         let target = Self::system_dir(game_home, self.control_style).join(format!("{clean}.json"));
-        self.save_to(&target)?;
-        self.save_to(&game_home.join("sunrise-touch.json"))
+        self.save_editor_files(game_home, &target)
     }
 
     /// Control Editor Save Option B: Save the current editor layout as a new independent preset
@@ -1649,8 +1691,7 @@ impl Settings {
         }
         self.sanitize();
         let target = Self::system_dir(game_home, style).join(format!("{new_id}.json"));
-        self.save_to(&target)?;
-        self.save_to(&game_home.join("sunrise-touch.json"))?;
+        self.save_editor_files(game_home, &target)?;
         Ok(PresetMeta {
             id: new_id,
             name: display_name,
