@@ -104,14 +104,17 @@ impl CustomButton {
             }
         }
     }
+    fn assigned_tokens(&self) -> impl Iterator<Item = &String> {
+        [&self.key, &self.second_key, &self.third_key]
+            .into_iter()
+            .filter(|t| {
+                !t.is_empty() && t.as_str() != "key.keyboard.unknown" && Self::valid_token(t)
+            })
+    }
     pub fn active_tokens(&self) -> Vec<String> {
         let mut out = Vec::new();
-        for t in [&self.key, &self.second_key, &self.third_key] {
-            if !t.is_empty()
-                && t != "key.keyboard.unknown"
-                && Self::valid_token(t)
-                && !out.contains(t)
-            {
+        for t in self.assigned_tokens() {
+            if !out.contains(t) {
                 out.push(t.clone());
             }
         }
@@ -278,10 +281,10 @@ impl TouchControls {
         self.fit_placement(p)
     }
     pub fn custom_visible_for_state(&self, index: usize, in_menu: bool) -> bool {
-        if index >= self.settings.custom_buttons.len() {
+        let Some(btn) = self.settings.custom_buttons.get(index) else {
             return false;
-        }
-        let p = self.custom_placement(index);
+        };
+        let p = &btn.layouts[self.settings.mode.index()];
         // A button at 0 opacity is still there: it isn't drawn (`draw_custom`, the GoyControl
         // UI's pass) but takes its touches, as the built-in controls do at 0, and the layout
         // editor can still pick it. Hiding is the visible-in-game/menu switches' (#preview 02/12:
@@ -289,7 +292,7 @@ impl TouchControls {
         if self.editor.is_some() {
             return true;
         }
-        if self.settings.custom_buttons[index].key == "mouse.virtual.toggle"
+        if btn.key == "mouse.virtual.toggle"
             && (!self.settings.virtual_mouse_enabled
                 || in_menu && self.settings.control_style == super::ControlStyle::Mcpe)
         {
@@ -307,6 +310,17 @@ impl TouchControls {
                 && layout::contains(self.custom_placement(i).rect(self.aspect()), point)
         })
     }
+    fn swipeable_at(&self, point: [f32; 2]) -> Option<usize> {
+        let mode = self.settings.mode.index();
+        let buttons = &self.settings.custom_buttons;
+        // The stock layouts have no swipe bindings. When there are any,
+        // hit-test all buttons: a non-swipeable one on top still blocks a swipe.
+        if !buttons.iter().any(|b| b.layouts[mode].swipeable) {
+            return None;
+        }
+        let index = self.custom_at(point)?;
+        buttons[index].layouts[mode].swipeable.then_some(index)
+    }
     pub(super) fn custom_update(
         &mut self,
         id: u64,
@@ -314,13 +328,13 @@ impl TouchControls {
         started: bool,
         ended: bool,
     ) -> bool {
-        if let Some(key) = self.custom_fingers.get(&id).cloned() {
-            if ended {
-                self.custom_fingers.remove(&id);
+        if ended {
+            if let Some(key) = self.custom_fingers.remove(&id) {
                 self.release_finger(id);
                 self.release_custom_key(key);
                 return true;
             }
+        } else if let Some(key) = self.custom_fingers.get(&id) {
             let role = self.fingers.get(&id).map(|(role, _)| *role);
             let passthrough = !self.in_menu && matches!(role, Some(Role::CustomLook));
             // A finger that slides off its button onto another swipeable one lets go of the first
@@ -330,23 +344,24 @@ impl TouchControls {
             // view and stays.
             if !started
                 && !passthrough
-                && let Some(index) = self.custom_at(point)
-                && self.custom_placement(index).swipeable
-                && let Some(btn) = self.settings.custom_buttons.get(index)
+                && let Some(index) = self.swipeable_at(point)
             {
-                let active = btn.active_tokens();
-                if let Some(next) = active.first().cloned()
+                let btn = &self.settings.custom_buttons[index];
+                // A held finger produces many motion samples, but only a
+                // change of binding needs owned strings for the event queue.
+                let next = btn.assigned_tokens().next();
+                if let Some(next) = next
                     && next != key
-                    && !self.custom_fingers.values().any(|k| *k == next)
-                    && !self.latched_custom.contains(&next)
+                    && !self.custom_fingers.values().any(|k| k == next)
+                    && !self.latched_custom.contains(next)
+                    && let Some(previous) = self.custom_fingers.remove(&id)
                 {
-                    self.custom_fingers.remove(&id);
-                    self.release_custom_key(key);
-                    self.custom_fingers.insert(id, next.clone());
-                    self.custom_events.push((next, true));
-                    for extra in active.into_iter().skip(1) {
-                        self.custom_events.push((extra, true));
-                    }
+                    let next = next.clone();
+                    let active = btn.active_tokens();
+                    self.release_custom_key(previous);
+                    self.custom_fingers.insert(id, next);
+                    self.custom_events
+                        .extend(active.into_iter().map(|t| (t, true)));
                     self.clicked = true;
                 }
             }
@@ -358,42 +373,36 @@ impl TouchControls {
             && !ended
             && let Some((role, _)) = self.fingers.get(&id)
             && !matches!(role, Role::CustomLook | Role::Ignore)
-            && let Some(index) = self.custom_at(point)
+            && let Some(index) = self.swipeable_at(point)
         {
-            let placement = self.custom_placement(index);
-            if placement.swipeable
-                && let Some(btn) = self.settings.custom_buttons.get(index)
+            let btn = &self.settings.custom_buttons[index];
+            if btn.key != "key.keyboard.unknown"
+                && !self.custom_fingers.values().any(|k| k == &btn.key)
+                && !self.latched_custom.contains(&btn.key)
             {
-                let key = btn.key.clone();
-                let second_key = btn.second_key.clone();
-                let third_key = btn.third_key.clone();
-                if key != "key.keyboard.unknown"
-                    && !self.custom_fingers.values().any(|k| *k == key)
-                    && !self.latched_custom.contains(&key)
-                {
-                    self.custom_fingers.insert(id, key.clone());
-                    self.custom_events.push((key, true));
-                    for extra in [second_key, third_key] {
-                        if !extra.is_empty()
-                            && CustomButton::valid_token(&extra)
-                            && extra != "key.keyboard.unknown"
-                        {
-                            self.custom_events.push((extra, true));
-                        }
+                self.custom_fingers.insert(id, btn.key.clone());
+                self.custom_events.push((btn.key.clone(), true));
+                for extra in [&btn.second_key, &btn.third_key] {
+                    if !extra.is_empty()
+                        && CustomButton::valid_token(extra)
+                        && extra != "key.keyboard.unknown"
+                    {
+                        self.custom_events.push((extra.clone(), true));
                     }
-                    self.clicked = true;
-                    // A pending world tap must not mature into mining under the new key.
-                    if matches!(
-                        role,
-                        Role::Look {
-                            dragged: false,
-                            committed: false,
-                            ..
-                        }
-                    ) {
-                        self.capture_custom_button(id, point, placement.passthrough);
-                        return true;
+                }
+                self.clicked = true;
+                // A pending world tap must not mature into mining under the new key.
+                if matches!(
+                    role,
+                    Role::Look {
+                        dragged: false,
+                        committed: false,
+                        ..
                     }
+                ) {
+                    let passthrough = btn.layouts[self.settings.mode.index()].passthrough;
+                    self.capture_custom_button(id, point, passthrough);
+                    return true;
                 }
             }
         }
@@ -690,6 +699,44 @@ mod tests {
         t.update(1, p, false, true);
         assert!(t.key_events().is_empty());
         t.update(2, p, false, true);
+        assert_eq!(t.key_events(), [("key.keyboard.z".into(), false)]);
+    }
+    #[test]
+    fn a_non_swipeable_button_blocks_a_swipe_to_the_one_underneath() {
+        let mut t = TouchControls::default();
+        let mut bottom = CustomButton::new("key.keyboard.z".into(), 0);
+        bottom.layouts[t.settings.mode.index()].swipeable = true;
+        t.settings.custom_buttons.push(bottom);
+        t.settings
+            .custom_buttons
+            .push(CustomButton::new("key.keyboard.x".into(), 0));
+        let p = t.custom_placement(0).center;
+        t.update(1, [0.55, 0.4], true, false);
+        t.update(1, p, false, false);
+        assert!(t.key_events().is_empty());
+        t.update(1, p, false, true);
+        t.settings.custom_buttons.pop();
+        t.update(2, [0.55, 0.4], true, false);
+        t.update(2, p, false, false);
+        assert_eq!(t.key_events(), [("key.keyboard.z".into(), true)]);
+        t.update(2, p, false, true);
+        assert_eq!(t.key_events(), [("key.keyboard.z".into(), false)]);
+    }
+    #[test]
+    fn swiping_within_a_button_keeps_its_first_assigned_key() {
+        let mut t = TouchControls::default();
+        let mut btn = CustomButton::new("key.keyboard.unknown".into(), 0);
+        btn.second_key = "key.keyboard.z".into();
+        btn.third_key = btn.second_key.clone();
+        btn.layouts[t.settings.mode.index()].swipeable = true;
+        t.settings.custom_buttons.push(btn);
+        let point = t.custom_placement(0).center;
+        t.update(1, point, true, false);
+        assert_eq!(t.key_events(), [("key.keyboard.z".into(), true)]);
+        t.update(1, [point[0] + 0.001, point[1]], false, false);
+        t.update(1, point, false, false);
+        assert!(t.key_events().is_empty());
+        t.update(1, point, false, true);
         assert_eq!(t.key_events(), [("key.keyboard.z".into(), false)]);
     }
     #[test]

@@ -614,7 +614,9 @@ impl TouchControls {
         if self.editor.is_some() || self.inventory_mode {
             return true;
         }
-        let p = self.placement(c);
+        // Visibility is a saved flag; do not fit the button to the screen
+        // a second time just to decide whether it should be drawn or hit.
+        let p = self.settings.placement(c);
         if in_menu {
             if self.in_inventory
                 && self.settings.control_style == ControlStyle::Mcpe
@@ -664,7 +666,7 @@ impl TouchControls {
                         .any(|(r, _)| matches!(r, Role::Button(Button::LeftTrigger)))))
     }
     pub fn opacity(&self, c: Control) -> f32 {
-        let p = self.placement(c);
+        let p = self.settings.placement(c);
         if self.editor.is_some() {
             p.opacity.max(0.25)
         } else {
@@ -1642,9 +1644,9 @@ impl TouchControls {
     }
     pub fn state(&self) -> PadState {
         let mut state = PadState::default();
-        if (self.settings.sprint_toggle || self.placement(Control::Sprint).toggleable)
+        if self.sprint_latched
             && self.settings.sprint_button
-            && self.sprint_latched
+            && (self.settings.sprint_toggle || self.settings.placement(Control::Sprint).toggleable)
         {
             state.set(Button::LeftStick, true);
         }
