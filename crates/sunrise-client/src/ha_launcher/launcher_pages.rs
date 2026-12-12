@@ -5,6 +5,7 @@ use crate::ha_launcher::client::{
     osk::Output,
     ui_theme::{Icon, color},
 };
+use crate::ha_launcher::launcher_locale::{is_ru, tr};
 #[path = "display_settings.rs"]
 mod display_settings;
 #[path = "journal.rs"]
@@ -287,6 +288,8 @@ pub(super) enum Action {
     RenderScale,
     ChooseRenderScale(crate::ha_launcher::display::RenderScale),
     UiScale,
+    LauncherLanguage,
+    ChooseLauncherLanguage(Option<&'static str>),
     ChooseUiScale(u32),
     GameDisplay(DisplayOption),
     InputHost,
@@ -507,7 +510,7 @@ pub(super) fn button_rounded(
     // A label ending in " v" opens a list (Horizon Android's convention): the "v" is drawn as a
     // chevron at the right, not as a letter after the text.
     let dropdown = label.strip_suffix(" v");
-    let label = dropdown.unwrap_or(label);
+    let label = tr(dropdown.unwrap_or(label));
     let chevron = if dropdown.is_some() { 12.0 + 6.0 } else { 0.0 };
     let fitted = ui.fit_text(
         Face::Medium,
@@ -1134,10 +1137,20 @@ impl Launcher {
                 } else {
                     Face::Medium
                 },
-                if frame.portrait { 12.5 } else { 14.0 },
+                if is_ru() && tab_w < 76.0 {
+                    10.5
+                } else if frame.portrait {
+                    12.5
+                } else {
+                    14.0
+                },
                 [rect[0], ny + offset, tab_w, nav_h - offset],
                 fg,
-                label,
+                if is_ru() && page == Page::Installed && tab_w < 94.0 {
+                    "Каталог"
+                } else {
+                    tr(label)
+                },
             );
             self.targets.push((rect, Action::Page(page)));
         }
@@ -1630,13 +1643,17 @@ impl Launcher {
         let short = content_w < 310.0;
         let tabs = [
             (
-                if content_w < 250.0 {
+                if content_w < 250.0 || (is_ru() && content_w < 440.0) {
                     "Mine"
                 } else {
                     "Installed"
                 },
                 Page::Installed,
-                1.18,
+                if is_ru() {
+                    if content_w < 440.0 { 0.77 } else { 1.45 }
+                } else {
+                    1.18
+                },
             ),
             ("Mods", Page::Mods, 0.90),
             (
@@ -1648,8 +1665,8 @@ impl Launcher {
                 Page::Packs,
                 if content_w >= 540.0 { 1.70 } else { 0.96 },
             ),
-            ("Shaders", Page::Shaders, 1.20),
-            ("Files", Page::Installed, 0.83),
+            ("Shaders", Page::Shaders, if is_ru() { 1.35 } else { 1.20 }),
+            ("Files", Page::Installed, if is_ru() { 1.02 } else { 0.83 }),
         ];
         let unit = content_w.min(650.0) / tabs.iter().map(|t| t.2).sum::<f32>();
         let mut x = content_x;
@@ -1663,10 +1680,16 @@ impl Launcher {
             };
             ui.centered_fit(
                 Face::Medium,
-                if short { 12.0 } else { 14.0 },
+                if is_ru() && content_w < 270.0 {
+                    10.0
+                } else if short {
+                    12.0
+                } else {
+                    14.0
+                },
                 rect,
                 if selected { my3_text() } else { my3_muted() },
-                name,
+                tr(name),
             );
             if selected {
                 ui.fill(x, header + 34.0, rect[2], 2.0, my3_accent());
@@ -1720,9 +1743,9 @@ impl Launcher {
             "",
             &self.catalog.query,
             match page {
-                Page::Mods => "Search mods or paste a .smod link",
-                Page::Shaders => "Search shaders",
-                _ => "Search resource packs",
+                Page::Mods => tr("Search mods or paste a .smod link"),
+                Page::Shaders => tr("Search shaders"),
+                _ => tr("Search resource packs"),
             },
             self.catalog.editing == Some("search"),
         );
@@ -1778,7 +1801,17 @@ impl Launcher {
                 tool_w,
                 tool_h,
             ];
-            ui.centered_fit(Face::Medium, 13.0, rect, my3_text(), label);
+            ui.centered_fit(
+                Face::Medium,
+                if is_ru() && rect[2] < 55.0 {
+                    10.5
+                } else {
+                    13.0
+                },
+                rect,
+                my3_text(),
+                tr(label),
+            );
             self.targets.push((rect, action));
         }
         let bundled: Vec<_> = if page == Page::Mods && self.catalog.offset == 0 {
@@ -1836,7 +1869,7 @@ impl Launcher {
                 top + 8.0,
                 content_w,
                 my3_muted(),
-                message,
+                tr(message),
             );
         }
         // Keep the catalogue's original index: built-ins may hide duplicate search results.
@@ -1853,16 +1886,20 @@ impl Launcher {
                         Action::ToggleBundled(id),
                         if enabled { "Disable" } else { "Enable" },
                         None,
-                        "Built in".to_string(),
+                        tr("Built in").to_string(),
                     )
                 } else {
                     let (i, p) = catalog_rows[row - bundled.len()];
                     let source = if p.downloads > 0 {
-                        format!(
-                            "{} · {} downloads",
-                            p.source.label(),
-                            format_downloads(p.downloads)
-                        )
+                        if is_ru() {
+                            format!("{} · ↓ {}", p.source.label(), format_downloads(p.downloads))
+                        } else {
+                            format!(
+                                "{} · {} downloads",
+                                p.source.label(),
+                                format_downloads(p.downloads)
+                            )
+                        }
                     } else {
                         p.source.label().to_string()
                     };
@@ -1877,7 +1914,13 @@ impl Launcher {
                         source,
                     )
                 };
-            let action_w = if short { 76.0 } else { 98.0 };
+            let action_w = if is_ru() {
+                112.0
+            } else if short {
+                76.0
+            } else {
+                98.0
+            };
             let info_rect = [content_x, y, content_w - action_w - 6.0, row_h - 1.0];
             let action_rect = [
                 content_x + content_w - action_w,
@@ -1941,7 +1984,7 @@ impl Launcher {
                 self.targets.push((c, details));
             }
             if let Some(state) = state {
-                ui.centered_fit(Face::Medium, 12.0, action_rect, my3_muted(), &state);
+                ui.centered_fit(Face::Medium, 12.0, action_rect, my3_muted(), tr(&state));
                 if let Some(c) = ui.clip_rect(action_rect) {
                     self.targets.push((c, details));
                 }
@@ -2017,7 +2060,7 @@ impl Launcher {
                 38.0,
                 "",
                 &self.catalog.installed_query,
-                "Search installed",
+                tr("Search installed"),
                 self.catalog.editing == Some("installed_search"),
             );
             self.targets
@@ -2048,7 +2091,11 @@ impl Launcher {
                 }
                 .to_string()
             } else {
-                format!("Type: {name}")
+                if is_ru() {
+                    format!("Тип: {}", tr(name))
+                } else {
+                    format!("Type: {name}")
+                }
             };
             let sort_label = if tools_w < 298.0 {
                 sort.strip_prefix("Sort: ").unwrap_or(sort)
@@ -2066,7 +2113,17 @@ impl Launcher {
             .enumerate()
             {
                 let rect = [x + i as f32 * (cell + 6.0), tools_y, cell, 38.0];
-                ui.centered_fit(Face::Medium, 13.0, rect, my3_text(), label);
+                ui.centered_fit(
+                    Face::Medium,
+                    if is_ru() && rect[2] < 55.0 {
+                        10.5
+                    } else {
+                        13.0
+                    },
+                    rect,
+                    my3_text(),
+                    tr(label),
+                );
                 self.targets.push((rect, action));
             }
             button(
@@ -2109,7 +2166,7 @@ impl Launcher {
                     top + 5.0,
                     content_w,
                     my3_text(),
-                    title,
+                    tr(title),
                 );
                 ui.text_clipped(
                     Face::Regular,
@@ -2118,7 +2175,7 @@ impl Launcher {
                     top + 27.0,
                     content_w,
                     my3_muted(),
-                    hint,
+                    tr(hint),
                 );
                 if self.catalog.local.is_empty() && bottom - top >= 94.0 {
                     let (label, destination) = match filter {
@@ -2425,7 +2482,7 @@ impl Launcher {
                 start + 8.0,
                 content_w,
                 my3_muted(),
-                "This folder is empty",
+                tr("This folder is empty"),
             );
         }
         let entries_len = self.catalog.fm_entries.len();
@@ -2655,7 +2712,7 @@ impl Launcher {
                     mx + 20.0,
                     my + 16.0,
                     my3_text(),
-                    "Rename File or Folder",
+                    tr("Rename File or Folder"),
                 );
                 ui.hint_line(
                     mx + 20.0,
@@ -2669,9 +2726,9 @@ impl Launcher {
                     my + 68.0,
                     mw - 40.0,
                     48.0,
-                    "NEW NAME",
+                    tr("NEW NAME"),
                     &self.catalog.fm_input_text,
-                    "Enter new filename",
+                    tr("Enter new filename"),
                     self.catalog.editing == Some("fm_rename"),
                 );
                 self.targets.push((field_r, Action::Field("fm_rename")));
@@ -2709,7 +2766,7 @@ impl Launcher {
                     mx + 20.0,
                     my + 16.0,
                     my3_text(),
-                    "Create New Folder",
+                    tr("Create New Folder"),
                 );
                 let loc = if self.catalog.fm_current_dir.is_empty() {
                     "/".to_owned()
@@ -2728,9 +2785,9 @@ impl Launcher {
                     my + 68.0,
                     mw - 40.0,
                     48.0,
-                    "FOLDER NAME",
+                    tr("FOLDER NAME"),
                     &self.catalog.fm_input_text,
-                    "Enter folder name",
+                    tr("Enter folder name"),
                     self.catalog.editing == Some("fm_new_folder"),
                 );
                 self.targets.push((field_r, Action::Field("fm_new_folder")));
@@ -2944,15 +3001,30 @@ impl Launcher {
             &fitted_title,
         );
 
-        let mut meta_parts = vec![format!("by {}", modal.author)];
+        let mut meta_parts = vec![if is_ru() {
+            format!("Автор: {}", modal.author)
+        } else {
+            format!("by {}", modal.author)
+        }];
         if modal.downloads > 0 {
-            meta_parts.push(format!("{} downloads", format_downloads(modal.downloads)));
+            meta_parts.push(if is_ru() {
+                format!("Скачиваний: {}", format_downloads(modal.downloads))
+            } else {
+                format!("{} downloads", format_downloads(modal.downloads))
+            });
         }
         if !modal.license.is_empty() {
             meta_parts.push(modal.license.clone());
         }
         if modal.loading {
-            meta_parts.push("Syncing Modrinth details...".into());
+            meta_parts.push(
+                if is_ru() {
+                    "Загрузка данных Modrinth…"
+                } else {
+                    "Syncing Modrinth details..."
+                }
+                .into(),
+            );
         }
         let meta_line = meta_parts.join("  •  ");
         let fitted_meta = ui.fit_text(Face::Regular, 12.5, &meta_line, title_max);
@@ -3017,7 +3089,7 @@ impl Launcher {
                 inner_x,
                 cy,
                 my3_accent(),
-                "About Project",
+                tr("About Project"),
             );
         }
         cy += 22.0;
@@ -3038,7 +3110,7 @@ impl Launcher {
                     inner_x,
                     cy,
                     my3_accent(),
-                    "Screenshots",
+                    tr("Screenshots"),
                 );
             }
             cy += 22.0;
@@ -3083,7 +3155,7 @@ impl Launcher {
                 inner_x,
                 cy,
                 my3_text(),
-                "Release details",
+                tr("Release details"),
             );
             let details = if let Some(reason) = version.blocked.as_deref() {
                 reason.to_owned()
@@ -3154,7 +3226,7 @@ impl Launcher {
                 14.0,
                 install_rect,
                 my3_muted(),
-                &install_label,
+                tr(&install_label),
             );
         }
     }
@@ -3366,7 +3438,7 @@ impl Launcher {
                 content_x,
                 title_y,
                 my3_text(),
-                "Settings",
+                tr("Settings"),
             );
             let version = format!("Kyorin {}", self.app_version);
             if wide {
@@ -3385,6 +3457,15 @@ impl Launcher {
                 ui.text(Face::Regular, 12.0, vx, title_y + 10.0, my3_muted(), &v);
             }
             let entries = [
+                (
+                    "Language",
+                    match self.catalog.config.launcher_language.as_deref() {
+                        None => tr("Match game"),
+                        Some(_) if is_ru() => "Русский",
+                        _ => "English",
+                    },
+                    Action::LauncherLanguage,
+                ),
                 (
                     "Video",
                     "Renderer, resolution and frame rate",
@@ -3442,7 +3523,15 @@ impl Launcher {
                     ui.fill(x, y, width, step, my3_surface_high());
                 }
                 let ty = y + (step - if inline { 22.0 } else { 40.0 }) * 0.5;
-                ui.text(Face::Medium, 15.0, x, ty, my3_text(), title);
+                ui.text_clipped(
+                    Face::Medium,
+                    15.0,
+                    x,
+                    ty,
+                    if inline { 124.0 } else { width - 26.0 },
+                    my3_text(),
+                    tr(title),
+                );
                 let info_x = if inline { x + 130.0 } else { x };
                 ui.text_clipped(
                     Face::Regular,
@@ -3451,7 +3540,7 @@ impl Launcher {
                     ty + if inline { 2.0 } else { 21.0 },
                     x + width - info_x - 26.0,
                     my3_muted(),
-                    help,
+                    tr(help),
                 );
                 ui.icon(
                     Icon::ArrowRight,
@@ -3492,7 +3581,7 @@ impl Launcher {
             header_y + 7.0,
             content_w - 42.0,
             my3_text(),
-            cat.title(),
+            tr(cat.title()),
         );
         let list_top = 102.0 + slide_y;
         let list_bottom = h - 42.0;
@@ -3701,7 +3790,7 @@ impl Launcher {
                 };
                 let game_anim_off = c.disable_game_animations || touch_cfg.disable_game_animations;
 
-                let ru = opts.language.starts_with("ru");
+                let ru = is_ru();
                 let rows: [(&str, &str, SettingControl<'_>); COUNT] = [
                     (
                         "Appearance",
@@ -4825,10 +4914,20 @@ impl Launcher {
                         }) {
                             self.catalog.install(&self.home, idx);
                         } else {
-                            self.catalog.status = "Results changed. Open the project again.".into();
+                            self.catalog.status =
+                                tr("Results changed. Open the project again.").into();
                         }
                     }
                 }
+            }
+            Some(Action::LauncherLanguage) => self.open_chooser(chooser::Kind::LauncherLanguage),
+            Some(Action::ChooseLauncherLanguage(code)) => {
+                let mut config = self.catalog.config.clone();
+                config.launcher_language = code.map(str::to_owned);
+                config.save(&self.home)?;
+                config.apply_launcher_language(&self.home);
+                self.catalog.config = config;
+                self.chooser = None;
             }
             Some(Action::UiScale) => self.open_chooser(chooser::Kind::UiScale),
             Some(Action::ChooseUiScale(pct)) => {
@@ -5587,6 +5686,7 @@ impl Launcher {
                         .join(format!("profile-{profile}"))
                 })?;
                 self.catalog.config.profile = profile;
+                self.catalog.config.apply_launcher_language(&self.home);
                 self.audio = None; // Read the new profile’s master volume on the next cue.
                 self.catalog.config.save(&self.home)?;
                 self.catalog.refresh(&self.home);
@@ -5612,6 +5712,7 @@ impl Launcher {
                     }
                     if self.catalog.config.profile == profile {
                         self.catalog.config.profile = 0;
+                        self.catalog.config.apply_launcher_language(&self.home);
                         self.audio = None;
                         self.catalog.config.save(&self.home)?;
                         self.catalog.refresh(&self.home);
@@ -6515,10 +6616,10 @@ impl Launcher {
                                 chooser.scroll = (chooser.scroll + delta).max(0.0);
                             } else if let Some(modal) = &mut self.catalog.project_modal {
                                 modal.scroll = (modal.scroll + delta).max(0.0);
-                            } else if self
-                                .list_view
-                                .is_some_and(|view| (view[0] as f64..view[1] as f64).contains(&(drag.origin_y() / density_f64)))
-                            {
+                            } else if self.list_view.is_some_and(|view| {
+                                (view[0] as f64..view[1] as f64)
+                                    .contains(&(drag.origin_y() / density_f64))
+                            }) {
                                 self.catalog.scroll = (self.catalog.scroll + delta).max(0.0);
                             }
                         }
@@ -6624,7 +6725,7 @@ fn wrap_text_lines(ui: &Ui, face: Face, size: f32, text: &str, max_w: f32) -> Ve
         }
     }
     if lines.is_empty() {
-        lines.push("No additional description available.".into());
+        lines.push(tr("No additional description available.").into());
     }
     lines
 }

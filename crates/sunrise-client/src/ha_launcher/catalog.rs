@@ -79,6 +79,9 @@ impl RendererMode {
 #[serde(default)]
 pub struct Config {
     pub profile: u32,
+    /// None follows the selected game profile without changing options.txt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub launcher_language: Option<String>,
     /// Starling: the app opens straight into this instance, past the launcher; the Launcher
     /// button of the title screen and the pause menu comes back here.
     #[serde(default)]
@@ -201,6 +204,23 @@ impl Orientation {
     }
 }
 impl Config {
+    pub fn apply_launcher_language(&self, home: &Path) {
+        use crate::ha_launcher::launcher_locale;
+        if let Some(code) = self.launcher_language.as_deref() {
+            launcher_locale::set(code);
+        } else {
+            // Read only the locale, never load graphics or mod settings for the launcher.
+            let options = std::fs::read_to_string(self.game_home(home).join("options.txt"))
+                .unwrap_or_default();
+            if let Some(code) = options.lines().find_map(|line| line.strip_prefix("lang:")) {
+                launcher_locale::set(code);
+            } else if let Some(language) = sunrise_client::lang::current() {
+                launcher_locale::set(&language.code);
+            } else {
+                launcher_locale::set("en_us");
+            }
+        }
+    }
     pub fn game_settings(&self, home: &Path) -> crate::ha_launcher::client::settings::Settings {
         crate::ha_launcher::client::settings::Settings::load(
             &self.game_home(home).join("options.txt"),
@@ -776,6 +796,7 @@ fn package_mod_id(path: &Path, file_name: &str) -> String {
 impl Catalog {
     pub fn new(home: &Path) -> Self {
         let config = Config::load(home);
+        config.apply_launcher_language(home);
         let mut result = Self {
             local: vec![],
             bundled_enabled: Default::default(),

@@ -23,6 +23,7 @@ pub mod documents;
 pub mod gallery;
 pub mod kyorin_tools;
 pub mod launcher;
+pub mod launcher_locale;
 pub mod native_ime;
 pub mod platform;
 pub mod search_queue;

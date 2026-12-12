@@ -943,6 +943,7 @@ impl ApplicationHandler for Launcher {
             self.save_profile = None;
             if notice.restored_config {
                 self.catalog.config = crate::ha_launcher::catalog::Config::load(&self.home);
+                self.catalog.config.apply_launcher_language(&self.home);
                 self.audio = None;
                 self.last_cue = None;
                 crate::ha_launcher::configure_input_mode(self.catalog.config.input_host);

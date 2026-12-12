@@ -15,6 +15,7 @@ pub(super) enum Kind {
     Profile,
     InputHost,
     UiScale,
+    LauncherLanguage,
     ControlProfile,
     WorldBackup,
     Backups,
@@ -45,6 +46,18 @@ impl Launcher {
         let c = &self.catalog.config;
         let mut deletes = Vec::new();
         let (title, help, choices) = match kind {
+            Kind::LauncherLanguage => {
+                use crate::ha_launcher::launcher_locale::tr;
+                let current = c.launcher_language.as_deref();
+                (
+                    tr("Launcher language"),
+                    tr("Game language stays unchanged."),
+                    [(None, tr("Match game")), (Some("ru_ru"), "Русский"), (Some("en_us"), "English")]
+                        .into_iter()
+                        .map(|(code,label)| (label.into(),String::new(),Action::ChooseLauncherLanguage(code),code==current))
+                        .collect(),
+                )
+            }
             Kind::Display(option) => {
                 let current = option.value(&c.game_settings(&self.home));
                 (
@@ -363,28 +376,37 @@ impl Chooser {
         }
     }
     pub(super) fn navigation(&self, width: f32) -> Vec<([f32; 4], Action)> {
+        let (top, step, row) = self.row_metrics();
         self.choices
             .iter()
             .enumerate()
             .map(|(i, (_, _, action, _))| {
                 (
-                    [
-                        32.0,
-                        102.0 + i as f32 * 76.0 - self.scroll,
-                        width - 64.0,
-                        72.0,
-                    ],
+                    [32.0, top + i as f32 * step - self.scroll, width - 64.0, row],
                     *action,
                 )
             })
             .collect()
     }
     pub(super) fn viewport(&self, height: f32) -> [f32; 3] {
+        let (top, step, _) = self.row_metrics();
+        let bottom = height - 68.0;
         [
-            102.0,
-            height - 68.0,
-            (self.choices.len() as f32 * 76.0 - (height - 170.0)).max(0.0),
+            top,
+            bottom,
+            (self.choices.len() as f32 * step - (bottom - top)).max(0.0),
         ]
+    }
+    fn row_metrics(&self) -> (f32, f32, f32) {
+        if self
+            .choices
+            .first()
+            .is_some_and(|c| matches!(c.2, Action::ChooseLauncherLanguage(_)))
+        {
+            (72.0, 43.0, 42.0)
+        } else {
+            (102.0, 76.0, 72.0)
+        }
     }
     pub fn draw(&mut self, ui: &mut Ui, targets: &mut Vec<([f32; 4], Action)>, modal_anim: f32) {
         let (w, h) = (ui.w, ui.h);
@@ -414,24 +436,29 @@ impl Chooser {
             ui.hint_line(32.0, 70.0 + slide, w - 64.0, device, theme.text_primary);
         }
         let [top, bottom, max_scroll] = self.viewport(h);
+        let (_, step, row) = self.row_metrics();
         self.scroll = self.scroll.clamp(0.0, max_scroll);
         ui.set_clip(Some([0.0, top, w, (bottom - top).max(1.0)]));
         for (i, (label, detail, action, selected)) in self.choices.iter().enumerate() {
-            let y = top + i as f32 * 76.0 - self.scroll;
-            if y + 72.0 < top || y > bottom {
+            let y = top + i as f32 * step - self.scroll;
+            if y + row < top || y > bottom {
                 continue;
             }
             if *selected {
-                ui.fill(32.0, y + 9.0, 3.0, 54.0, theme.accent);
+                ui.fill(32.0, y + 9.0, 3.0, row - 18.0, theme.accent);
             }
-            ui.fill(32.0, y + 72.0, w - 64.0, 1.0, theme.border);
+            ui.fill(32.0, y + row, w - 64.0, 1.0, theme.border);
             let delete = self.deletes.get(i).copied().flatten();
             let text_w = w - 94.0 - if delete.is_some() { 80.0 } else { 0.0 };
             ui.text_clipped(
                 Face::SemiBold,
                 16.0,
                 48.0,
-                y + if detail.is_empty() { 24.0 } else { 11.0 },
+                y + if detail.is_empty() {
+                    (row - 24.0) * 0.5
+                } else {
+                    11.0
+                },
                 text_w,
                 theme.text_primary,
                 label,
@@ -445,7 +472,7 @@ impl Chooser {
                 theme.text_muted,
                 detail,
             );
-            if let Some(c) = ui.clip_rect([32.0, y, w - 64.0, 72.0]) {
+            if let Some(c) = ui.clip_rect([32.0, y, w - 64.0, row]) {
                 targets.push((c, *action));
             }
             // After the card's own target: the last one under a finger wins.

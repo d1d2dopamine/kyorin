@@ -4,6 +4,7 @@ use super::{
     my3_text,
 };
 use crate::ha_launcher::client::ui_theme::{Icon, active_theme};
+use crate::ha_launcher::launcher_locale::tr;
 
 #[path = "journal_art.rs"]
 mod art;
@@ -53,18 +54,18 @@ impl Launcher {
         let needs_account = !starling_account::OFFLINE && self.login.profile.is_none();
         let detail = if self.launching {
             if installed {
-                "Starting Minecraft…".into()
+                tr("Starting Minecraft…").into()
             } else {
-                "Opening setup…".into()
+                tr("Opening setup…").into()
             }
         } else if needs_account {
-            "Sign in to play".into()
+            tr("Sign in to play").into()
         } else if self.error.is_some() {
-            "Launch failed".into()
+            tr("Launch failed").into()
         } else if installed {
             format!("Java Edition  ·  {}", self.catalog.config.renderer.label())
         } else {
-            "Download game files to play".into()
+            tr("Download game files to play").into()
         };
         if title_y + title_size * 1.4 + 19. <= profile_y {
             line(
@@ -78,7 +79,7 @@ impl Launcher {
                 &detail,
             );
         }
-        let profile = format!("Profile {}", self.catalog.config.profile + 1);
+        let profile = format!("{} {}", tr("Profile"), self.catalog.config.profile + 1);
         let rect = [left, profile_y, width, profile_h];
         if !self.launching {
             self.targets.push((rect, Action::Profile));
@@ -140,9 +141,9 @@ impl Launcher {
             let save = if self.save_profile != Some(self.catalog.config.profile)
                 || self.save_scan.is_some()
             {
-                "Checking saves…"
+                tr("Checking saves…")
             } else {
-                self.latest_save.as_deref().unwrap_or("No saves found")
+                self.latest_save.as_deref().unwrap_or(tr("No saves found"))
             };
             if panel_h > 40. {
                 line(
@@ -153,7 +154,7 @@ impl Launcher {
                     bottom - 49.,
                     text_w,
                     color::hex(0xB6CECA, 255),
-                    "Latest save",
+                    tr("Latest save"),
                 );
             }
             line(
@@ -168,8 +169,8 @@ impl Launcher {
             );
         }
         let tools = [
-            ("Backups", Action::Backups),
-            ("Benchmark", Action::Benchmark),
+            (tr("Backups"), Action::Backups),
+            (tr("Benchmark"), Action::Benchmark),
         ];
         for (index, (name, action)) in tools.into_iter().enumerate() {
             let rect = [
@@ -185,7 +186,7 @@ impl Launcher {
             Some((
                 format!("Shader: {}", c.pack),
                 Some(c.detail.as_str()),
-                "Disable shader",
+                tr("Disable shader"),
                 Action::DisableCrashedShader,
             ))
         } else {
@@ -194,9 +195,9 @@ impl Launcher {
                     format!("Kyorin {} available", u.version),
                     None,
                     if self.update_download.is_some() {
-                        "Downloading…"
+                        tr("Downloading…")
                     } else {
-                        "Update APK"
+                        tr("Update APK")
                     },
                     Action::DownloadKyorinUpdate,
                 )
