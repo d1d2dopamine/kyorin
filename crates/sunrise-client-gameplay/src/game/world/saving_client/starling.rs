@@ -22,13 +22,10 @@ impl crate::game::ClientGame<'_> {
             let pauses = self.client.settings.file.bool("pauseOnLostFocus");
             if *focused {
                 self.client.saved_for_background = false;
-                self.client.audio.0.resume_output();
             } else {
                 self.save_for_background();
-                if pauses {
-                    self.client.audio.0.suspend_output();
-                }
             }
+            self.client.audio.0.set_focus_paused(!*focused && pauses);
         }
     }
 

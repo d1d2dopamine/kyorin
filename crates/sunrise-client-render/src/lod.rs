@@ -677,8 +677,7 @@ impl ReducedColumns {
             levels: std::array::from_fn(|_| std::sync::OnceLock::new()),
         }
     }
-    /// Builds the reduction levels whose bit is set in `levels`
-    /// (`Shared::detail_widths`), off the render thread.
+    /// Builds the reduction levels whose bit is set in `levels`, off the render thread.
     fn warm(self, levels: u8) -> Self {
         for level in 0..self.levels.len() {
             if levels & (1 << level) != 0 {
@@ -716,9 +715,11 @@ impl ReducedColumns {
 enum Job {
     Sample(TileKey),
     /// Summarize the chunk `Shared::observed` holds for this column.
-    Observe((i32, i32)),
+    Observe((i32, i32), u8),
     RequestDetail {
         chunks: Vec<(i32, i32)>,
+        /// One mask per requested chunk, in the same order as `chunks`.
+        widths: Vec<u8>,
         center: [i32; 2],
         /// `Lod::refreshes` when asking for detail. An empty request clears
         /// queued decoration without retagging any results still in flight.
@@ -817,18 +818,8 @@ struct Shared {
     stop: AtomicBool,
     /// Reduced far detail: samplers approximate wide cells.
     approximate: AtomicBool,
-    /// The reduction levels `Lod::apply_detail` reads, one bit each (level
-    /// `i` is a cell `2 << i` blocks wide), so the far terrain thread builds
-    /// them before it sends a chunk's columns on.
-    ///
-    /// Learned rather than derived from the plan: a chunk's ancestors are
-    /// read only where they were sampled, which the plan alone does not say.
-    /// `apply_detail` sets a bit the first time it reads that width, so the
-    /// first chunk of a width still reduces on the render thread and every
-    /// chunk after it finds the work done. Bits are never cleared: a width
-    /// the view has stopped using costs the worker a reduction nothing
-    /// reads, and holding all four is exactly the eager behaviour this
-    /// replaces.
+    /// Fallback for late or unrequested neighbors returned by generation.
+    /// Requested and observed chunks carry their own ready-width hints.
     detail_widths: std::sync::atomic::AtomicU8,
     /// On small machines, hold queued far meshing while near terrain loads.
     mesh_held: AtomicBool,
@@ -1166,13 +1157,17 @@ impl Lod {
                             );
                         }
                         let mut asked = 0;
+                        let mut requested_widths: FxHashMap<(i32, i32), u8> = FxHashMap::default();
                         'work: loop {
                             for (key, columns) in sampler.drain_details() {
+                                let widths =
+                                    requested_widths.get(&key).copied().unwrap_or_else(|| {
+                                        worker.detail_widths.load(Ordering::Relaxed)
+                                    });
                                 if tx
                                     .send(Done::Detail(
                                         key,
-                                        ReducedColumns::new(columns)
-                                            .warm(worker.detail_widths.load(Ordering::Relaxed)),
+                                        ReducedColumns::new(columns).warm(widths),
                                         asked,
                                     ))
                                     .is_err()
@@ -1212,7 +1207,7 @@ impl Lod {
                             let Some(job) = job else { continue };
                             step_behind(&worker, &mut behind);
                             let done = match job {
-                                Job::Observe(key) => {
+                                Job::Observe(key, widths) => {
                                     let chunk = worker.observed.lock().unwrap().remove(&key);
                                     let (Some(chunk), Some(kinds)) = (chunk, worker.kinds.get())
                                     else {
@@ -1220,18 +1215,17 @@ impl Lod {
                                     };
                                     let columns = summarize(&chunk, kinds);
                                     sampler.observed(key, &columns);
-                                    Done::Observed(
-                                        key,
-                                        ReducedColumns::new(columns)
-                                            .warm(worker.detail_widths.load(Ordering::Relaxed)),
-                                    )
+                                    Done::Observed(key, ReducedColumns::new(columns).warm(widths))
                                 }
                                 Job::RequestDetail {
                                     chunks,
+                                    widths,
                                     center,
                                     refreshes,
                                 } => {
                                     if let Some(refreshes) = refreshes {
+                                        requested_widths.clear();
+                                        requested_widths.extend(chunks.iter().copied().zip(widths));
                                         asked = refreshes;
                                     }
                                     sampler.request_detail(&chunks, center);
@@ -1701,6 +1695,20 @@ impl Lod {
             self.restale.insert(key);
         }
     }
+    /// Include covering tiles already ready or queued: a sample may finish
+    /// before its chunk arrives. Later plan changes can still use the lazy
+    /// fallback in `ReducedColumns::get`.
+    fn prewarm_widths(&self, (x, z): (i32, i32)) -> u8 {
+        let mut tile = TileKey { x, z, level: 0 };
+        let mut widths = 0;
+        for bit in 0..4 {
+            tile = tile.parent();
+            if self.ready.contains_key(&tile) || self.pending.contains(&tile) {
+                widths |= 1 << bit;
+            }
+        }
+        widths
+    }
     /// Capture actual block columns, including canopy gaps and material
     /// layers: the worker summarizes the chunk (`summarize`, a few
     /// milliseconds a chunk), then `finish_observed` keeps it.
@@ -1715,11 +1723,12 @@ impl Lod {
             .insert(key, chunk)
             .is_none()
         {
+            let widths = self.prewarm_widths(key);
             self.shared
                 .jobs
                 .lock()
                 .unwrap()
-                .push_back(Job::Observe(key));
+                .push_back(Job::Observe(key, widths));
             self.shared.wake.notify_all();
         }
     }
@@ -2056,6 +2065,10 @@ impl Lod {
             dx * dx + dz * dz
         });
         chunks.truncate(DETAIL_REQUEST);
+        let widths = chunks
+            .iter()
+            .map(|&chunk| self.prewarm_widths(chunk))
+            .collect();
         let refreshes = (!chunks.is_empty()).then_some(self.refreshes);
         self.detail_request_pending = true;
         self.shared
@@ -2064,6 +2077,7 @@ impl Lod {
             .unwrap()
             .push_back(Job::RequestDetail {
                 chunks,
+                widths,
                 center: camera,
                 refreshes,
             });
@@ -3534,12 +3548,16 @@ mod tests {
         lod.detail_request_at = long_ago;
         lod.request_detail([0, 0]);
         let Some(Job::RequestDetail {
-            chunks, refreshes, ..
+            chunks,
+            widths,
+            refreshes,
+            ..
         }) = lod.shared.jobs.lock().unwrap().pop_front()
         else {
             panic!("detail was not requested after the backlog drained");
         };
         assert_eq!(chunks, [(0, 0)]);
+        assert_eq!(widths, [0]);
         assert_eq!(refreshes, Some(requested_at));
 
         // The worker acknowledged the request, but may still have work in flight.
@@ -3605,8 +3623,38 @@ mod tests {
             );
         }
     }
-    /// Applying a chunk's detail records the cell widths it read, so the far
-    /// terrain thread reduces them before it sends the next chunk.
+    #[test]
+    fn prewarm_follows_the_chunk_not_past_views() {
+        let mut lod = Lod::scheduler_for_test();
+        lod.shared.detail_widths.store(0b1111, Ordering::Relaxed);
+        let chunk = (-1, 3);
+        let tile = |x, z, level| TileKey { x, z, level };
+        let samples = Arc::new(vec![Column::default(); CELLS * CELLS]);
+        for key in [
+            tile(-1, 3, 0),
+            tile(-1, 1, 1),
+            tile(-1, 0, 3),
+            tile(-1, 0, 5),
+        ] {
+            lod.ready.insert(key, samples.clone());
+        }
+        assert_eq!(lod.prewarm_widths(chunk), 0b0101);
+        assert_eq!(lod.prewarm_widths((0, 3)), 0, "neighbor across zero");
+        let columns = ReducedColumns::new(Arc::new(std::array::from_fn(|_| Column::default())))
+            .warm(lod.prewarm_widths(chunk));
+        assert_eq!(
+            columns.levels.each_ref().map(|l| l.get().is_some()),
+            [true, false, true, false]
+        );
+        // A newly ready parent must still receive the same detail, lazily.
+        lod.ready.insert(tile(-1, 0, 2), samples);
+        lod.apply_detail(chunk, &columns);
+        assert!(columns.levels[1].get().is_some());
+        assert!(columns.levels[3].get().is_none());
+        lod.pending.insert(tile(-1, 0, 4));
+        assert_eq!(lod.prewarm_widths(chunk), 0b1111);
+    }
+    /// Applying a chunk's detail records fallback widths for unrequested chunks.
     #[test]
     fn applying_detail_records_the_widths_it_read() {
         let mut lod = Lod::scheduler_for_test();
@@ -4628,7 +4676,8 @@ mod tests {
         };
         let observing = |lod: &Lod| {
             let jobs = lod.shared.jobs.lock().unwrap();
-            jobs.iter().any(|job| matches!(job, Job::Observe((5, 5))))
+            jobs.iter()
+                .any(|job| matches!(job, Job::Observe((5, 5), _)))
         };
         let pending = |lod: &Lod| -> Vec<TileKey> {
             let mut keys: Vec<_> = lod.pending.iter().copied().collect();
@@ -4647,7 +4696,7 @@ mod tests {
             .jobs
             .lock()
             .unwrap()
-            .push_back(Job::Observe((5, 5)));
+            .push_back(Job::Observe((5, 5), 0));
 
         // A chunk's move: the tiles still planned keep their place in line.
         lod.update([24., 64., 8.], 2, 64, none(), None);

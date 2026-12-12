@@ -1,5 +1,18 @@
 //! Frame pacing decisions shared by the Android client and host-side tests.
 
+/// Android reports SEVERE even on phones already running at 60 FPS. Lower the
+/// ceiling there, and wait for LIGHT or NONE before removing the cap. A failed
+/// status read is not evidence that the phone cooled down.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn thermal_cap(status: i32, previous: Option<i32>) -> Option<i32> {
+    match status {
+        0 | 1 => None,
+        3 => Some(45),
+        4.. => Some(30),
+        _ => previous, // MODERATE or an unavailable reading.
+    }
+}
+
 /// Keep the player's lower cap, including while cooling down in a menu.
 pub fn frame_limit(limit: i32, menu: bool, idle_ms: i64, thermal: Option<i32>) -> i32 {
     let limit = if menu {
@@ -27,6 +40,30 @@ pub fn steady_enough(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn severe_heat_reduces_a_sixty_fps_game_without_raising_lower_limits() {
+        let cap = thermal_cap(3, None);
+        assert_eq!(frame_limit(60, false, 0, cap), 45);
+        assert_eq!(frame_limit(30, false, 0, cap), 30);
+        assert_eq!(frame_limit(60, true, 701, cap), 24);
+        assert_eq!(frame_limit(0, false, 0, cap), 0);
+        for status in 4..=6 {
+            assert_eq!(thermal_cap(status, cap), Some(30));
+        }
+    }
+
+    #[test]
+    fn thermal_guard_holds_at_moderate_and_on_read_errors_until_cool() {
+        assert_eq!(thermal_cap(2, None), None);
+        assert_eq!(thermal_cap(-1, None), None);
+        for cap in [Some(45), Some(30)] {
+            assert_eq!(thermal_cap(2, cap), cap);
+            assert_eq!(thermal_cap(-1, cap), cap);
+            assert_eq!(thermal_cap(1, cap), None);
+            assert_eq!(thermal_cap(0, cap), None);
+        }
+    }
 
     #[test]
     fn idle_limit_only_applies_after_the_threshold_in_menus() {
