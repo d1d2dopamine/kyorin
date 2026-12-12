@@ -1,16 +1,16 @@
 //! Replay HUD and menu contacts through the input APIs, without a window.
 //! This does not inject OS events or open a real screen. Run with:
-//! cargo test -p sunrise-client-lib --test mobile_input
+//! cargo test --locked --no-default-features -p sunrise-client-lib --test mobile_input
 use sunrise_client_lib::{
     android_control_ui::{Gesture, TouchUi},
-    android_controls::{Control, TouchControls, camera_delta_with_mouse},
+    android_controls::{Control, Mode, TouchControls, camera_delta_with_mouse},
     gamepad::{Button, Edges, PadState},
     mouse::{LookOptions, MouseLook},
     widgets,
 };
 use winit::event::TouchPhase::{Cancelled, Ended, Moved, Started};
 
-const SIZES: [(u32, u32); 2] = [(1280, 720), (2400, 1080)];
+const SIZES: [(u32, u32); 3] = [(480, 270), (1280, 720), (2400, 1080)];
 
 fn surface(w: u32, h: u32, control: Control) -> (TouchControls, [f32; 2]) {
     let mut pad = TouchControls::default();
@@ -108,7 +108,7 @@ fn jump_wobble_is_quiet_but_deliberate_drag_and_another_finger_turn() {
             let d = pad.update(id, point, false, false);
             camera_delta_with_mouse(d, w, h, &pad.settings, 0.5, false, false, 1.)
         };
-        // The same small finger motion on both aspect ratios, not a held drag.
+        // The same small finger motion on all three screens, not a held drag.
         let drift = [p[0], p[1] + 0.006];
         assert_eq!(turn(&mut pad, 5, drift), [0.; 2], "{w}x{h}");
         assert!(pad.poll_state().held(Button::South));
@@ -122,6 +122,42 @@ fn jump_wobble_is_quiet_but_deliberate_drag_and_another_finger_turn() {
         pad.update(5, p, false, true);
         assert_eq!(pad.poll_state(), PadState::default());
         assert_eq!(pad.take_tap(), None);
+    }
+}
+
+#[test]
+fn a_world_swipe_is_not_a_tap_even_if_only_the_release_moves() {
+    for (w, h) in SIZES {
+        for mode in Mode::ALL {
+            let mut pad = TouchControls::default();
+            pad.viewport(w, h);
+            pad.settings.mode = mode;
+            pad.settings.crosshair_gestures = true;
+            let start = [0.6, 0.4];
+            assert_eq!(pad.control_at(start), None);
+            // Android can report the final movement only on lift. Reuse the
+            // finger id so the next genuine tap must still work after a swipe.
+            for (end, tap) in [
+                ([0.65, 0.4], false),
+                ([0.6, 0.406], true),
+                ([0.6, 0.46], false),
+                (start, true),
+            ] {
+                for moved in [false, true] {
+                    pad.update(11, start, true, false);
+                    if moved {
+                        pad.update(11, end, false, false);
+                    }
+                    pad.update(11, end, false, true);
+                    assert_eq!(
+                        pad.take_tap().is_some(),
+                        tap,
+                        "{w}x{h} {mode:?} to {end:?}, moved={moved}"
+                    );
+                    assert_eq!(pad.take_tap(), None);
+                }
+            }
+        }
     }
 }
 

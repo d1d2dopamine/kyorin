@@ -1,8 +1,10 @@
-//! Host-only test root for Kyorin's real recorder and renderer timing modules.
+//! Host-only test root for Kyorin's recorder, renderer timing and input modules.
 //! No client, window, GPU or Android runtime is linked here.
 #![allow(dead_code)]
 
 extern crate self as sunrise_client_render;
+
+mod kyorin_input;
 
 #[path = "../../crates/sunrise-client-render/src/gfx/benchmark_wait.rs"]
 mod benchmark_wait;
