@@ -7107,7 +7107,12 @@ fn touch_hud_editor_at(
                             ));
                         }
                     }
-                    EditorDragKind::Move { offset, .. } => {
+                    EditorDragKind::Move {
+                        start_pos,
+                        start_center,
+                        offset,
+                        ..
+                    } => {
                         let aspect = tc.aspect();
                         let mut center = [point[0] - offset[0], point[1] - offset[1]];
                         if tc.settings.left_handed {
@@ -7117,23 +7122,26 @@ fn touch_hud_editor_at(
                             center = center.map(|v| (v * 40.0).round() / 40.0);
                         }
                         let mode_idx = tc.settings.mode.index();
+                        let move_button = |pl: &mut crate::android_controls::Placement| {
+                            let [_, _, rw, rh] = pl.rect(aspect);
+                            // Sliding along one edge must not save the cutout offset,
+                            // display scaling or grid correction on the other axis.
+                            for (i, (size, span)) in [(rw, w), (rh, h)].into_iter().enumerate() {
+                                let half = size * 0.5;
+                                pl.center[i] = if (point[i] - start_pos[i]).abs() * span <= 3.0 {
+                                    start_center[i]
+                                } else {
+                                    center[i].clamp(half, (1.0 - half).max(half))
+                                };
+                            }
+                        };
                         if let Some(idx) = ed.selected_custom {
                             if let Some(btn) = tc.settings.custom_buttons.get_mut(idx) {
-                                let pl = &mut btn.layouts[mode_idx];
-                                let [_, _, rw, rh] = pl.rect(aspect);
-                                pl.center = [
-                                    center[0].clamp(rw * 0.5, (1.0 - rw * 0.5).max(rw * 0.5)),
-                                    center[1].clamp(rh * 0.5, (1.0 - rh * 0.5).max(rh * 0.5)),
-                                ];
+                                move_button(&mut btn.layouts[mode_idx]);
                             }
                         } else if let Some(c) = ed.selected {
                             let slot = tc.settings.slot(c);
-                            let pl = &mut tc.settings.layouts[mode_idx][slot];
-                            let [_, _, rw, rh] = pl.rect(aspect);
-                            pl.center = [
-                                center[0].clamp(rw * 0.5, (1.0 - rw * 0.5).max(rw * 0.5)),
-                                center[1].clamp(rh * 0.5, (1.0 - rh * 0.5).max(rh * 0.5)),
-                            ];
+                            move_button(&mut tc.settings.layouts[mode_idx][slot]);
                         }
                         if ended {
                             ed.active_drag = None;
@@ -8281,6 +8289,7 @@ fn touch_hud_editor_at(
         }
 
         // 7. Hit-test Custom Buttons (in both MCPE and GoyControl modes) & Built-in Controls for Selection + Move Drag
+        let mode_idx = tc.settings.mode.index();
         for i in (0..tc.settings.custom_buttons.len()).rev() {
             let pl = tc.custom_placement(i);
             let r = pl.rect(aspect);
@@ -8291,6 +8300,7 @@ fn touch_hud_editor_at(
                     id,
                     EditorDragKind::Move {
                         start_pos: point,
+                        start_center: tc.settings.custom_buttons[i].layouts[mode_idx].center,
                         moved: false,
                         offset: [point[0] - pl.center[0], point[1] - pl.center[1]],
                     },
@@ -8313,10 +8323,21 @@ fn touch_hud_editor_at(
             if crate::android_controls::layout::contains(r, point) {
                 ed.selected = Some(c);
                 ed.selected_custom = None;
+                let mut start_center = tc.settings.layouts[mode_idx][tc.settings.slot(c)].center;
+                // Portrait factory shortcuts and Swap have their own horizontal
+                // anchors, which stop applying once a player moves them.
+                if tc.fit_placement(tc.settings.placement(c)).center[0] != pl.center[0] {
+                    start_center[0] = if tc.settings.left_handed {
+                        1.0 - pl.center[0]
+                    } else {
+                        pl.center[0]
+                    };
+                }
                 ed.active_drag = Some((
                     id,
                     EditorDragKind::Move {
                         start_pos: point,
+                        start_center,
                         moved: false,
                         offset: [point[0] - pl.center[0], point[1] - pl.center[1]],
                     },
@@ -8361,6 +8382,36 @@ mod tests {
             assert!(ed.undo_stack.is_empty());
             assert_eq!(tc.settings, ed.original);
         }
+    }
+
+    #[test]
+    fn dragging_along_a_cutout_preserves_the_saved_distance_from_the_edge() {
+        use crate::android_controls::{CustomButton, Placement, TouchControls};
+        let mut tc = TouchControls::default();
+        tc.viewport(800, 360);
+        tc.safe_insets(800, 360, [100, 0, 100, 0]);
+        tc.settings.button_scale = 1.4;
+        tc.settings.avoid_cutout = true;
+        tc.settings.snap_to_grid = true;
+        tc.settings.left_handed = true;
+        let mut key = CustomButton::new("key.mouse.left".into(), 0);
+        key.layouts = [Placement::new(0.94, 0.5, 0.14); 3];
+        tc.settings.custom_buttons = vec![key];
+        tc.open_editor();
+        let pos = tc.custom_placement(0).center;
+        assert!(pos[0] > 0.125);
+        super::touch_hud_editor_at(&mut tc, [800., 360.], 7, pos, true, false);
+        super::touch_hud_editor_at(&mut tc, [800., 360.], 7, [0.4, 0.44], false, false);
+        super::touch_hud_editor_at(
+            &mut tc,
+            [800., 360.],
+            7,
+            [pos[0] + 0.001, 0.39],
+            false,
+            true,
+        );
+        let placement = tc.settings.custom_buttons[0].layouts[tc.settings.mode.index()];
+        assert_eq!(placement.center, [0.94, 0.4]);
     }
 
     #[test]

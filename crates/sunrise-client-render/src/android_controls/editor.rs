@@ -7,6 +7,7 @@ use super::*;
 pub enum EditorDragKind {
     Move {
         start_pos: [f32; 2],
+        start_center: [f32; 2],
         moved: bool,
         offset: [f32; 2],
     },
