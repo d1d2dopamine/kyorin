@@ -402,19 +402,46 @@ pub use viewed_meshing::{
 /// Keep the normal section cap for light meshes. From 8 to 24 MiB of
 /// queued buffers, gradually reserve the remaining slots for draining.
 #[cfg(any(target_os = "android", test))]
-fn mobile_queue_pressure(room: usize, queued: usize, reserved: usize) -> usize {
-    let excess = reserved.saturating_sub(8 << 20).min(16 << 20);
-    let remaining = room.saturating_sub(queued);
-    queued + (remaining as u64 * excess as u64 / (16 << 20)) as usize
+fn mobile_queue_pressure(room: usize, sizes: impl ExactSizeIterator<Item = usize>) -> usize {
+    const START: usize = 8 << 20;
+    const RAMP: usize = 16 << 20;
+
+    let queued = sizes.len();
+    if queued >= room {
+        return queued;
+    }
+    let mut reserved = 0usize;
+    for bytes in sizes {
+        reserved = reserved.saturating_add(bytes);
+        if reserved >= START + RAMP {
+            return room;
+        }
+    }
+    let excess = reserved.saturating_sub(START);
+    queued + ((room - queued) as u64 * excess as u64 / RAMP as u64) as usize
 }
 
 #[cfg(test)]
 #[test]
 fn dense_mobile_queues_stop_new_work_without_discarding_pending_uploads() {
-    assert_eq!(mobile_queue_pressure(128, 16, 8 << 20), 16);
-    assert_eq!(mobile_queue_pressure(128, 16, 16 << 20), 72);
-    assert_eq!(mobile_queue_pressure(128, 16, 24 << 20), 128);
-    assert_eq!(mobile_queue_pressure(128, 144, 48 << 20), 144);
+    use std::iter::repeat_n;
+
+    assert_eq!(mobile_queue_pressure(128, repeat_n(512 << 10, 16)), 16);
+    assert_eq!(mobile_queue_pressure(128, repeat_n(1 << 20, 16)), 72);
+    assert_eq!(mobile_queue_pressure(128, repeat_n(1536 << 10, 16)), 128);
+    assert_eq!(mobile_queue_pressure(128, repeat_n(1 << 20, 144)), 144);
+}
+
+#[cfg(test)]
+#[test]
+fn full_mobile_queues_skip_remaining_mesh_sizes() {
+    let full = (0..128).map(|_| panic!("no free slots"));
+    assert_eq!(mobile_queue_pressure(128, full), 128);
+    let dense = (0..64).map(|i| {
+        assert!(i < 3, "the first three meshes already reserve 24 MiB");
+        8 << 20
+    });
+    assert_eq!(mobile_queue_pressure(128, dense), 128);
 }
 
 impl MeshStreamer {
@@ -523,11 +550,10 @@ impl MeshStreamer {
         self.upload_backlog = pending.len();
         #[cfg(target_os = "android")]
         if !pending.is_empty() {
-            let room = self.chunks.workers() * 32;
-            let reserved = pending.iter().fold(0usize, |n, upload| {
-                n.saturating_add(upload.mesh.capacity_bytes())
-            });
-            self.upload_backlog = mobile_queue_pressure(room, pending.len(), reserved);
+            self.upload_backlog = mobile_queue_pressure(
+                self.chunks.workers() * 32,
+                pending.iter().map(|upload| upload.mesh.capacity_bytes()),
+            );
         }
     }
 

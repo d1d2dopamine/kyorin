@@ -304,11 +304,15 @@ impl crate::game::ClientGame<'_> {
                 self.client.streaming.free(spent);
             }
             renderer.remove_columns(unloaded.iter().map(|c| (c.x, c.z)));
-            // Meshes in the works are the view's terrain while it is new, then edits'.
-            let meshing = self.client.streaming.busy() || !self.client.pending_uploads.0.is_empty();
+            // Meshes count as arriving terrain only for a recent view. Check the
+            // worker queue last: busy() may need the workers' shared lock.
             let sampling = self.client.lod.0.as_ref().is_some_and(|lod| lod.sampling());
             renderer.set_terrain_loading(
-                arriving || (meshing && self.client.view_arrival.recent(now)) || sampling,
+                arriving
+                    || sampling
+                    || (self.client.view_arrival.recent(now)
+                        && (!self.client.pending_uploads.0.is_empty()
+                            || self.client.streaming.busy())),
             );
             if let (Some(lod), Some(player)) = (&mut self.client.lod.0, &self.common.player) {
                 let lod_distance = sunrise_client::graphics::lod_distance_capped(
