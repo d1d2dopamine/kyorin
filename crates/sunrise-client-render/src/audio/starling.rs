@@ -6,26 +6,56 @@
 use super::*;
 
 impl Audio {
-    /// The app went to the background (Android): the output stream stops until
-    /// `resume_output`, which plays on where it was.
+    /// Suspend output until the Android surface returns.
     pub fn suspend_output(&mut self) {
         #[cfg(feature = "audio")]
-        if let Some(stream) = &self._stream {
-            use cpal::traits::StreamTrait;
-            if let Err(e) = stream.pause() {
-                log::warn!("Sunrise: pausing the sound output: {e}");
-            }
+        {
+            self.output_state.surface_suspended = true;
+            self.sync_output();
         }
     }
 
     pub fn resume_output(&mut self) {
         #[cfg(feature = "audio")]
-        if let Some(stream) = &self._stream {
-            use cpal::traits::StreamTrait;
-            if let Err(e) = stream.play() {
-                log::warn!("Sunrise: resuming the sound output: {e}");
-            }
+        {
+            self.output_state.surface_suspended = false;
+            self.sync_output();
         }
+    }
+
+    /// Focus can change without a surface lifecycle event, e.g. under a notification shade.
+    pub fn set_focus_paused(&mut self, paused: bool) {
+        #[cfg(feature = "audio")]
+        {
+            self.output_state.focus_paused = paused;
+            self.sync_output();
+        }
+        #[cfg(not(feature = "audio"))]
+        let _ = paused;
+    }
+
+    #[cfg(feature = "audio")]
+    pub(super) fn sync_output(&mut self) {
+        let Some(stream) = &self._stream else {
+            return;
+        };
+        self.output_state.sync(|pause| {
+            if pause {
+                stream
+                    .pause()
+                    .inspect_err(|e| {
+                        log::warn!("Sunrise: pausing the sound output: {e}");
+                    })
+                    .is_ok()
+            } else {
+                stream
+                    .play()
+                    .inspect_err(|e| {
+                        log::warn!("Sunrise: resuming the sound output: {e}");
+                    })
+                    .is_ok()
+            }
+        });
     }
 
     /// Sound the game made itself, mono `samples` at `rate` Hz played once at `gain`, at the

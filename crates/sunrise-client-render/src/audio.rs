@@ -6,6 +6,8 @@
 //! and attenuated, multi-channel buffers (stereo music and records) played
 //! direct as OpenAL does.
 mod mic;
+#[cfg(any(feature = "audio", test))]
+mod output_state;
 #[path = "audio/starling.rs"]
 mod starling;
 #[allow(unused_imports)]
@@ -488,6 +490,8 @@ pub use sunrise_level::audio_capture::CapturedSound;
 
 pub struct Audio {
     _stream: Option<Stream>,
+    #[cfg(feature = "audio")]
+    output_state: output_state::OutputState,
     device_name: String,
     pub engine: SoundEngine,
     backend: MixerBackend,
@@ -1886,6 +1890,8 @@ impl Audio {
         let mics_enabled = false;
         Self {
             _stream: stream,
+            #[cfg(feature = "audio")]
+            output_state: output_state::OutputState::default(),
             device_name: target_device.to_owned(),
             engine,
             backend: MixerBackend {
@@ -1973,6 +1979,8 @@ impl Audio {
             return Ok(());
         }
         self._stream = Some(Self::open_named(self.backend.mixer.clone(), name)?);
+        self.output_state.opened();
+        self.sync_output();
         self.device_name = name.to_owned();
         self.backend.live = true;
         self.backend.streams.output_lost(false);
@@ -2065,6 +2073,8 @@ impl Audio {
         engine.loaded = self.backend.live;
         Self {
             _stream: None,
+            #[cfg(feature = "audio")]
+            output_state: output_state::OutputState::default(),
             device_name: self.device_name.clone(),
             engine,
             backend: MixerBackend {
