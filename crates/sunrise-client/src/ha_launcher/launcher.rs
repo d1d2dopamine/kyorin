@@ -677,6 +677,7 @@ impl Launcher {
 
 impl ApplicationHandler for Launcher {
     fn resumed(&mut self, events: &ActiveEventLoop) {
+        crate::benchmark::mobile::reload_detail_setting();
         self.dirty = true;
         self.configure_screen();
         if let Err(error) = self.open(events) {

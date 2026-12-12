@@ -250,6 +250,7 @@ pub(super) enum Action {
     Logs,
     RecordPerformance,
     DiagnosticDetails,
+    BenchmarkDetails,
     ExportPerformance,
     ExportDiagnostics,
     Benchmark,
@@ -4793,6 +4794,14 @@ impl Launcher {
                 if self.diagnostic_details {
                     rows.extend([
                         (
+                            text("Detailed benchmark", "Подробный тест"),
+                            text("Track camera and terrain queues", "Камера и очереди чанков"),
+                            SettingControl::Toggle(
+                                crate::benchmark::mobile::detail_enabled(),
+                                Action::BenchmarkDetails,
+                            ),
+                        ),
+                        (
                             text("Last report", "Последний отчёт"),
                             text("Device settings and errors", "Устройство и ошибки"),
                             SettingControl::Button(text("Summary", "Сводка"), Action::Logs, false),
@@ -5888,6 +5897,20 @@ impl Launcher {
                 });
             }
             Some(Action::ExportDiagnostics) => {}
+            Some(Action::BenchmarkDetails) => {
+                use crate::benchmark::mobile;
+                let enabled = !mobile::detail_enabled();
+                let saved = mobile::set_detail_enabled(enabled).is_ok();
+                self.catalog.status = match (is_ru(), saved, enabled) {
+                    (true, false, _) => "Настройка теста не сохранена.",
+                    (false, false, _) => "Couldn't save the benchmark setting.",
+                    (true, true, true) => "Следующий тест будет подробным.",
+                    (false, true, true) => "The next test will include scene details.",
+                    (true, true, false) => "Обычный тест.",
+                    (false, true, false) => "Standard benchmark.",
+                }
+                .into();
+            }
             Some(Action::DiagnosticDetails) => {
                 self.diagnostic_details = !self.diagnostic_details;
             }
