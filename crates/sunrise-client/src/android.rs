@@ -1502,9 +1502,8 @@ fn thermal_headroom() -> Option<f32> {
         .filter(|h| h.is_finite())
 }
 
-/// Universal Android thermal guard using `AThermal_getCurrentThermalStatus` (API 30+).
-/// Gently steps down FPS before OEM thermal policies violently chop frame pacing to choppy
-/// 45-55 FPS, with hysteresis so the cap does not oscillate. Disable via `KYORIN_THERMAL_GUARD=off`.
+/// Poll Android's thermal status at most once every four seconds. The cap only
+/// lowers the player's limit. Disable via `KYORIN_THERMAL_GUARD=off`.
 pub fn thermal_fps_cap() -> Option<i32> {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     if !*ENABLED.get_or_init(|| std::env::var("KYORIN_THERMAL_GUARD").as_deref() != Ok("off")) {
@@ -1532,13 +1531,7 @@ pub fn thermal_fps_cap() -> Option<i32> {
     let Some(status) = thermal_status() else {
         return state.cap;
     };
-    let next = match status {
-        s if s >= 5 => Some(30),
-        4 => Some(45),
-        3 => Some(60),
-        2 => state.cap, // hysteresis: hold current cap while MODERATE
-        _ => None,      // cooled to NONE/LIGHT: restore full FPS
-    };
+    let next = crate::mobile_performance::thermal_cap(status, state.cap);
     if next != state.cap {
         log::info!("Kyorin: thermal guard status={status}, FPS cap -> {next:?}");
         state.cap = next;
