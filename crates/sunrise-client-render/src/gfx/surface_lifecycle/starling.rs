@@ -70,12 +70,16 @@ impl Renderer {
         if !drawable_size(width, height, self.device.limits().max_texture_dimension_2d) {
             return Ok(());
         }
-        let resized = [width, height] != [self.config.width, self.config.height];
+        let previous = [self.config.width, self.config.height];
         self.config.width = width;
         self.config.height = height;
-        self.recreate_surface()?;
-        if resized {
-            self.depth = Self::depth(&self.device, &self.config);
+        if let Err(error) = self.recreate_surface() {
+            // A retry at this size still needs to update the old depth view.
+            [self.config.width, self.config.height] = previous;
+            return Err(error);
+        }
+        if [width, height] != previous {
+            self.resize_world_views();
         }
         self.suspended = false;
         self.detached = false;

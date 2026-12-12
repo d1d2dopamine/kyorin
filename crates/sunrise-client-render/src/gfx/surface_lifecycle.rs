@@ -128,10 +128,16 @@ impl Renderer {
         } else {
             self.offscreen = Some(Self::offscreen_target(&self.device, &self.config));
         }
+        self.resize_world_views();
+    }
+
+    // Surface recreation and a window resize must publish the same depth
+    // binding to mods and the same dimensions to the external pipeline.
+    fn resize_world_views(&mut self) {
         self.swap_world_depth(Self::depth(&self.device, &self.config));
         self.refresh_mod_frame_views();
         if let Some(pipeline) = &mut self.external {
-            pipeline.resize([width, height]);
+            pipeline.resize([self.config.width, self.config.height]);
         }
     }
 
