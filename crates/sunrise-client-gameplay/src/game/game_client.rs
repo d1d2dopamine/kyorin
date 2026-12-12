@@ -2062,12 +2062,16 @@ impl crate::game::ClientGame<'_> {
                     self.follow_retry()?;
                     self.apply_mouse_look();
                     self.advance_flight();
-                    if self.kyorin_benchmark_active() {
+                    let benchmarking = self.kyorin_benchmark_active();
+                    if benchmarking {
                         self.kyorin_benchmark_camera();
                     }
                     self.tick_world_icon();
                     let ticked = Instant::now();
                     let limit = self.framerate_limit();
+                    if let Some(r) = self.client.renderer.0.as_mut() {
+                        r.benchmark_wait.begin(benchmarking);
+                    }
                     let rendered = limit != 0 && self.render_and_flip(elapsed)?;
                     self.native_frame_end()?;
                     // Drain once for both the raw flight and the slow-frame/capture route.

@@ -5,6 +5,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+use sunrise_client_render::gfx::WaitPhases;
 use zip::{ZipWriter, write::SimpleFileOptions};
 
 static REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -51,6 +52,7 @@ struct PreviousRedraw {
     tick_wall_ms: f32,
     cpu_ms: f32,
     renderer_wait_ms: Option<f32>,
+    renderer_wait_phases: Option<WaitPhases>,
 }
 
 #[derive(Serialize)]
@@ -63,7 +65,7 @@ struct SlowInterval {
 #[derive(Default)]
 pub struct Capture {
     frames: Vec<Frame>,
-    last_redraw: Option<(RedrawTiming, Option<f32>)>,
+    last_redraw: Option<(RedrawTiming, Option<f32>, Option<WaitPhases>)>,
     slow_intervals: Vec<SlowInterval>,
 }
 
@@ -75,12 +77,13 @@ impl Capture {
         frame: Frame,
         timing: RedrawTiming,
         wait_ms: Option<f32>,
+        phases: Option<WaitPhases>,
     ) -> bool {
         let last = self.last_redraw;
         if !self.record(frame) {
             return false;
         }
-        self.last_redraw = Some((timing, wait_ms));
+        self.last_redraw = Some((timing, wait_ms, phases));
         if frame.frame_ms <= 1000. / 30. {
             return true;
         }
@@ -98,7 +101,7 @@ impl Capture {
             self.slow_intervals.remove(index);
         }
         let frame_index = self.frames.len() - 1;
-        let previous = last.and_then(|(prior, renderer_wait_ms)| {
+        let previous = last.and_then(|(prior, renderer_wait_ms, renderer_wait_phases)| {
             let elapsed = timing.start.checked_duration_since(prior.start)?;
             let prev = self.frames[frame_index - 1];
             (prev.stage == frame.stage && elapsed.as_secs_f32() * 1000. == frame.frame_ms)
@@ -112,6 +115,7 @@ impl Capture {
                     tick_wall_ms: (prior.ticked - prior.updated).as_secs_f32() * 1000.,
                     cpu_ms: prev.cpu_ms,
                     renderer_wait_ms,
+                    renderer_wait_phases,
                 })
         });
         self.slow_intervals.push(SlowInterval {
@@ -188,6 +192,7 @@ impl Capture {
             "source_dirty":option_env!("SUNRISE_ANDROID_BUILD_DIRTY"),"device":device,"graphics":graphics,
             "seed":super::SEED,"duration_ms":elapsed_ms,"planned_duration_ms":DURATION_MS,"stages":stages,"overall":metrics(&self.frames),
             "slow_intervals":self.slow_intervals,
+            "renderer_wait_note":"renderer_wait_phases splits renderer_wait_ms, not extra time. Landing includes previous submission, device polling and preparation. Queue counts separately recorded submit-thread waits. Acquire and present are wall scopes, not pure GPU times. async_submit means handed to the submit thread; its present is unmeasured (null). No isolated poll or submit duration.",
             "interval_note":"Up to 16 longest intervals above 33.33 ms. frame_index is zero-based in frames.jsonl. frame_ms ends at redraw entry; t_ms and cpu_ms are sampled after rendering. previous is the preceding same-stage redraw if matched, otherwise null. cpu_ms is wall time minus renderer_wait_ms. update_wall_ms and tick_wall_ms are wall phases within that redraw. interval_thread_cpu_ms measures redraw-thread CPU between redraw starts, including work outside those phases. It can overlap renderer waits; do not sum these fields or infer the cause of a stall.",
             "thermal_comparison":comparison,"note":"GPU timestamps can lag; null means unavailable. Temperatures are sampled, not measured per frame. Delta also reflects terrain cache and other changes. latest.log records only benchmark stage timings and frame counts."}),
         )
@@ -614,7 +619,7 @@ mod tests {
                 updated: start + Duration::from_millis(1 + i as u64),
                 ticked: start + Duration::from_millis(4 + i as u64),
             };
-            assert!(cap.record_redraw(f, timing, Some(1.)));
+            assert!(cap.record_redraw(f, timing, Some(1.), None));
         }
         let rows = serde_json::to_value(&cap.slow_intervals).unwrap();
         assert_eq!(rows[1]["previous"]["cpu_ms"], 39.);
@@ -650,7 +655,12 @@ mod tests {
         ] {
             let mut f = frame(end, ms);
             f.cpu_ms = cpu;
-            assert!(cap.record_redraw(f, timing(base + Duration::from_millis(start)), Some(wait)));
+            assert!(cap.record_redraw(
+                f,
+                timing(base + Duration::from_millis(start)),
+                Some(wait),
+                None
+            ));
         }
         let rows = serde_json::to_value(&cap.slow_intervals).unwrap();
         assert!(rows[0]["previous"].is_null());
@@ -670,6 +680,7 @@ mod tests {
             assert!(cap.record_redraw(
                 frame(i * 40, ms),
                 timing(base + Duration::from_millis(u64::from(i * 40))),
+                None,
                 None
             ));
         }

@@ -156,7 +156,9 @@ impl Renderer {
                 Ok(()) => {
                     self.deferred = Some(offscreen);
                     // The frame's waits for the previous one on the submit thread.
-                    self.last_wait += self.queue.take_waited();
+                    let queued = self.queue.take_waited();
+                    self.last_wait += queued;
+                    self.benchmark_wait.finish(queued, None);
                     self.last_encode = started.elapsed().saturating_sub(self.last_wait);
                     self.visible = visible;
                     self.visible_lods = visible_lods;
@@ -243,7 +245,8 @@ impl Renderer {
             return Err(super::in_flight::LOST.into());
         }
         // The frame's own waits for the submit thread (its queue writes and passes).
-        self.last_wait += self.queue.take_waited();
+        let queued = self.queue.take_waited();
+        self.last_wait += queued;
         let present = Instant::now();
         if let Some(surface_frame) = surface_frame {
             // On Wayland this ties RedrawRequested to the compositor's frame
@@ -277,7 +280,9 @@ impl Renderer {
             self.in_flight.push_back(submission);
             self.wait_in_flight();
         }
-        self.last_wait += present.elapsed();
+        let present_time = present.elapsed();
+        self.last_wait += present_time;
+        self.benchmark_wait.finish(queued, Some(present_time));
         // Inside the present's time already.
         self.queue.take_waited();
         self.last_encode = started.elapsed().saturating_sub(self.last_wait);

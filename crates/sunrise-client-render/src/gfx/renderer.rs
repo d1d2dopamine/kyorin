@@ -26,6 +26,7 @@ pub struct Renderer {
     /// (acquiring, presenting, offscreen pacing, the submit thread holding the queue),
     /// excluded from CPU time.
     pub last_wait: std::time::Duration,
+    pub benchmark_wait: BenchmarkWait,
     /// CPU time of the last `render`, waits excluded.
     pub last_encode: std::time::Duration,
     /// Watched only while HDR is On or Auto, including Auto in SDR;

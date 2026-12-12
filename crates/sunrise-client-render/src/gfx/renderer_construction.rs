@@ -2513,6 +2513,7 @@ impl Renderer {
             gpu_times: Vec::new(),
             lightmap_chart: core_lightmap::LightmapChart::new(),
             last_wait: std::time::Duration::ZERO,
+            benchmark_wait: Default::default(),
             last_encode: std::time::Duration::ZERO,
             window,
             ray_scene: surface_setup::ray_query::ray_scene::RayScene::new(&device),

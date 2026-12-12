@@ -85,7 +85,9 @@ impl Renderer {
         } else {
             self.surface.as_ref().map(|s| s.get_current_texture())
         };
-        self.last_wait = landed + queued + acquire.elapsed();
+        let acquire_time = acquire.elapsed();
+        self.last_wait = landed + queued + acquire_time;
+        self.benchmark_wait.acquire(landed, queued, acquire_time);
         // Inside the acquire's time already.
         self.queue.take_waited();
         let (surface_frame, reconfigure) = match acquired {

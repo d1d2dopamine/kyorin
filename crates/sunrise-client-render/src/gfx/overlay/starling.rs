@@ -65,7 +65,8 @@ impl Renderer {
         self.gpu_frame = false;
         self.gpu_sourced_frame = false;
         let submission = crate::spans::time("submit", || self.queue.submit([commands]));
-        self.last_wait += self.queue.take_waited();
+        let queued = self.queue.take_waited();
+        self.last_wait += queued;
         let present = Instant::now();
         if let Some(surface_frame) = surface_frame {
             if self.config.present_mode == wgpu::PresentMode::Fifo {
@@ -82,7 +83,9 @@ impl Renderer {
                 self.wait_in_flight();
             }
         }
-        self.last_wait += present.elapsed();
+        let present_time = present.elapsed();
+        self.last_wait += present_time;
+        self.benchmark_wait.finish(queued, Some(present_time));
         self.queue.take_waited();
         self.last_encode = started.elapsed().saturating_sub(self.last_wait);
         Ok(true)

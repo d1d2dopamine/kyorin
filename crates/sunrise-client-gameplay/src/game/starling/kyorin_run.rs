@@ -509,6 +509,7 @@ impl crate::game::ClientGame<'_> {
             frame,
             timing,
             renderer.map(|r| r.last_wait.as_secs_f32() * 1000.),
+            renderer.and_then(|r| r.benchmark_wait.phases()),
         ) {
             run.cancelled = true;
         }
