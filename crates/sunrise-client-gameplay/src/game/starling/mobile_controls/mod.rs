@@ -27,11 +27,21 @@ pub(in crate::game) struct HotbarHold {
     pub(in crate::game) swiped: bool,
 }
 
+struct MenuContact {
+    finger: u64,
+    screen: Screen,
+    title: Option<u64>,
+    at: Instant,
+    start: winit::dpi::PhysicalPosition<f64>,
+}
+
 #[derive(Default)]
 pub(super) struct MobileControls {
     pub controls: sunrise_client::android_controls::TouchControls,
     pub keypad: sunrise_client::keypad::Keypad,
     pub ui: sunrise_client::android_control_ui::TouchUi,
+    pub(in crate::game) row_press: sunrise_client::title::RowPress,
+    menu_start: Option<MenuContact>,
     custom_keys: std::collections::HashSet<KeyCode>,
     custom_pressed_at: std::collections::HashMap<String, u64>,
     late_custom_releases: Vec<String>,
@@ -2497,6 +2507,7 @@ impl crate::game::ClientGame<'_> {
         }
         // A suspended window may never get Cancelled for the active menu finger.
         if cancelled {
+            self.client.mobile.menu_start = None;
             self.client.mobile.ui.cancel();
         } else {
             self.client.mobile.ui.cancel_relative();
@@ -2572,7 +2583,24 @@ impl crate::game::ClientGame<'_> {
         // Every screen's: a finger that starts dragging scrolls, and changes nothing unless it goes
         // clearly sideways on a slider.
         self.client.mobile.ui.defer_sliders = true;
-        self.client.mobile.ui.slider_slop = 12.0 / b.scale;
+        let [w, h] = self.touch_size();
+        let slop = sunrise_client::touch::slop(w as f32, h as f32).clamp(12.0, 24.0);
+        self.client.mobile.ui.slider_slop = slop / b.scale;
+        let mode = self
+            .client
+            .title
+            .0
+            .as_ref()
+            .map(|title| title.mode_activation());
+        if t.phase == TouchPhase::Started {
+            self.client.mobile.menu_start = Some(MenuContact {
+                finger: t.id,
+                screen: self.client.screen,
+                title: mode,
+                at: Instant::now(),
+                start: t.location,
+            });
+        }
         let direct = self
             .client
             .mobile
@@ -2599,12 +2627,36 @@ impl crate::game::ClientGame<'_> {
                 InputOrigin::User,
             );
         }
+        let gesture = if direct {
+            Gesture::None
+        } else {
+            self.client
+                .mobile
+                .ui
+                .gesture_with_slop(t.id, point, t.phase, slop)
+        };
+        // Use the contact that started this tap: jitter at release should not
+        // open a neighbouring row or turn the selection button into Play.
+        let mut position = t.location;
+        let mut row_press = sunrise_client::title::RowPress::Pointer;
+        if matches!(gesture, Gesture::Tap) {
+            let Some(contact) = self.client.mobile.menu_start.take().filter(|contact| {
+                contact.finger == t.id
+                    && contact.title == mode
+                    && contact.screen == self.client.screen
+            }) else {
+                self.android_menu_touch_release(t.phase);
+                return;
+            };
+            position = contact.start;
+            row_press = sunrise_client::title::RowPress::from_hold(contact.at.elapsed());
+        }
         self.handle_window_event(
             events,
             id,
             WindowEvent::CursorMoved {
                 device_id: t.device_id,
-                position: t.location,
+                position,
             },
             InputOrigin::User,
         );
@@ -2629,11 +2681,6 @@ impl crate::game::ClientGame<'_> {
             self.android_menu_touch_release(t.phase);
             return;
         }
-        let gesture = self.client.mobile.ui.gesture(
-            t.id,
-            [t.location.x as f32, t.location.y as f32],
-            t.phase,
-        );
         // Gesture deltas are physical pixels / 30; lists scroll 18 GUI pixels
         // per wheel step. Convert once, independent of display GUI scale.
         let gesture = match gesture {
@@ -2642,7 +2689,10 @@ impl crate::game::ClientGame<'_> {
         };
         match gesture {
             Gesture::Tap => {
-                let field = mobile_platform::field_at(p);
+                let tap = [position.x as f32, position.y as f32];
+                let (x, y) = self.interface_point(tap, b.scale);
+                let field = mobile_platform::field_at([x, y]);
+                self.client.mobile.row_press = row_press;
                 for state in [ElementState::Pressed, ElementState::Released] {
                     self.handle_window_event(
                         events,
@@ -2654,9 +2704,10 @@ impl crate::game::ClientGame<'_> {
                         },
                         InputOrigin::User,
                     );
+                    self.client.mobile.row_press = Default::default();
                 }
                 // A tap that opened a screen did not tap its focused box (Create New World's name).
-                let opened = self.keyboard_after_tap(t, [t.location.x as f32, t.location.y as f32]);
+                let opened = self.keyboard_after_tap(t, tap);
                 if (field && !opened) || self.client.sign_edit.is_some() {
                     self.android_show_keyboard();
                 }

@@ -5554,16 +5554,21 @@ impl crate::game::ClientGame<'_> {
             }
             let atlas = &self.client.gui.atlas;
             let shift = self.has_shift_down();
+            #[cfg(target_os = "android")]
+            let row_press = self.client.mobile.row_press;
+            #[cfg(not(target_os = "android"))]
+            let row_press = sunrise_client::title::RowPress::Pointer;
             let (action, sound, widget) =
                 self.client
                     .title
                     .0
                     .as_mut()
                     .map_or((Action::None, false, false), |title| {
-                        let (action, sound, widget) = title.click_with_outcome(
+                        let (action, sound, widget) = title.click_with_row_press(
                             self.client.cursor.0,
                             self.client.cursor.1,
                             (b.width, b.height),
+                            row_press,
                         );
                         let field = title.press_field(
                             atlas,

@@ -929,12 +929,25 @@ impl TouchUi {
     }
     /// A drag scrolls; a tap clicks only on release. Never activate a row while scrolling it.
     pub fn gesture(&mut self, id: u64, p: [f32; 2], phase: TouchPhase) -> Gesture {
+        self.gesture_with_slop(id, p, phase, 12.0)
+    }
+    pub fn gesture_with_slop(
+        &mut self,
+        id: u64,
+        p: [f32; 2],
+        phase: TouchPhase,
+        slop: f32,
+    ) -> Gesture {
         if phase == TouchPhase::Cancelled {
             self.cancel();
             return Gesture::None;
         }
         if phase == TouchPhase::Started {
-            if self.gesture.is_none() {
+            if let Some((_, _, _, dragged)) = &mut self.gesture {
+                // Keep the owner until lift, but another finger means this
+                // can only scroll. A third press must not start a fresh tap.
+                *dragged = true;
+            } else {
                 self.gesture = Some((id, p, p, false));
             }
             return Gesture::None;
@@ -945,7 +958,7 @@ impl TouchUi {
         if *owner != id {
             return Gesture::None;
         }
-        *dragged |= (p[0] - start[0]).hypot(p[1] - start[1]) > 12.0;
+        *dragged |= (p[0] - start[0]).hypot(p[1] - start[1]) > slop;
         let dy = p[1] - previous[1];
         *previous = p;
         if phase == TouchPhase::Ended {
@@ -9043,6 +9056,25 @@ mod tests {
             u.gesture(1, [20.0, 20.0], TouchPhase::Ended),
             Gesture::None
         ));
+    }
+
+    #[test]
+    fn list_taps_only_fire_once_for_an_uninterrupted_finger() {
+        use TouchPhase::*;
+        let mut u = TouchUi::default();
+        let mut tap =
+            |id, phase, y| matches!(u.gesture_with_slop(id, [80., y], phase, 18.), Gesture::Tap);
+        for finger in [1, 2, 3] {
+            assert!(!tap(finger, Started, 90.));
+        }
+        for finger in [2, 1, 3] {
+            assert!(!tap(finger, Ended, 90.));
+        }
+        assert!(!tap(4, Started, 90.));
+        assert!(tap(4, Ended, 106.));
+        assert!(!tap(4, Ended, 106.));
+        assert!(!tap(5, Started, 90.));
+        assert!(!tap(5, Ended, 109.));
     }
 
     /// The press/release decision table of a physical left click the pad may

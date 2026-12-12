@@ -410,6 +410,7 @@ const HEADER: f32 = 33.0;
 const FOOTER: f32 = 60.0;
 /// ServerSelectionList: rows 305 wide and 36 high.
 const ROW_WIDTH: f32 = 305.0;
+const SERVER_CONTENT: f32 = ROW_WIDTH - crate::title::row_tap::MENU_INSET;
 const ROW_HEIGHT: f32 = 36.0;
 /// One row of the list: the saved servers, the LAN header, the LAN games.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -512,7 +513,7 @@ fn ping_tooltip(
         return None;
     };
     let (top, _, left) = list_area(size.0, size.1);
-    let x = left + 2.0 + ROW_WIDTH - 4.0 - 15.0;
+    let x = left + 2.0 + SERVER_CONTENT - 4.0 - 15.0;
     let y = top + 4.0 - scroll.trunc() + i as f32 * ROW_HEIGHT;
     if cursor.0 < x || cursor.0 >= x + 10.0 || cursor.1 < y || cursor.1 >= y + 8.0 {
         return None;
@@ -563,7 +564,7 @@ fn player_list_tooltip(
         _ => return None,
     };
     let (top, _, left) = list_area(size.0, size.1);
-    let icon_x = left + 2.0 + ROW_WIDTH - 4.0 - 15.0;
+    let icon_x = left + 2.0 + SERVER_CONTENT - 4.0 - 15.0;
     let y = top + 4.0 - scroll.trunc() + i as f32 * ROW_HEIGHT;
     let w = width(&status).ceil();
     let x = icon_x - w - 5.0;
@@ -1111,6 +1112,8 @@ impl Screen {
                             let server = &servers[k];
                             let icon = icons.get(&server.ip);
                             draw_server_icon(atlas, batch, icon.map(|p| p.as_slice()), i, cx, cy);
+                            #[cfg(target_os = "android")]
+                            let text_start = batch.vertices.len();
                             batch.text(atlas, &server.name, cx + 35.0, cy + 1.0, u32::MAX, true);
                             // OnlineServerEntry: up to two lines of MOTD, the
                             // player count left of the status icon, all with
@@ -1156,7 +1159,7 @@ impl Screen {
                             };
                             for (n, line) in atlas
                                 .font
-                                .split(&motd, ROW_WIDTH - 4.0 - 32.0 - 2.0)
+                                .split(&motd, SERVER_CONTENT - 4.0 - 32.0 - 2.0)
                                 .iter()
                                 .take(2)
                                 .enumerate()
@@ -1170,7 +1173,7 @@ impl Screen {
                                     true,
                                 );
                             }
-                            let icon_x = cx + ROW_WIDTH - 4.0 - 15.0;
+                            let icon_x = cx + SERVER_CONTENT - 4.0 - 15.0;
                             batch.sprite_scaled(atlas, &sprite, icon_x, cy, 10.0, 8.0, u32::MAX);
                             let sw = atlas.font.width_text(&status).ceil();
                             batch.text_styled(
@@ -1181,10 +1184,16 @@ impl Screen {
                                 gray,
                                 true,
                             );
+                            #[cfg(target_os = "android")]
+                            crate::title::row_tap::draw_menu(
+                                batch, atlas, text_start, left, y, ROW_WIDTH,
+                            );
                             // Hovering the row: the join arrow over the icon
                             // and the move arrows, each highlighted under
                             // the pointer.
-                            if hovered == Some(row) {
+                            if hovered == Some(row)
+                                || (cfg!(target_os = "android") && *selected == Some(k))
+                            {
                                 let (rx, ry) = (cursor.0 - cx, cursor.1 - cy);
                                 batch.fill(atlas, cx, cy, 32.0, 32.0, 0xA0909090);
                                 for (sprite, shown, over) in [
@@ -1458,6 +1467,59 @@ impl Screen {
             *selected = Some(to);
         }
         true
+    }
+
+    /// Only a direct touch on a playable row comes here. Select first via
+    /// the trailing button or a hold to expose the saved server's move arrows.
+    pub(crate) fn touch_row(
+        &mut self,
+        x: f32,
+        y: f32,
+        size: (f32, f32),
+        press: crate::title::RowPress,
+    ) -> Option<Outcome> {
+        let Self::List {
+            servers,
+            selected,
+            lan,
+            scroll,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let row = row_at(
+            servers.len(),
+            lan.games().len(),
+            (x, y),
+            size,
+            scroll.amount,
+        )?;
+        let (top, _, left) = list_area(size.0, size.1);
+        let index = match row {
+            Row::Server(k) => {
+                if press == crate::title::RowPress::Tap && *selected == Some(k) {
+                    let row_y = top + 2.0 - scroll.amount.trunc() + k as f32 * ROW_HEIGHT;
+                    let (rx, ry) = (x - left - 2.0, y - row_y - 2.0);
+                    if (k > 0 && over_top_left(rx, ry))
+                        || (k + 1 < servers.len() && over_bottom_left(rx, ry))
+                    {
+                        return None; // The normal click handler moves the selected row.
+                    }
+                }
+                k
+            }
+            Row::Lan(k) => servers.len() + k,
+            Row::LanHeader => return None,
+        };
+        *selected = Some(index);
+        Some(
+            if press.opens(false, x - left, ROW_WIDTH, matches!(row, Row::Server(_))) {
+                self.confirm()
+            } else {
+                Outcome::None
+            },
+        )
     }
 
     #[sunrise_mod_api_macros::replaceable]
@@ -2279,6 +2341,41 @@ mod tests {
         assert!(matches!(
             direct.confirm(),
             Outcome::Connect { lan: false, .. }
+        ));
+    }
+
+    #[test]
+    fn direct_tap_joins_a_server_or_lan_once_but_the_menu_only_selects() {
+        use crate::title::RowPress;
+        let size = (480.0, 262.0);
+        let (_, _, left) = list_area(size.0, size.1);
+        let mut screen = Screen::List {
+            servers: vec![ServerEntry::new("Saved", "127.0.0.1:25565")],
+            selected: None,
+            pings: Arc::default(),
+            icons: Arc::default(),
+            lan: Scanner::for_tests(vec![crate::lan::discovery::LanGame {
+                motd: "LAN".into(),
+                address: "127.0.0.1:25566".into(),
+            }]),
+            scroll: Default::default(),
+            held: None,
+        };
+        assert!(matches!(
+            screen.touch_row(200.0, 45.0, size, RowPress::Tap),
+            Some(Outcome::Connect { lan: false, .. })
+        ));
+        let menu = left + ROW_WIDTH - 8.0;
+        for press in [RowPress::Tap, RowPress::Hold, RowPress::Tap] {
+            assert!(matches!(
+                screen.touch_row(menu, 45.0, size, press),
+                Some(Outcome::None)
+            ));
+        }
+        assert!(screen.touch_row(200.0, 81.0, size, RowPress::Tap).is_none());
+        assert!(matches!(
+            screen.touch_row(menu, 117.0, size, RowPress::Tap),
+            Some(Outcome::Connect { lan: true, .. })
         ));
     }
 

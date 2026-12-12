@@ -227,6 +227,8 @@ impl Title {
                             rgba(0, 0, 0, 255),
                         );
                     }
+                    #[cfg(target_os = "android")]
+                    let text_start = batch.vertices.len();
                     batch.text(atlas, &world.name, x + 35.0, y + 1.0, u32::MAX, true);
                     let date: chrono::DateTime<chrono::Local> = world.modified.into();
                     let line = format!("{} ({})", world.folder, date.format("%d/%m/%Y, %H:%M"));
@@ -247,6 +249,8 @@ impl Title {
                         rgba(128, 128, 128, 255),
                         true,
                     );
+                    #[cfg(target_os = "android")]
+                    row_tap::draw_menu(batch, atlas, text_start, left, y - 2.0, ROW_WIDTH);
                     self.icon(atlas, batch, world, slot, x, y);
                     slot = (slot + 1) % crate::hud::WORLD_ICON_SLOTS;
                     // WorldListEntry.extractContent: a hovered row dims its

@@ -1047,6 +1047,37 @@ fn preparing_takes_no_input() {
 }
 
 #[test]
+fn a_direct_world_tap_does_not_need_selection_and_the_menu_never_plays() {
+    for x in [None, Some(347.0), Some(374.9)] {
+        let mut f = Fixture::new();
+        f.world("World", "World");
+        f.title.enter_singleplayer();
+        let size = (480.0, 262.0);
+        if let Some(x) = x {
+            for _ in 0..2 {
+                assert_eq!(
+                    f.title.click_with_row_press(x, 60.0, size, RowPress::Tap),
+                    (Action::None, false, true)
+                );
+                assert!(matches!(
+                    f.title.mode,
+                    Mode::Select {
+                        selected: Some(0),
+                        ..
+                    }
+                ));
+                f.title.release();
+            }
+        }
+        assert!(matches!(
+            f.title
+                .click_with_row_press(240.0, 60.0, size, RowPress::Tap),
+            (Action::Play { .. }, true, true)
+        ));
+    }
+}
+
+#[test]
 fn classic_world_selection_is_silent_until_the_entry_launches() {
     let mut f = Fixture::new();
     f.world("World", "World");

@@ -36,6 +36,8 @@ mod missing_biome_regions;
 mod missing_mods;
 mod onboarding;
 pub mod preset_editors;
+pub(crate) mod row_tap;
+pub use row_tap::RowPress;
 mod splash;
 #[cfg(test)]
 mod tests;
@@ -2294,6 +2296,16 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
 
     /// A left press: the action, button sound, and whether a screen widget took it.
     pub fn click_with_outcome(&mut self, x: f32, y: f32, size: (f32, f32)) -> (Action, bool, bool) {
+        self.click_with_row_press(x, y, size, RowPress::Pointer)
+    }
+
+    pub fn click_with_row_press(
+        &mut self,
+        x: f32,
+        y: f32,
+        size: (f32, f32),
+        row_press: RowPress,
+    ) -> (Action, bool, bool) {
         self.remember_direct_address();
         // The game rules take the press in `press_rules`, which has the atlas.
         if self.rules.get_mut().is_some()
@@ -2382,7 +2394,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             return (Action::None, hit.is_some(), handled);
         }
         let mut handled = hit.is_some();
-        let action = self.click_action(x, y, (w, h), hit, &mut handled);
+        let action = self.click_action(x, y, (w, h), hit, &mut handled, row_press);
         self.drop_button_focus_for_field(hit);
         // World list selection is silent; launching its selected entry sounds.
         let sound = hit.is_some() || matches!(action, Action::Play { .. });
@@ -2404,6 +2416,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         (w, h): (f32, f32),
         hit: Option<u8>,
         handled: &mut bool,
+        row_press: RowPress,
     ) -> Action {
         if matches!(self.mode, Mode::CreatePreset { .. }) {
             if let Some(94 | 95) = hit {
@@ -2511,21 +2524,35 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                 self.set_mode(Mode::Main);
                 Action::None
             }
-            (Mode::Multiplayer(_), hit) => match self.multiplayer_click(hit, x, y, (w, h)) {
-                crate::multiplayer::Outcome::Back => {
-                    self.set_mode(Mode::Main);
-                    Action::None
+            (Mode::Multiplayer(screen), hit) => {
+                let outcome = if hit.is_none()
+                    && row_press != RowPress::Pointer
+                    && let Some(outcome) = screen.touch_row(x, y, (w, h), row_press)
+                {
+                    *handled = true;
+                    self.focused_button = None;
+                    outcome
+                } else {
+                    self.multiplayer_click(hit, x, y, (w, h))
+                };
+                match outcome {
+                    crate::multiplayer::Outcome::Back => {
+                        self.set_mode(Mode::Main);
+                        Action::None
+                    }
+                    crate::multiplayer::Outcome::Connect { address, name, lan } => {
+                        Action::Connect {
+                            address,
+                            name,
+                            lan,
+                            realm: false,
+                        }
+                    }
+                    crate::multiplayer::Outcome::None | crate::multiplayer::Outcome::Open(_) => {
+                        Action::None
+                    }
                 }
-                crate::multiplayer::Outcome::Connect { address, name, lan } => Action::Connect {
-                    address,
-                    name,
-                    lan,
-                    realm: false,
-                },
-                crate::multiplayer::Outcome::None | crate::multiplayer::Outcome::Open(_) => {
-                    Action::None
-                }
-            },
+            }
             (Mode::Main, Some(5)) => {
                 self.set_mode(
                     crate::multiplayer::title_entry().map_or(Mode::Main, Mode::Multiplayer),
@@ -2731,11 +2758,14 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                             last == index && at.elapsed() < std::time::Duration::from_millis(250)
                         });
                     // WorldListEntry.canInteract: only a world that can be played joins.
-                    if (on_icon || double_click) && world.can_play() {
+                    if row_press.opens(on_icon || double_click, x - left, ROW_WIDTH, true)
+                        && world.can_play()
+                    {
                         self.last_world_click = None;
                         return self.play(world);
                     }
-                    self.last_world_click = Some((index, std::time::Instant::now()));
+                    self.last_world_click = (row_press == RowPress::Pointer)
+                        .then(|| (index, std::time::Instant::now()));
                     if let Mode::Select { selected, .. } = &mut self.mode {
                         *selected = Some(index);
                     }
@@ -3194,7 +3224,8 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                     )
                     .is_some()
             }) {
-                let action = self.click_action(b.x, b.y, (w, h), Some(id), &mut true);
+                let action =
+                    self.click_action(b.x, b.y, (w, h), Some(id), &mut true, RowPress::Pointer);
                 return (action, true);
             }
             return (Action::None, false);
