@@ -6,6 +6,14 @@ pub(super) const HIGHLIGHT: Duration = Duration::from_millis(160);
 const FRAME: Duration = Duration::from_nanos(1_000_000_000 / 60);
 const IDLE: Duration = Duration::from_millis(250);
 
+/// Keep the old deadline while hidden: a stale line refreshes on the first
+/// focused pass, not three seconds after the player returns.
+pub(super) fn health_due(focused: bool, status: &str, last: Option<Instant>, now: Instant) -> bool {
+    focused
+        && status.is_empty()
+        && last.is_none_or(|at| now.duration_since(at) >= Duration::from_secs(3))
+}
+
 #[derive(Default)]
 pub(super) struct FrameClock {
     last_draw: Option<Instant>,
@@ -74,6 +82,31 @@ impl FrameClock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hidden_health_line_does_not_poll_or_delay_the_first_visible_update() {
+        let start = Instant::now();
+        let last = Some(start);
+        for tick in 1..=240 {
+            let now = start + IDLE * tick;
+            assert!(!health_due(false, "", last, now));
+            assert!(!health_due(true, "Downloading", last, now));
+        }
+        let returned = start + Duration::from_secs(60);
+        assert!(health_due(true, "", last, returned));
+        assert!(!health_due(
+            true,
+            "",
+            Some(returned),
+            returned + Duration::from_millis(2999)
+        ));
+        assert!(health_due(
+            true,
+            "",
+            Some(returned),
+            returned + Duration::from_secs(3)
+        ));
+    }
 
     #[test]
     fn pending_redraw_is_not_a_sleep_on_android() {

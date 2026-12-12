@@ -909,10 +909,19 @@ impl ApplicationHandler for Launcher {
             };
         }
         self.poll_latest_save();
+        // Match the Play status strip. Hidden RAM/temperature changes must
+        // not scan sysfs or dirty an unfocused or covered launcher.
         if self.catalog.page == Page::Play
-            && self
-                .last_health_at
-                .is_none_or(|t| t.elapsed() >= Duration::from_secs(3))
+            && self.gui.is_some()
+            && self.control_editor.is_none()
+            && self.worker.is_none()
+            && !(self.catalog.downloading.is_some() && self.catalog.busy())
+            && pacing::health_due(
+                !self.unfocused,
+                self.error.as_deref().unwrap_or(&self.catalog.status),
+                self.last_health_at,
+                Instant::now(),
+            )
         {
             let gpu = self.renderer.as_ref().map(|r| r.info.name.as_str());
             let next_line = crate::ha_launcher::kyorin_tools::device_health_line(gpu);
