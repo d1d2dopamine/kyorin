@@ -2722,7 +2722,18 @@ impl<A: AuxiliaryJobs> ChunkStreamer<A> {
             return;
         }
         let mut queue = self.shared.queue.lock().unwrap();
-        rank_again(&mut queue, |x, z| self.state.distance(x, z));
+        // Reprioritizing alone cannot help a new view when all generation slots
+        // belong to the old one. Only queued reads are cancellable: a worker
+        // may already own the others, and later stages can hold world writes.
+        let state = &mut self.state;
+        rank_again(&mut queue, |x, z, job| {
+            if matches!(job, Job::Generate(..)) && state.ranges().unloaded(x, z, state.decorates) {
+                state.generating.remove(&(x, z));
+                state.generation_scan.invalidate();
+                return None;
+            }
+            Some(state.distance(x, z))
+        });
     }
     /// Queue checked-out protos ahead of other generation work.
     pub fn submit_protos(&mut self, protos: Vec<ProtoSave>) -> bool {
@@ -4139,17 +4150,24 @@ impl<A: AuxiliaryJobs> Drop for ChunkStreamer<A> {
     }
 }
 /// The queued jobs' priorities computed again from each one's column
-/// `distance` (`ChunkStreamer::submit`).
-fn rank_again<P>(queue: &mut BinaryHeap<Queued<P>>, distance: impl Fn(i32, i32) -> i64) {
+/// `distance` (`ChunkStreamer::submit`). None retires that queued job.
+fn rank_again<P>(
+    queue: &mut BinaryHeap<Queued<P>>,
+    mut distance: impl FnMut(i32, i32, &Job<P>) -> Option<i64>,
+) {
     if queue.is_empty() {
         return;
     }
     let mut jobs = std::mem::take(queue).into_vec();
-    for job in &mut jobs {
+    jobs.retain_mut(|job| {
         if let Some((x, z)) = job.at {
-            job.priority = distance(x, z) * 4 + job.bias;
+            let Some(rank) = distance(x, z, &job.job) else {
+                return false;
+            };
+            job.priority = rank * 4 + job.bias;
         }
-    }
+        true
+    });
     *queue = BinaryHeap::from(jobs);
 }
 /// `ChunkTaskPriorityQueue.release(pos, clearQueue=true)`: the jobs queued for the
@@ -5220,12 +5238,26 @@ mod tests {
             "the stale order"
         );
         let mut queue = queued();
-        rank_again(&mut queue, |x, z| current.priority(x, z));
+        rank_again(&mut queue, |x, z, _| Some(current.priority(x, z)));
         assert_eq!(pops(queue), [None, Some((3, 1)), Some((20, 0))]);
+        // A worker has claimed the third column. Moving far enough to
+        // unload the others should reopen two slots, never cancel a save.
+        let mut queue = queued();
+        let mut generating: HashSet<_> = [(3, 1), (20, 0), (2, 0)].into();
+        let far = ranges((300, 0));
+        rank_again(&mut queue, |x, z, job| {
+            if matches!(job, Job::Generate(..)) && far.unloaded(x, z, true) {
+                generating.remove(&(x, z));
+                return None;
+            }
+            Some(far.priority(x, z))
+        });
+        assert_eq!(pops(queue), [None]);
+        assert_eq!(generating, HashSet::from([(2, 0)]));
         // The player moved: the job near the new centre goes first.
         let mut queue = BinaryHeap::from(vec![generate(3, 1, 0, 1), generate(20, 0, 1, 2)]);
         let moved = ranges((19, 0));
-        rank_again(&mut queue, |x, z| moved.priority(x, z));
+        rank_again(&mut queue, |x, z, _| Some(moved.priority(x, z)));
         assert_eq!(queue.pop().and_then(|q| q.at), Some((20, 0)));
     }
 

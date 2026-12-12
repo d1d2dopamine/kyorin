@@ -181,7 +181,7 @@ mod tests {
             // (255, 254) lies nearer the origin than (258, 256), the
             // forced chunk's neighbour two chunks east.
             let mut queue = BinaryHeap::from(vec![job(255, 254, 1), job(258, 256, 2)]);
-            rank_again(&mut queue, |x, z| ranges.priority(x, z));
+            rank_again(&mut queue, |x, z, _| Some(ranges.priority(x, z)));
             queue.pop().and_then(|q| q.at)
         };
         assert_eq!(first_after(&HashSet::new()), Some((255, 254)));
