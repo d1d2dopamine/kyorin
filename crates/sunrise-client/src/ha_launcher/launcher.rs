@@ -986,7 +986,6 @@ impl ApplicationHandler for Launcher {
             && !self.install_paused.load(std::sync::atomic::Ordering::Relaxed))
             || self.launching
             || (self.catalog.busy() && !self.catalog.is_paused())
-            || self.drag.is_some()
             || self.control_editor.is_some()
             || self.gui.is_none()
             || self.gui_loader.is_some()
@@ -997,13 +996,17 @@ impl ApplicationHandler for Launcher {
                 .as_ref()
                 .is_some_and(|m| m.loading)
             || self.anim.is_active()
-            || (self.catalog.page == Page::Skins && self.wardrobe.is_animating())
-            || self
-                .feedback
-                .is_some_and(|(_, t)| t.elapsed() < Duration::from_millis(200));
+            || (self.catalog.page == Page::Skins && self.wardrobe.is_animating());
         // Waiting for a result is not an animation. Keep foreground completion
         // latency at one frame without submitting unchanged frames to the GPU.
         let now = Instant::now();
+        // Touch events already dirty the view. A stationary finger and the
+        // solid tap highlight need no animation, just a paint when it clears.
+        let highlight_until = self.feedback.map(|(_, start)| start + pacing::HIGHLIGHT);
+        if highlight_until.is_some_and(|end| now >= end) {
+            self.feedback = None;
+            self.dirty = true;
+        }
         let (redraw, mut next) = self
             .frame_clock
             .schedule(now, animating && !self.unfocused, self.dirty);
@@ -1015,6 +1018,9 @@ impl ApplicationHandler for Launcher {
                 || self.update_download.is_some())
         {
             next = next.min(now + Duration::from_nanos(1_000_000_000 / 60));
+        }
+        if let Some(end) = highlight_until.filter(|&end| end > now) {
+            next = next.min(end);
         }
         if redraw && let Some(window) = &self.window {
             window.request_redraw();

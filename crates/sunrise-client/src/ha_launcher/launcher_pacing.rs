@@ -2,6 +2,7 @@
 //! Only queue timer-driven frames when due; input and completed work are urgent.
 use std::time::{Duration, Instant};
 
+pub(super) const HIGHLIGHT: Duration = Duration::from_millis(160);
 const FRAME: Duration = Duration::from_nanos(1_000_000_000 / 60);
 const IDLE: Duration = Duration::from_millis(250);
 

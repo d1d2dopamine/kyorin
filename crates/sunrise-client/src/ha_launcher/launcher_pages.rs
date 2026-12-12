@@ -1603,7 +1603,7 @@ impl Launcher {
         if !self.mouse_down
             && self.drag.is_none()
             && let Some((action, time)) = self.feedback
-            && time.elapsed() < std::time::Duration::from_millis(160)
+            && time.elapsed() < super::pacing::HIGHLIGHT
             && let Some(([x, y, w, h], _)) = self.targets.iter().find(|(_, a)| *a == action)
         {
             ui.rounded(
