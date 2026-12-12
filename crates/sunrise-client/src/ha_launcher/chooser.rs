@@ -1,4 +1,5 @@
 //! Explicit, scrollable selections. Values never cycle on repeated button taps.
+use crate::ha_launcher::launcher_locale::tr;
 use super::{
     Launcher,
     pages::{Action, button_rounded},
@@ -47,7 +48,6 @@ impl Launcher {
         let mut deletes = Vec::new();
         let (title, help, choices) = match kind {
             Kind::LauncherLanguage => {
-                use crate::ha_launcher::launcher_locale::tr;
                 let current = c.launcher_language.as_deref();
                 (
                     tr("Launcher language"),
@@ -191,11 +191,11 @@ impl Launcher {
                     .map(|id| {
                         (
                             // As the Play page counts them: Profile 1 is the game folder (0).
-                            format!("Profile {}", id + 1),
+                            format!("{} {}", tr("Profile"), u64::from(id) + 1),
                             if id == 0 {
-                                "Default profile".into()
+                                tr("Default profile").into()
                             } else {
-                                "Local profile".into()
+                                tr("Local profile").into()
                             },
                             Action::ChooseProfile(id),
                             id == c.profile,
@@ -204,15 +204,15 @@ impl Launcher {
                     .collect();
                 if let Some(id) = next {
                     choices.push((
-                        "Create profile".into(),
-                        format!("New profile {}", id + 1),
+                        tr("Create profile").into(),
+                        format!("{} {}", tr("New profile"), u64::from(id) + 1),
                         Action::ChooseProfile(id),
                         false,
                     ));
                 }
                 (
-                    "Choose profile",
-                    "Separate saves and settings",
+                    tr("Choose profile"),
+                    tr("Separate saves and settings"),
                     choices,
                 )
             }
@@ -344,7 +344,7 @@ impl Chooser {
                     Action::ConfirmDeleteLocal,
                     false,
                 ),
-                ("Cancel".into(), String::new(), Action::Dismiss, true),
+                (tr("Cancel").into(), String::new(), Action::Dismiss, true),
             ],
             deletes: Vec::new(),
             scroll: 0.0,
@@ -354,19 +354,19 @@ impl Chooser {
     /// Cancel goes back to the profiles.
     pub(super) fn confirm_delete_profile(id: u32) -> Self {
         Self {
-            title: "Delete profile?",
-            help: "Deletes its worlds, mods, packs and settings. This cannot be undone.",
-            device: Some(format!("Profile {}", id + 1)),
+            title: tr("Delete profile?"),
+            help: tr("Deletes its worlds, mods, packs and settings. This cannot be undone."),
+            device: Some(format!("{} {}", tr("Profile"), u64::from(id) + 1)),
             choices: vec![
                 (
-                    "Delete".into(),
-                    format!("Delete Profile {} for good", id + 1),
+                    tr("Delete").into(),
+                    format!("{} {}", tr("Delete profile"), u64::from(id) + 1),
                     Action::ConfirmDeleteProfile(id),
                     false,
                 ),
                 (
-                    "Cancel".into(),
-                    "Back to the profiles".into(),
+                    tr("Cancel").into(),
+                    tr("Back to the profiles").into(),
                     Action::Profile,
                     true,
                 ),
@@ -404,6 +404,13 @@ impl Chooser {
             .is_some_and(|c| matches!(c.2, Action::ChooseLauncherLanguage(_)))
         {
             (72.0, 43.0, 42.0)
+        } else if self
+            .choices
+            .first()
+            .is_some_and(|c| matches!(c.2, Action::ChooseProfile(_)))
+        {
+            // At 270 dp tall both the default and Create rows must fit above Cancel.
+            (72.0, 65.0, 64.0)
         } else {
             (102.0, 76.0, 72.0)
         }
@@ -479,7 +486,7 @@ impl Chooser {
             if let Some(delete) = delete {
                 let r = [w - 104.0, y + 14.0, 72.0, 44.0];
                 ui.rounded(r[0], r[1], r[2], r[3], 5.0, with_alpha(theme.danger, 0.10));
-                ui.centered_fit(Face::Medium, 14.0, r, theme.danger, "Delete");
+                ui.centered_fit(Face::Medium, 14.0, r, theme.danger, tr("Delete"));
                 if let Some(c) = ui.clip_rect(r) {
                     targets.push((c, delete));
                 }
@@ -490,7 +497,7 @@ impl Chooser {
             ui,
             targets,
             [32.0, h - 56.0, 160.0, 44.0],
-            "Cancel",
+            tr("Cancel"),
             Action::Dismiss,
             false,
             10.0,

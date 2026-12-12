@@ -1481,11 +1481,11 @@ impl Launcher {
             let left = x + 16.0;
             let top = if split { y + 44.0 } else { y + 12.0 };
             let text_w = if split { bx - left - 12.0 } else { bw };
-            let heading = ui.fit_text(Face::SemiBold, 22.0, "After installation", text_w);
+            let heading = ui.fit_text(Face::SemiBold, 22.0, tr("After installation"), text_w);
             ui.text(Face::SemiBold, 22.0, left, top, my3_text(), &heading);
             for (i, line) in [
-                "Choose what opens next.",
-                "Your choice starts the download.",
+                tr("Choose what opens next."),
+                tr("Your choice starts the download."),
             ]
             .iter()
             .enumerate()
