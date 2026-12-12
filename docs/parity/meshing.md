@@ -143,3 +143,19 @@ gate.
 - Not compared: block entities and their renderers, animated sprite frames,
   translucent sorting, chunk-border light outside loaded chunks and GPU
   pixels.
+
+## Check which sections rebuild after a light update
+
+The vertex comparison above checks what the mesher draws, not whether the
+game asked it to redo work. Run the separate light test from the project root:
+
+```sh
+cargo test --locked -p sunrise-level --lib light::tests::only_final_light_changes_dirty_meshes
+```
+
+Rechecking open sky can briefly clear a column of light and then restore it.
+No section should need a new mesh in that case. If only an interior cell
+changes, its section should rebuild, but a neighbour sampling a restored
+corner should not. A neighbouring column that hasn't finished lighting
+still needs its border check. The test checks those decisions, not frame
+rate or pixels on a phone.

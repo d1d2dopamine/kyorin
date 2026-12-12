@@ -7,7 +7,14 @@ Each checkpoint includes the earlier ones. The links go to test runs, not a
 release. Check the APK job and artifact before installing. A green build
 alone doesn't tell us whether a phone runs faster or stays cooler.
 
-### Menu gestures after `41150624`
+### After `4ef3b611` (source only)
+
+- Rechecking a light used to mark a whole shaft of terrain for rebuilding
+  even if the light ended up exactly as it started. Now only sections that
+  sample a changed light value are marked by that update.
+  [How to check it](docs/parity/meshing.md#check-which-sections-rebuild-after-a-light-update).
+
+### [`4ef3b611`](https://github.com/d1d2dopamine/kyorin/actions/runs/48958781580)
 
 - After you return to the title screen or settings, your first tap goes to
   the row you touch, not the one you were holding when Android interrupted

@@ -1518,9 +1518,6 @@ struct Slot {
     /// The world's section; its light is the value before this relight.
     section: Arc<Section>,
     light: Option<Box<[u8; 4096]>>,
-    /// Accumulated `LightChanges` class mask for cells written in this slot,
-    /// flushed once per section in `Region::finish`.
-    changed_classes: u32,
 }
 impl Slot {
     #[inline(always)]
@@ -1541,7 +1538,6 @@ impl Slot {
         } else {
             (old & 0xF0) | value
         };
-        self.changed_classes |= 1 << LightChanges::class_index(i);
     }
 }
 const NONE: u32 = u32::MAX;
@@ -1583,7 +1579,6 @@ impl<'w> Region<'w> {
                     key,
                     section: section.clone(),
                     light: None,
-                    changed_classes: 0,
                 });
                 (self.slots.len() - 1) as u32
             }
@@ -1640,29 +1635,19 @@ impl<'w> Region<'w> {
             .slots
             .into_iter()
             .filter_map(|slot| {
-                if slot.changed_classes != 0 {
-                    changed.add(slot.key, slot.changed_classes);
-                }
-                let light = slot.light?;
-                let differs = match &slot.section.light {
-                    Light::Uniform(v) => light.iter().any(|&x| x != *v),
-                    Light::Full(existing) => **existing != *light,
-                    Light::Sky(layer, block) => layer.iter().enumerate().any(|(j, &b)| {
-                        light[j * 2] != ((b & 15) << 4 | block)
-                            || light[j * 2 + 1] != ((b >> 4) << 4 | block)
-                    }),
-                    Light::Block(layer, sky) => layer.iter().enumerate().any(|(j, &b)| {
-                        light[j * 2] != (sky << 4 | (b & 15))
-                            || light[j * 2 + 1] != (sky << 4 | (b >> 4))
-                    }),
-                };
-                differs.then_some((slot.key, light))
+                let light = Light::packed(slot.light?);
+                let classes = light_diff_classes(&slot.section.light, &light);
+                // Clearing a light during the flood can restore it unchanged. Keep
+                // the section for beside_unlit and the save/sync paths, but only
+                // invalidate meshes that sample a different final light value.
+                changed.add(slot.key, classes);
+                (classes != 0).then_some((slot.key, light))
             })
             .collect();
         writes.sort_unstable_by_key(|(key, _)| key.1);
         for ((cx, s, cz), light) in writes {
             self.world
-                .set_section_light(cx, s as usize, cz, Light::packed(light), changed);
+                .set_section_light(cx, s as usize, cz, light, changed);
         }
     }
 }
@@ -1803,7 +1788,8 @@ impl LightChanges {
     pub fn is_empty(&self) -> bool {
         self.sections.is_empty()
     }
-    /// The in-column sections (x, section index, z) holding changed cells.
+    /// The in-column sections (x, section index, z) touched by a light update.
+    /// A restored section can have an empty mesh mask and still need a border check.
     /// Padding changes only affect mesh invalidation, not stored light updates.
     pub fn sections(&self) -> impl Iterator<Item = Pos> + '_ {
         let range = 0..self.layout.sections() as i32;
@@ -2491,6 +2477,35 @@ pub mod tests {
         assert_eq!(block(&w, 15, 0, 8), 7, "air beside 8 across the border");
         assert_eq!(block(&w, 14, 0, 8), 6);
         assert!(again.contains(&(0, 0)), "{again:?}");
+    }
+    #[cfg(test)]
+    #[test]
+    fn only_final_light_changes_dirty_meshes() {
+        let mut chunk = Chunk::empty(0, 0);
+        chunk.lit = true;
+        let mut columns = HashMap::from([((0, 0), Arc::new(chunk))]);
+        let mut changed = LightChanges::default();
+        let p = (15, 204, 15);
+        // Rechecking a sky source clears the shaft, then restores every cell.
+        relight(&mut columns, &tables(), true, &[p], false, &mut changed);
+        let mut dirty = Vec::new();
+        changed.dirty_sections(|key| dirty.push(key));
+        assert!(dirty.is_empty(), "unchanged skylight invalidated {dirty:?}");
+        // A still-unlit neighbour must retain its conservative recovery path.
+        assert_eq!(beside_unlit(&changed, |x, z| (x, z) == (1, 0)), [(0, 0)]);
+
+        // A restored corner in a section with a real interior change must not
+        // invalidate the neighbours that only sampled the corner.
+        let mut region = Region::new(&mut columns);
+        let s = region.slot(p.0, p.1, p.2).unwrap();
+        let slot = &mut region.slots[s];
+        let corner = index(p.0, p.1, p.2);
+        slot.set_level_at(corner, true, 0);
+        slot.set_level_at(corner, true, 15);
+        slot.set_level_at(index(8, p.1, 8), false, 7);
+        region.finish(&mut changed);
+        changed.dirty_sections(|key| dirty.push(key));
+        assert_eq!(dirty, [(0, (p.1 - MIN_Y) >> 4, 0)]);
     }
     #[cfg(test)]
     #[test]
