@@ -1876,7 +1876,6 @@ impl crate::game::ClientGame<'_> {
             return Ok(true);
         }
         if t.phase == TouchPhase::Cancelled {
-            self.client.mobile.ui.cancel();
             self.android_release_touch_keys(true);
             return Ok(true);
         }
@@ -2492,7 +2491,12 @@ impl crate::game::ClientGame<'_> {
             self.client.creative_screen.0.release();
             self.loom_release();
         }
-        self.client.mobile.ui.cancel_relative();
+        // A suspended window may never get Cancelled for the active menu finger.
+        if cancelled {
+            self.client.mobile.ui.cancel();
+        } else {
+            self.client.mobile.ui.cancel_relative();
+        }
         for right in self.client.mobile.ui.release_all_mouse() {
             let button = if right {
                 MouseButton::Right

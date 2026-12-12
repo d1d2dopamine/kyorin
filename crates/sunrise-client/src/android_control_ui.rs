@@ -721,6 +721,7 @@ impl TouchUi {
         self.gesture = None;
         self.pointer_drag = None;
         self.slider_pending = None;
+        self.slider_press = None;
         self.end_relative_hold();
         self.relative = None;
         self.relative_click = None;
