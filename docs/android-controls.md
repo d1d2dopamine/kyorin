@@ -84,6 +84,18 @@ background so Android resumes it instead of starting it again.
   back and swipe across the world. The camera should turn. The menu should
   stay closed and its button should stay put.
 
+## Check the gyroscope under the control hub
+
+In a local world, open **Options → Controls → Touch Controls**. Turn
+**Gyroscope aiming** on and **Gyro Aim-Only (Bow/Zoom)** off for this check.
+Return to the world and check that tilting the phone turns the view.
+
+Open the **H** control hub and tilt the phone again. The view behind the
+panel should stay still. Close the hub: aiming should respond to new
+movement without catching up on movement made while the hub was open.
+Repeat with the Android notification shade: tilt the phone while the
+shade is open and check that the view has not turned when you dismiss it.
+
 ## Other control options
 
 The control hub includes movement and joystick configuration, aiming and axis

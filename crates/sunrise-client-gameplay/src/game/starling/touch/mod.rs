@@ -792,6 +792,9 @@ impl crate::game::ClientGame<'_> {
             || self.kyorin_aiming_ranged();
         #[cfg(target_os = "android")]
         let wanted = self.client.touch.live
+            && self.client.focused
+            // The control hub covers the playing screen without replacing it.
+            && !self.client.mobile.ui.floating_menu
             && self.client.mobile.controls.editor.is_none()
             && self.has_touch()
             && self.client.mobile.controls.settings.gyroscope
