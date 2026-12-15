@@ -9,6 +9,9 @@ alone doesn't tell us whether a phone runs faster or stays cooler.
 
 ### After `4ef3b611` (source only)
 
+- A swipe in the game keeps turning the camera through the final bit of motion
+  reported when you lift your finger. A tap still does not move the camera.
+
 - With a keyboard connected, pressing Q after Ctrl+Q throws one item, not
   the whole next stack.
 

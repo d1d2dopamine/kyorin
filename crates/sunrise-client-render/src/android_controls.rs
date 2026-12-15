@@ -1174,6 +1174,11 @@ impl TouchControls {
         }
         if ended {
             let removed = self.release_finger(id);
+            if let Some((Role::Look { dragged: true, .. }, previous)) = &removed {
+                // A release can carry motion since the last move. The drag
+                // already paid its tap threshold; apply only the remainder.
+                return [point[0] - previous[0], point[1] - previous[1]];
+            }
             if let Some((
                 Role::Look {
                     start,
@@ -3264,6 +3269,28 @@ mod tests {
             assert_eq!(t.take_tap(), None);
             assert!(!t.owns_pointer(1));
             assert_eq!(t.update(1, finish, false, true), [0.; 2]);
+        }
+    }
+
+    #[test]
+    fn world_swipe_keeps_the_last_segment_when_it_ends_after_a_move() {
+        for mode in [Mode::Tap, Mode::Crosshair] {
+            let mut t = TouchControls::default();
+            t.settings.mode = mode;
+            t.settings.crosshair_gestures = false;
+            let start = [0.6, 0.4];
+            let middle = [0.6, 0.415];
+            let finish = [0.6, 0.48];
+            t.update(1, start, true, false);
+            assert!(t.update(1, middle, false, false)[1] > 0.0);
+            let final_delta = t.update(1, finish, false, true);
+            assert!((final_delta[1] - (finish[1] - middle[1])).abs() < 0.0001);
+            assert_eq!(t.take_tap(), None);
+            assert!(!t.owns_pointer(1));
+            assert_eq!(t.update(1, finish, false, true), [0.; 2]);
+            t.update(2, start, true, false);
+            t.update(2, finish, false, false);
+            assert_eq!(t.update(2, finish, false, true), [0.; 2]);
         }
     }
 
