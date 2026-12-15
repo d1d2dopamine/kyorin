@@ -13,6 +13,8 @@ After installation, choose Benchmark on the launcher home page or Options → Di
 
 The first 45 seconds repeat at 240 s. Compare the two seconds after each camera cut (15 vs 255, 30 vs 270) separately from sustained flight. If tails shrink on repetition while draw counts match, check cold chunk work in a windowed capture; if not, check CPU/GPU pacing. A warm-minus-cold delta alone cannot distinguish throttling from cached terrain, weather transitions or changed rendering scale.
 
+For terrain gaps, read the [terrain table](../../../docs/android-diagnostics.md#check-a-stutter) separately from frame times. Use the actual camera clock when recorded. A nonzero draw call is not proof of a visible chunk. Check `forest_peak` separately from camera changes.
+
 ## Identify comparable windows
 
 - Use each JSONL header's `source_commit` and dirty flag, not the APK named by the enclosing archive. An export can contain older captures. `perf-sessions.json` is cumulative and may overlap across exports; never sum the exports.

@@ -9,10 +9,21 @@ alone doesn't tell us whether a phone runs faster or stays cooler.
 
 ### After `4ef3b611` (source only)
 
+- The [benchmark ZIP reader](docs/android-diagnostics.md#check-a-stutter)
+  now shows when terrain draw calls stop and resume after a camera change,
+  even when frames keep arriving smoothly. No new APK is needed.
+
 - Rechecking a light used to mark a whole shaft of terrain for rebuilding
   even if the light ended up exactly as it started. Now only sections that
   sample a changed light value are marked by that update.
   [How to check it](docs/parity/meshing.md#check-which-sections-rebuild-after-a-light-update).
+
+- Short swipes in game menu lists now scroll even if Android doesn't report
+  movement until you lift your finger. Lifting after a longer swipe also
+  applies the last bit of movement without clicking a row.
+- The camera no longer jumps when a small world touch first turns into a
+  drag. Fine aiming and turning during a hold still work.
+  [How to check it](docs/android-controls.md#check-the-start-of-a-camera-drag).
 
 ### [`4ef3b611`](https://github.com/d1d2dopamine/kyorin/actions/runs/48958781580)
 

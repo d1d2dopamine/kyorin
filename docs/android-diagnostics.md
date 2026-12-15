@@ -70,12 +70,27 @@ repository root, compare two saved benchmark ZIPs without unpacking them:
 python3 .claude/skills/kyorin-perf/scripts/profile.py before.zip after.zip
 ```
 
-The last four rows for each run cover the two seconds after the camera
-switches at 15, 30, 255 and 270 seconds. Compare 15 with 255 and 30 with
-270. These switches can take the camera well beyond the terrain already
-in view. Check the rest of each flight separately. A gap in
-`section_draw_calls` is a clue, not a count of lost chunks: the renderer
-can report an earlier frame.
+The `after_turn_s` rows compare frame intervals in the two seconds after
+each scheduled flight turn. Compare 15 with 255 and 30 with 270. A steady
+frame rate doesn't tell you whether the terrain came back.
+
+The next table checks `section_draw_calls` at startup and at every route
+change, including the move to the arena at 60 seconds. It starts at the
+recorded `camera_ms` and matching frame in detailed reports. Ordinary and
+older reports use the scheduled time instead. The table stops at five
+seconds or the next leg, whichever comes first.
+
+- `zero_span_ms` measures from the first zero to the next nonzero sample.
+  The other times are milliseconds from the start of the run. Compare
+  `first_at_ms` with `sustained_at_ms`: the latter marks the start of the
+  first run of nonzero samples lasting at least 100 ms after a zero.
+- `no_zero` means the sampled window had no zero. Missing counters or
+  transitions, gaps of 100 ms or more and traces that end before a return
+  can be confirmed give `inconclusive` instead.
+- A draw call can cover multiple sections and the counter can lag. This
+  is **not** a count of lost chunks or proof of what appeared on screen.
+  Check `forest_peak` separately: it reports the longest frame interval in
+  the forest stage, its sample time and the counter on that row.
 
 For a closer look, turn on **Detailed benchmark** before the run:
 

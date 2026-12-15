@@ -48,6 +48,29 @@ pub fn look_slop(camera_only: bool) -> f32 {
     if camera_only { 0.0025 } else { 0.010 }
 }
 
+/// Keep the touchdown as the anchor until there's enough motion to look.
+pub(super) fn look_drag_delta(
+    previous: &mut [f32; 2],
+    point: [f32; 2],
+    aspect: f32,
+    camera_only: bool,
+    dragged: &mut bool,
+) -> [f32; 2] {
+    let mut delta = [point[0] - previous[0], point[1] - previous[1]];
+    if !*dragged {
+        let distance = (delta[0] * aspect).hypot(delta[1]);
+        let slop = look_slop(camera_only);
+        if distance <= slop {
+            return [0.; 2];
+        }
+        // Don't turn for the distance we already ignored as part of the tap.
+        delta = delta.map(|d| d * ((distance - slop) / distance));
+        *dragged = true;
+    }
+    *previous = point;
+    delta
+}
+
 /// Cancel the tap as soon as the thumb starts steering, even if it later returns.
 pub fn stop_tap(start: [f32; 2], point: [f32; 2], aspect: f32, held: std::time::Duration) -> bool {
     held <= std::time::Duration::from_millis(220)
@@ -79,6 +102,63 @@ mod tests {
     fn early_camera_response_preserves_tap_slop() {
         assert!(look_slop(true) < 0.003);
         assert_eq!(look_slop(false), 0.010);
+    }
+
+    #[test]
+    fn camera_drag_starts_without_returning_the_ignored_motion() {
+        for aspect in [0.5, 1., 16. / 9., 20. / 9.] {
+            for camera_only in [false, true] {
+                let slop = look_slop(camera_only);
+                for direction in [[1. / aspect, 0.], [0., -1.], [0.6 / aspect, 0.8]] {
+                    let point = |distance| direction.map(|d| 0.5 + d * distance);
+                    let mut previous = point(0.);
+                    let mut dragged = false;
+                    assert_eq!(
+                        look_drag_delta(
+                            &mut previous,
+                            point(0.9 * slop),
+                            aspect,
+                            camera_only,
+                            &mut dragged
+                        ),
+                        [0.; 2]
+                    );
+                    assert_eq!(previous, point(0.));
+                    assert!(!dragged);
+                    let first = look_drag_delta(
+                        &mut previous,
+                        point(1.05 * slop),
+                        aspect,
+                        camera_only,
+                        &mut dragged,
+                    );
+                    assert!(dragged);
+                    for i in 0..2 {
+                        assert!((first[i] - direction[i] * 0.05 * slop).abs() < 1e-6);
+                    }
+                    // Fine motion keeps working and returning to the origin never re-arms a tap.
+                    let fine = look_drag_delta(
+                        &mut previous,
+                        point(1.10 * slop),
+                        aspect,
+                        camera_only,
+                        &mut dragged,
+                    );
+                    for i in 0..2 {
+                        assert!((fine[i] - first[i]).abs() < 1e-6);
+                    }
+                    let back = look_drag_delta(
+                        &mut previous,
+                        point(0.),
+                        aspect,
+                        camera_only,
+                        &mut dragged,
+                    );
+                    assert_ne!(back, [0.; 2]);
+                    assert!(dragged);
+                }
+            }
+        }
     }
 
     #[test]

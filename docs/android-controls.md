@@ -47,6 +47,15 @@ shifts slightly. To turn while jumping, use crosshair mode and enable
 setting lets you drag to look while attacking, placing blocks or using
 an item.
 
+## Check the start of a camera drag
+
+Tap an empty spot in the world and lift your finger with a small movement.
+The camera should stay still. Start again and slowly drag in any direction.
+The camera should pick up the drag without jumping; once moving, even small
+adjustments should still turn it. In a tap-control scheme, hold your finger
+on a block until mining starts, then drag. Mining should remain held while
+the camera turns.
+
 ## Check interrupted touches
 
 These checks use the controls in the game. Keep the app open in the

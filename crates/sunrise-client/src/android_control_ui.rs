@@ -963,18 +963,27 @@ impl TouchUi {
             return Gesture::None;
         }
         *dragged |= (p[0] - start[0]).hypot(p[1] - start[1]) > slop;
-        let dy = p[1] - previous[1];
-        *previous = p;
+        let dragged = *dragged;
+        // Count from touchdown until scrolling starts, and include movement
+        // reported only with the lift. Cancelled touches never reach here.
+        let dy = if dragged {
+            let dy = p[1] - previous[1];
+            *previous = p;
+            dy
+        } else {
+            0.0
+        };
         if phase == TouchPhase::Ended {
-            let tap = !*dragged;
             // Another finger may still own the hub button or a scrollbar.
             self.gesture = None;
-            return if tap { Gesture::Tap } else { Gesture::None };
+            if !dragged {
+                return Gesture::Tap;
+            }
         }
-        if *dragged {
-            Gesture::Scroll(dy / 30.0)
-        } else {
+        if dy == 0.0 {
             Gesture::None
+        } else {
+            Gesture::Scroll(dy / 30.0)
         }
     }
     pub fn action(&self, w: f32, h: f32, p: [f32; 2], menu: bool) -> Option<Action> {
@@ -9218,6 +9227,52 @@ mod tests {
             Gesture::None
         ));
     }
+    #[test]
+    fn fast_list_swipe_scrolls_at_release_without_a_click() {
+        let mut u = TouchUi::default();
+        for (finger, intermediate) in [(7, false), (8, true)] {
+            u.gesture(finger, [20., 200.], TouchPhase::Started);
+            if intermediate {
+                assert!(matches!(
+                    u.gesture(finger, [20., 196.], TouchPhase::Moved),
+                    Gesture::None
+                ));
+            }
+            assert!(matches!(
+                u.gesture(finger, [20., 140.], TouchPhase::Ended),
+                Gesture::Scroll(v) if v == -2.
+            ));
+            assert!(matches!(
+                u.gesture(finger, [20., 140.], TouchPhase::Ended),
+                Gesture::None
+            ));
+        }
+    }
+
+    #[test]
+    fn list_scroll_keeps_the_last_delta_but_cancellation_does_not_scroll() {
+        let mut u = TouchUi::default();
+        u.gesture(9, [20., 200.], TouchPhase::Started);
+        assert!(matches!(
+            u.gesture(9, [20., 170.], TouchPhase::Moved),
+            Gesture::Scroll(v) if v == -1.
+        ));
+        assert!(matches!(
+            u.gesture(9, [20., 140.], TouchPhase::Ended),
+            Gesture::Scroll(v) if v == -1.
+        ));
+        u.gesture(10, [20., 200.], TouchPhase::Started);
+        assert!(matches!(
+            u.gesture(10, [20., 140.], TouchPhase::Cancelled),
+            Gesture::None
+        ));
+        u.gesture(11, [20., 200.], TouchPhase::Started);
+        assert!(matches!(
+            u.gesture(11, [80., 200.], TouchPhase::Ended),
+            Gesture::None
+        ));
+    }
+
     #[test]
     fn tap_release_cancel_and_second_finger() {
         let mut u = TouchUi::default();

@@ -1484,27 +1484,18 @@ impl TouchControls {
                 self.pending_button_drag.remove(&id);
             }
             let delta = if let Role::Look {
-                start,
                 dragged,
                 since,
                 committed,
                 ..
             } = role
             {
-                if !*dragged {
-                    *dragged = ((point[0] - start[0]) * aspect).hypot(point[1] - start[1])
-                        > gestures::look_slop(camera_only);
-                }
+                let delta =
+                    gestures::look_drag_delta(previous, point, aspect, camera_only, dragged);
                 if !*dragged && since.elapsed() >= HOLD_DELAY {
                     *committed = true;
                 }
-                if *dragged {
-                    let d = [point[0] - previous[0], point[1] - previous[1]];
-                    *previous = point;
-                    d
-                } else {
-                    [0.0; 2]
-                }
+                delta
             } else if matches!(role, Role::Zoom | Role::CustomLook)
                 || (matches!(role, Role::Button(_) | Role::Shield)
                     && passthrough_at_point
@@ -3204,7 +3195,9 @@ mod tests {
         t.update(1, [0.20, 0.64], false, false);
         t.update(2, [0.6, 0.4], true, false);
         let d = t.update(2, [0.65, 0.45], false, false);
-        assert!((d[0] - 0.05).abs() < 0.0001);
+        assert!(d[0] > 0. && d[0] < 0.05);
+        let d = t.update(2, [0.66, 0.45], false, false);
+        assert!((d[0] - 0.01).abs() < 0.0001);
         t.update(3, [0.92, 0.78], true, false);
         assert!(t.state().held(Button::South));
         assert!(t.state().left[0] > 0.6);
