@@ -54,7 +54,8 @@ The camera should stay still. Start again and slowly drag in any direction.
 The camera should pick up the drag without jumping; once moving, even small
 adjustments should still turn it. In a tap-control scheme, hold your finger
 on a block until mining starts, then drag. Mining should remain held while
-the camera turns.
+the camera turns. A quick flick over a clear spot in the world should also
+turn the camera without tapping the block under your finger.
 
 ## Check interrupted touches
 

@@ -1184,13 +1184,22 @@ impl TouchControls {
                 },
                 _,
             )) = removed
-                && (!self.crosshair() || self.settings.crosshair_gestures)
                 && !dragged
                 && since.elapsed() < HOLD_DELAY
-                // A fast swipe can arrive as Down + Up with no intermediate Move.
-                && ((point[0] - start[0]) * self.aspect()).hypot(point[1] - start[1])
-                    <= gestures::look_slop(false)
             {
+                // Android can report a quick swipe as only down and up. Use
+                // the tap threshold even in camera-only mode: lift jitter
+                // alone is not enough to turn the camera.
+                let mut anchor = start;
+                let mut swiped = false;
+                let delta =
+                    gestures::look_drag_delta(&mut anchor, point, self.aspect(), false, &mut swiped);
+                if swiped {
+                    return delta;
+                }
+                if self.crosshair() && !self.settings.crosshair_gestures {
+                    return [0.0; 2];
+                }
                 self.tap_aim = Some(if self.settings.crosshair() || self.projectile_crosshair {
                     [0.5, 0.5]
                 } else {
@@ -3239,6 +3248,23 @@ mod tests {
         t.update(2, [0.7, 0.4], false, false);
         t.update(2, [0.7, 0.4], false, true);
         assert_eq!(t.poll_state().triggers, [0.0; 2]);
+    }
+
+    #[test]
+    fn short_world_swipe_turns_on_lift_even_without_a_move_event() {
+        for mode in [Mode::Tap, Mode::Crosshair] {
+            let mut t = TouchControls::default();
+            t.settings.mode = mode;
+            t.settings.crosshair_gestures = false;
+            let start = [0.6, 0.4];
+            let finish = [0.6, 0.44];
+            assert_eq!(t.update(1, start, true, false), [0.; 2]);
+            let delta = t.update(1, finish, false, true);
+            assert!((delta[1] - 0.03).abs() < 0.0001);
+            assert_eq!(t.take_tap(), None);
+            assert!(!t.owns_pointer(1));
+            assert_eq!(t.update(1, finish, false, true), [0.; 2]);
+        }
     }
 
     #[test]

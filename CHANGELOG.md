@@ -24,6 +24,8 @@ alone doesn't tell us whether a phone runs faster or stays cooler.
 - The camera no longer jumps when a small world touch first turns into a
   drag. Fine aiming and turning during a hold still work.
   [How to check it](docs/android-controls.md#check-the-start-of-a-camera-drag).
+- A quick swipe across the world turns the camera even if Android doesn't
+  report movement until the finger lifts. A small tap still doesn't turn it.
 
 ### [`4ef3b611`](https://github.com/d1d2dopamine/kyorin/actions/runs/48958781580)
 
