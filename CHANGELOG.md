@@ -31,6 +31,9 @@ alone doesn't tell us whether a phone runs faster or stays cooler.
 - The gyroscope no longer turns the world under the control hub or while
   the game is out of focus. It resumes when you return to play.
   [How to check it](docs/android-controls.md#check-the-gyroscope-under-the-control-hub).
+- Hotbar Auto-Refill no longer substitutes a different potion effect or
+  a different item variant that happens to share the same item type.
+  [How to check it](docs/android-controls.md#check-hotbar-auto-refill).
 
 ### [`4ef3b611`](https://github.com/d1d2dopamine/kyorin/actions/runs/48958781580)
 

@@ -16,6 +16,7 @@ use sunrise_gameplay_common::game::held_items::HeldItemsGameExt1 as _;
 use sunrise_gameplay_common::game::pick_ray::PickRayGameExt1 as _;
 use winit::event::{Touch, TouchPhase};
 mod mobile_platform;
+mod refill;
 
 pub(in crate::game) struct HotbarHold {
     /// Never drop a replacement that arrived under a stationary finger.
@@ -67,8 +68,8 @@ pub(super) struct MobileControls {
     pub(in crate::game) durability_warn: Option<(String, u32, Instant)>,
     /// Last warned `(slot_key, remaining_uses)` to avoid repeating haptics every frame.
     last_durability_warn: Option<(usize, u32)>,
-    /// Kyorin Auto-Refill: tracks active hotbar `(slot, item_id, count)` to refill on depletion.
-    refill_track: Option<(usize, std::sync::Arc<str>, u32)>,
+    /// Kyorin Auto-Refill: the last item and components in the selected hotbar slot.
+    refill_track: Option<(usize, sunrise_client::items::ItemStack)>,
 }
 
 /// Whether the touch controls draw: their menu state `drawn` is this frame's `now` (not one
@@ -681,18 +682,14 @@ impl crate::game::ClientGame<'_> {
         {
             let sel = self.common.selected;
             if self.common.stack_in(sel).is_none()
-                && let Some((prev_sel, prev_item, prev_count)) =
-                    self.client.mobile.refill_track.take()
+                && let Some((prev_sel, prev_item)) = self.client.mobile.refill_track.take()
                 && prev_sel == sel
-                && prev_count > 0
             {
-                if let Some(src) = (9..36).find(|&slot| {
-                    self.common
-                        .inventory
-                        .get(slot)
-                        .and_then(|s| s.as_ref())
-                        .is_some_and(|s| s.item == prev_item)
-                }) {
+                if let Some(src) = refill::source(
+                    &self.common.inventory,
+                    &prev_item,
+                    self.common.res.items(),
+                ) {
                     if self.remote_menu_ops(&[(
                         Some(src),
                         sel as i32,
@@ -702,15 +699,17 @@ impl crate::game::ClientGame<'_> {
                     }
                 }
             }
-            if let Some(cur) = self.common.stack_in(sel) {
+            if let Some(cur) = self.common.stack_in(sel).filter(|stack| !stack.is_empty()) {
                 let unchanged = self
                     .client
                     .mobile
                     .refill_track
                     .as_ref()
-                    .is_some_and(|(s, id, c)| *s == sel && *c == cur.count && id == &cur.item);
+                    .is_some_and(|(slot, previous)| {
+                        *slot == sel && previous.same_item_same_components(cur)
+                    });
                 if !unchanged {
-                    self.client.mobile.refill_track = Some((sel, cur.item.clone(), cur.count));
+                    self.client.mobile.refill_track = Some((sel, cur.clone()));
                 }
             } else {
                 self.client.mobile.refill_track = None;

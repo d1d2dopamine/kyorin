@@ -96,6 +96,16 @@ movement without catching up on movement made while the hub was open.
 Repeat with the Android notification shade: tilt the phone while the
 shade is open and check that the view has not turned when you dismiss it.
 
+## Check hotbar auto-refill
+
+On an Android test build, join a Survival server with **Auto-Refill Hotbar**
+enabled in **Options → Controls → Kyorin Mods**. Put one Splash Potion of
+Healing in the selected hotbar slot. Put a Splash Potion of Harming in the
+first backpack slot and another Splash Potion of Healing after it. Close the inventory and
+throw the selected potion. The hotbar should refill with Healing and leave
+Harming where it was. With no spare Healing, the slot should stay empty.
+Ordinary blocks still refill from a matching stack of any size.
+
 ## Other control options
 
 The control hub includes movement and joystick configuration, aiming and axis
