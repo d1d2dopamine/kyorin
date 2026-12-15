@@ -1222,6 +1222,14 @@ fn mean(rates: &[f64]) -> f64 {
     }
 }
 
+/// The benchmark reports thousandths of an FPS, so a pair's mean has a
+/// half-thousandth resolution. Compare on that grid: binary floating-point
+/// rounding must not make a measured gain of exactly 3% look larger.
+fn beats_calibration_margin(rate: f64, auto: f64) -> bool {
+    let ticks = |fps: f64| (fps * 2_000.0).round();
+    ticks(rate) * 100.0 > ticks(auto) * (WORTH_IT * 100.0).round()
+}
+
 /// What the first round of blocks found (`fps[i]`: candidate `i`'s frame rates, the first
 /// being the device's own way): every change that beat the device's own by [`WORTH_IT`] at
 /// once, the fastest terrain draws among them, and the fastest of those changes alone (none
@@ -1232,7 +1240,7 @@ fn combine(candidates: &[Choices], fps: &[Vec<f64>]) -> (Choices, Option<usize>)
     let (mut both, mut single, mut draws_fps) = (base, None::<usize>, 0.0);
     for (i, c) in candidates.iter().enumerate().skip(1) {
         let rate = mean(&fps[i]);
-        let beats = rate > own * WORTH_IT;
+        let beats = beats_calibration_margin(rate, own);
         if !beats {
             continue;
         }
@@ -1292,9 +1300,9 @@ fn calibration_block(
 }
 
 /// Times every candidate twice, forth then back so a phone warming up slows both ends alike,
-/// and, where more than one change beat the device's own, those changes together against the
-/// fastest alone, B A A B. Returns the fastest way of drawing, its frame rate and the device's
-/// own.
+/// and, where combining changes is worth testing, measures Auto, the combination and the fastest
+/// single change in a second symmetric round. Returns the chosen way of drawing and the measured
+/// frame rates for it and Auto from the same round.
 fn calibration_rounds(
     control: &Control,
     shared: &Shared,
@@ -1303,24 +1311,26 @@ fn calibration_rounds(
 ) -> Result<(Choices, f64, f64), String> {
     let n = candidates.len();
     let order: Vec<usize> = (0..n).chain((0..n).rev()).collect();
-    let steps = order.len() + if n > 2 { 4 } else { 0 };
+    const FINAL_ORDER: [usize; 6] = [0, 1, 2, 2, 1, 0];
+    let steps = order.len() + if n > 2 { FINAL_ORDER.len() } else { 0 };
     let per_block = pace.warmup.as_secs_f64() + f64::from(pace.block);
     let tell = |done: usize| {
         let left = Duration::from_secs_f64((steps - done) as f64 * per_block);
         lock(shared).progress = Some((done, steps, Instant::now() + left));
+    };
+    let measure = |choices, switched| {
+        let rate = calibration_block(control, shared, choices, switched, pace)?;
+        if !rate.is_finite() || rate <= 0.0 {
+            return Err("the benchmark did not report a valid frame rate".to_owned());
+        }
+        Ok(rate)
     };
     let mut fps = vec![Vec::new(); n];
     let mut last = None;
     for (done, &i) in order.iter().enumerate() {
         tell(done);
         let c = candidates[i];
-        fps[i].push(calibration_block(
-            control,
-            shared,
-            c,
-            last != Some(c),
-            pace,
-        )?);
+        fps[i].push(measure(c, last != Some(c))?);
         last = Some(c);
     }
     let own = mean(&fps[0]);
@@ -1332,24 +1342,24 @@ fn calibration_rounds(
     if both == alone {
         return Ok((alone, mean(&fps[single]), own));
     }
-    let mut rates = [Vec::new(), Vec::new()];
-    for (k, which) in [0, 1, 1, 0].into_iter().enumerate() {
+    let finalists = [candidates[0], both, alone];
+    let mut rates = [Vec::new(), Vec::new(), Vec::new()];
+    for (k, which) in FINAL_ORDER.into_iter().enumerate() {
         tell(order.len() + k);
-        let c = if which == 0 { both } else { alone };
-        rates[which].push(calibration_block(
-            control,
-            shared,
-            c,
-            last != Some(c),
-            pace,
-        )?);
+        let c = finalists[which];
+        rates[which].push(measure(c, last != Some(c))?);
         last = Some(c);
     }
-    let (b, a) = (mean(&rates[0]), mean(&rates[1]));
-    Ok(if b > a {
-        (both, b, own)
+    let (own, combined, single) = (mean(&rates[0]), mean(&rates[1]), mean(&rates[2]));
+    let (choices, rate) = if combined > single {
+        (both, combined)
     } else {
-        (alone, a, own)
+        (alone, single)
+    };
+    Ok(if beats_calibration_margin(rate, own) {
+        (choices, rate, own)
+    } else {
+        (candidates[0], own, own)
     })
 }
 
@@ -1872,6 +1882,15 @@ mod calibration_tests {
     }
 
     #[test]
+    fn the_margin_rejects_a_gain_of_exactly_three_percent_at_measurement_precision() {
+        assert!(!beats_calibration_margin(21.526, 20.900));
+        assert!(!beats_calibration_margin(21.527, 20.900));
+        assert!(beats_calibration_margin(21.528, 20.900));
+        assert!(!beats_calibration_margin(21.5265, 20.900));
+        assert!(beats_calibration_margin(21.5275, 20.900));
+    }
+
+    #[test]
     fn a_saved_calibration_comes_back_and_older_files_still_read() {
         let found = Calibrated {
             choices: Choices {
@@ -1904,7 +1923,7 @@ mod calibration_tests {
     fn rounds_game(
         rx: mpsc::Receiver<Request>,
         shared: Shared,
-        rate: fn(Choices) -> f64,
+        mut rate: impl FnMut(Choices) -> f64 + Send + 'static,
     ) -> thread::JoinHandle<Vec<Choices>> {
         thread::spawn(move || {
             let mut timed = Vec::new();
@@ -1920,10 +1939,11 @@ mod calibration_tests {
                         let drawn = lock(&shared).drawn.unwrap_or_default();
                         assert_eq!(request.line, "bench 1 raw");
                         timed.push(drawn);
-                        let frames = (rate(drawn) as usize).max(1);
+                        let fps = rate(drawn);
+                        let frames = (fps as usize).max(1);
                         let reply = json!({
                             "frames": frames,
-                            "frame_ms": vec![1000.0 / rate(drawn); frames],
+                            "frame_ms": vec![1000.0 / fps; frames],
                             "cpu_ms": vec![1.0; frames],
                             "gpu_ms": vec![1.0; frames],
                         });
@@ -1966,12 +1986,72 @@ mod calibration_tests {
             ..Choices::default()
         };
         let mut expected: Vec<Choices> = c.iter().chain(c.iter().rev()).copied().collect();
-        expected.extend([both, alone, alone, both]);
+        expected.extend([c[0], both, alone, alone, both, c[0]]);
         assert_eq!(timed, expected);
         assert_eq!(found.0, both);
         assert!((found.1 - 59.0).abs() < 0.5 && (found.2 - 50.0).abs() < 0.5);
         let (done, steps, _) = lock(&shared).progress.unwrap();
-        assert_eq!((done, steps), (15, 16));
+        assert_eq!((done, steps), (17, 18));
+    }
+
+    #[test]
+    fn the_finish_uses_the_new_auto_rate_and_requires_more_than_the_margin() {
+        let c = calibration_candidates(
+            PHONE,
+            Choices {
+                transparency: Switch::Off,
+                ..Choices::default()
+            },
+        );
+        let base = c[0];
+        let both = Choices {
+            draws: Draws::Indirect,
+            late_sky: Switch::On,
+            ..base
+        };
+        let alone = Choices {
+            draws: Draws::Indirect,
+            ..base
+        };
+        for (auto, combined, single, expected) in [
+            (100.0, 99.0, 90.0, base),
+            (100.0, 102.9, 101.0, base),
+            (100.0, 103.2, 101.0, both),
+            (100.0, 101.0, 105.0, alone),
+            (110.0, 104.0, 100.0, base),
+            (90.0, 94.0, 91.0, both),
+        ] {
+            let shared = Shared::default();
+            let (tx, rx) = mpsc::channel();
+            let mut blocks = 0;
+            let game = rounds_game(rx, shared.clone(), move |choice| {
+                blocks += 1;
+                if blocks <= 12 {
+                    if choice == alone {
+                        112.0
+                    } else if choice.late_sky == Switch::On {
+                        106.0
+                    } else {
+                        100.0
+                    }
+                } else if choice == both {
+                    combined
+                } else if choice == alone {
+                    single
+                } else {
+                    auto
+                }
+            });
+            let control = Control(tx);
+            let found = calibration_rounds(&control, &shared, &c, quick()).unwrap();
+            drop(control);
+            assert_eq!(game.join().unwrap().len(), 18);
+            assert_eq!(found.0, expected);
+            assert!((found.2 - auto).abs() < 0.01);
+            if expected == base {
+                assert_eq!(found.1, found.2);
+            }
+        }
     }
 
     #[test]

@@ -9,6 +9,10 @@ alone doesn't tell us whether a phone runs faster or stays cooler.
 
 ### After `4ef3b611` (source only)
 
+- Graphics calibration measures Auto again alongside the two finalists. It
+  stays on Auto unless a finalist beats that measurement by more than 3%.
+  The final comparison takes two extra short blocks when both finalists run.
+
 - A swipe in the game keeps turning the camera through the final bit of motion
   reported when you lift your finger. A tap still does not move the camera.
 
