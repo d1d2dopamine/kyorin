@@ -9,6 +9,9 @@ alone doesn't tell us whether a phone runs faster or stays cooler.
 
 ### After `4ef3b611` (source only)
 
+- With a keyboard connected, pressing Q after Ctrl+Q throws one item, not
+  the whole next stack.
+
 - The [benchmark ZIP reader](docs/android-diagnostics.md#check-a-stutter)
   now shows when terrain draw calls stop and resume after a camera change,
   even when frames keep arriving smoothly. No new APK is needed.

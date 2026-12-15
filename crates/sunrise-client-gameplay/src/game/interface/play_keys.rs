@@ -229,7 +229,9 @@ impl crate::game::ClientGame<'_> {
             }
         }
         while self.consume_mapping_click("key.drop") {
-            let all = self.has_control_down() || std::mem::take(&mut self.client.drop_stack_queued);
+            // Consume the click's modifier even if Control is still held this tick.
+            let queued_stack = std::mem::take(&mut self.client.drop_stack_queued);
+            let all = self.has_control_down() || queued_stack;
             if !self.own_player_is_spectator() && self.client.remote.is_some() {
                 self.remote_drop(all);
             }

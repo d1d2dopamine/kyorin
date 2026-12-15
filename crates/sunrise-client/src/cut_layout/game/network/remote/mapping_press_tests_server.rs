@@ -43,6 +43,36 @@ fn a_creative_drop_sends_no_creative_slot() {
     });
 }
 
+/// A held Ctrl+Q drops one stack, but cannot leave a modifier on the next plain Q.
+#[cfg(feature = "client")]
+#[test]
+#[ignore = "daily"]
+fn a_plain_drop_after_ctrl_q_only_drops_one_item() {
+    use winit::keyboard::KeyCode;
+
+    with_pressing_game(|game, _, _| {
+        game.set_local_mode(sunrise_command::args::GameMode::Creative);
+        game.set_test_forced_hit(None);
+        let slot = game.common.selected;
+        game.common.inventory[slot] = Some(ItemStack::new("minecraft:stone", 16));
+        game.remote_synced();
+
+        game.insert_device_key(KeyCode::ControlLeft);
+        game.key_pressed(KeyCode::KeyQ, KeyCode::KeyQ).unwrap();
+        game.remote_handle_input();
+        assert!(game.common.inventory[slot].is_none());
+        game.remove_device_key(&KeyCode::ControlLeft);
+
+        game.common.inventory[slot] = Some(ItemStack::new("minecraft:dirt", 16));
+        game.key_pressed(KeyCode::KeyQ, KeyCode::KeyQ).unwrap();
+        game.remote_handle_input();
+        assert_eq!(
+            game.common.inventory[slot].as_ref().map(|s| s.count),
+            Some(15),
+        );
+    });
+}
+
 /// A creative toolbar load and Q in one tick (`handleKeybinds`: the number keys' loop, then
 /// key.drop): the load sends the new stack at once (`handleCreativeModeItemAdd`), so the drop
 /// that follows drops what the server now holds, and the end of the tick sends nothing more.
