@@ -2560,11 +2560,17 @@ impl crate::game::ClientGame<'_> {
     ) {
         self.android_sync_pointer();
         let point = [t.location.x as f32, t.location.y as f32];
-        if self.touch_menu_owns(t.id)
+        let owns_pointer = self.touch_menu_owns(t.id);
+        if owns_pointer
             || (self.client.screen == Screen::Options
                 && (!self.client.mobile.ui.virtual_mouse
                     || t.phase == TouchPhase::Started && self.on_wardrobe_preview(point)))
         {
+            // An ignored finger's lift must not clear the cursor under the
+            // finger that owns the menu tap.
+            if !owns_pointer && t.phase != TouchPhase::Started {
+                return;
+            }
             let [w, h] = self.touch_size();
             let slop = sunrise_client::touch::slop(w as f32, h as f32);
             self.touch_menu_pointer(events, id, t, point, slop);

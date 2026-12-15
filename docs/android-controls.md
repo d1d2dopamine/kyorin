@@ -68,7 +68,9 @@ background so Android resumes it instead of starting it again.
   respond. Try it once more by switching apps instead of opening the shade.
 - **Settings list:** Flick up from a button in a long list. The list
   should scroll without changing the setting. Tap the button once to check
-  that it still responds.
+  that it still responds. Then hold a button with one finger, tap a blank
+  spot with another finger, and lift the first. Only the original button
+  should respond.
 - **Slider:** Drag a slider partway, then open the notification shade with
   another finger. When you return, the slider should be where you left it,
   not at either end. A normal drag should still follow your finger.

@@ -26,6 +26,8 @@ alone doesn't tell us whether a phone runs faster or stays cooler.
   [How to check it](docs/android-controls.md#check-the-start-of-a-camera-drag).
 - A quick swipe across the world turns the camera even if Android doesn't
   report movement until the finger lifts. A small tap still doesn't turn it.
+- In the settings, lifting another finger no longer makes a tap on a button
+  miss. The button responds to the finger that touched it.
 
 ### [`4ef3b611`](https://github.com/d1d2dopamine/kyorin/actions/runs/48958781580)
 
